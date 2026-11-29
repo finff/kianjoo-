@@ -76,6 +76,7 @@ final class DashboardMapper
             // Incident episode (lib/IncidentGroups.php): groupId = the episode's first event id;
             // groupCount / groupLastTs are kept on that leader row only.
             'eventId'     => isset($e['id']) ? (int) $e['id'] : null,
+            'relayOnly'   => !empty($e['relay_only']),
             'groupId'     => !empty($e['group_id']) ? (int) $e['group_id'] : null,
             'groupCount'  => !empty($e['group_count']) ? (int) $e['group_count'] : null,
             'groupLastTs' => $tsOf($e['group_last_at'] ?? null),

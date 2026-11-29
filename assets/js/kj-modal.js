@@ -537,6 +537,8 @@
       var id = String(ctx.id);
       var hit = appEvent(id);
       var ovRow = !hit && ((st().ov && st().ov.events) || []).find(function (e) { return String(e.id) === id; });
+      var relayRow = hit || ovRow || ctx.data;
+      if (relayRow && relayRow.relayOnly) return Object.assign(normEvent(relayRow), { log: [] });
       var base = hit ? normEvent(hit) : null;
       var fetchRaw = (!base && /[a-z]/i.test(id)) ? soft(api('/events/' + encodeURIComponent(id))) : Promise.resolve(null);
       return fetchRaw.then(function (r) {

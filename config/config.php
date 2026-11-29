@@ -69,6 +69,14 @@ $config = [
         // Prepended to relative /images/... URLs so responses carry viewable links.
         'base' => rtrim(Env::get('SENSE_IMAGE_BASE', ''), '/'),
     ],
+    'dashboard_relay' => [
+        'base' => rtrim(Env::get('DASHBOARD_RELAY_BASE', 'https://175.140.166.217:8444'), '/'),
+        'user' => Env::get('DASHBOARD_RELAY_USER', ''),
+        'password' => Env::get('DASHBOARD_RELAY_PASSWORD', ''),
+        // The relay's self-signed certificate ships in config/certs.
+        'ca_file' => Env::get('DASHBOARD_RELAY_CA_FILE', '') ?: APP_ROOT . '/config/certs/foundry-relay.pem',
+        'image_field' => Env::get('DASHBOARD_RELAY_IMAGE_FIELD', 'imageUrl'),
+    ],
     'ai' => [
         // Weststar AI SenseTime middleware (LLM review + analytics).
         'base'    => rtrim(Env::get('WESTAR_AI_BASE', ''), '/'),
@@ -156,6 +164,16 @@ if ($app) {
     }
     if (!empty($app['image_base'])) {
         $config['images']['base'] = rtrim((string) $app['image_base'], '/');
+    }
+    // Foundry relay (Settings → Cameras & RTSP → Detection source).
+    if (!empty($app['relay_base'])) {
+        $config['dashboard_relay']['base'] = rtrim((string) $app['relay_base'], '/');
+    }
+    if (!empty($app['relay_user'])) {
+        $config['dashboard_relay']['user'] = (string) $app['relay_user'];
+    }
+    if (!empty($app['relay_password'])) {
+        $config['dashboard_relay']['password'] = (string) $app['relay_password'];
     }
     if (isset($app['live_stream_base'])) {
         $config['live']['stream_base'] = rtrim((string) $app['live_stream_base'], '/');

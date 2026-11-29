@@ -1174,6 +1174,13 @@
         var id = String(ctx.id), seed = ctx.data || {};
         var hit = appEvent(id);
         var ovRow = !hit && ((st().ov && st().ov.events) || []).find(function (e) { return String(e.id) === id; });
+        var relayRow = hit || ovRow || seed;
+        if (relayRow.relayOnly) {
+          var event = norm(relayRow);
+          event.ep = { first: event.ts, last: event.ts, count: 1, items: [] };
+          event.log = [];
+          return event;
+        }
         var uuid = hit ? String(hit.id) : (seed.uuid || (/[a-z]/i.test(id) && !/^(ppe|fk|intr|cleaning|behaviour)-\d+$/.test(id) ? id : ''));
         var raw = (!hit && uuid) ? api('/events/' + encodeURIComponent(uuid)) : Promise.resolve(null);
         return Promise.all([raw, loadTickets(false)]).then(function (res) {
@@ -1262,7 +1269,7 @@
           '<span>· ' + esc((e.personId ? 'same person, ≤' : 'same camera + type, ≤') + gapMin + ' min gaps') + '</span>' + (useTk ? '<span>· span from ' + esc(tk.ticket_no) + '</span>' : '') + '</div>' + strip +
           (count > e.ep.items.length && e.ep.items.length > 1 ? '<div class="kjd-m-more">' + esc('Showing the latest ' + e.ep.items.length + ' of ' + fmtN(count) + ' detections') + '</div>' : '') +
           (count > 1 ? '<div class="kjd-m-note">' + ico('layers') + '<span>' + esc(fmtN(count) + ' detections are merged into this one incident — one alert was sent; acknowledge, resolve or escalate applies to all of them.') + '</span></div>' : '') +
-          (firstUuid ? '<div class="kj-row-wrap kjd-m-play"><button type="button" class="kj-btn kj-btn-ghost kj-btn-sm" data-kj-playback="' + esc(firstUuid) + '" title="Recording around the first detection of this incident">' + ico('play') + '<span>Playback · first detection</span></button></div>' : '') +
+          (firstUuid && !e.raw.relayOnly ? '<div class="kj-row-wrap kjd-m-play"><button type="button" class="kj-btn kj-btn-ghost kj-btn-sm" data-kj-playback="' + esc(firstUuid) + '" title="Recording around the first detection of this incident">' + ico('play') + '<span>Playback · first detection</span></button></div>' : '') +
           '</div>';
 
         var ai = tk ? '<div class="kjd-m-ai">' + ico('bot') + '<div><b>Auto-ticket ' + esc(tk.ticket_no) + '</b> raised by the PPE-forklift review pipeline — ' + esc(tk.priority || '') + ' priority, ' + esc(String(tk.status || '').replace('_', ' ')) +
@@ -1279,7 +1286,7 @@
         if (canTri && e.status !== 'resolved' && e.status !== 'closed') foot += h.btn('resolve', 'Resolve', 'check-check');
         if (canTri && e.status !== 'resolved' && (!e.raw.assignee || e.raw.assignee === 'Unassigned')) foot += h.btn('assign', 'Assign to me', 'user-check');
         if (camId) foot += h.btn('cam', 'Camera', 'cctv');
-        if (e.uuid) foot += '<button type="button" class="kj-btn kj-btn-ghost kj-btn-sm" data-kj-playback="' + esc(e.uuid) + '">' + ico('film') + 'Playback</button>';   // agent B: assets/js/kj-playback.js
+        if (e.uuid && !e.raw.relayOnly) foot += '<button type="button" class="kj-btn kj-btn-ghost kj-btn-sm" data-kj-playback="' + esc(e.uuid) + '">' + ico('film') + 'Playback</button>';   // agent B: assets/js/kj-playback.js
         if (e.inApp) foot += h.btn('full', 'Incident workspace', 'external-link');
         if (tkNo) foot += h.btn('ticket', 'Open ticket', 'ticket', 'kj-btn-primary');
         else if (e.inApp && can('tickets') && appRef() && typeof appRef().makeTicket === 'function') foot += h.btn('raise', 'Raise ticket', 'ticket', 'kj-btn-primary');

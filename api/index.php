@@ -85,6 +85,42 @@ $requireToken = static function (string $expected) use ($token): void {
 };
 
 try {
+    if ($route === '/dashboard/image' && $method === 'GET') {
+        require_once APP_ROOT . '/lib/Auth.php';
+        require_once APP_ROOT . '/lib/DashboardRelay.php';
+
+        // Signed-in viewers, or token-only dashboard views (the read token).
+        $canView = Auth::can('view')
+            || (($config['auth']['read_token'] ?? '') !== '' && hash_equals((string) $config['auth']['read_token'], $token()));
+        session_write_close();
+        if (!$canView) {
+            Response::error('Dashboard access required', 403);
+        }
+        $ref = $_GET['ref'] ?? null;
+        $sig = $_GET['sig'] ?? null;
+        $image = is_string($ref) && is_string($sig) ? (new DashboardRelay($config))->image($ref, $sig) : null;
+        if ($image === null) {
+            Response::error('Image unavailable', 404);
+        }
+        header('Content-Type: ' . $image['mime']);
+        header('Cache-Control: private, max-age=300');
+        header('X-Content-Type-Options: nosniff');
+        echo $image['bytes'];
+        exit;
+    }
+
+    // POST /dashboard/relay-test → one uncached pull from the Foundry relay  [signed in + settings, or provision token]
+    if ($route === '/dashboard/relay-test' && $method === 'POST') {
+        require_once APP_ROOT . '/lib/Auth.php';
+        require_once APP_ROOT . '/lib/DashboardRelay.php';
+        if ($provisionAdmin() === null && !Auth::can('settings')) {
+            Response::error('Settings permission required.', 403);
+        }
+        session_write_close();
+        @set_time_limit(30);
+        Response::ok(['relay' => (new DashboardRelay($config))->test()]);
+    }
+
     // ── Public routes ────────────────────────────────────────
     if ($method === 'GET' && ($route === '/' || $route === '/health')) {
         if ($route === '/health') {
@@ -1523,7 +1559,7 @@ try {
             $cur = is_file($file) ? (json_decode((string) file_get_contents($file), true) ?: []) : [];
             $out = [];
 
-            foreach (['sense_api_base' => 512, 'sense_account' => 128, 'image_base' => 512, 'live_stream_base' => 512, 'live_bridge_api' => 512, 'live_api_user' => 128, 'anthropic_model' => 128, 'gemini_model' => 128, 'openai_model' => 128,
+            foreach (['sense_api_base' => 512, 'sense_account' => 128, 'image_base' => 512, 'relay_base' => 512, 'relay_user' => 128, 'live_stream_base' => 512, 'live_bridge_api' => 512, 'live_api_user' => 128, 'anthropic_model' => 128, 'gemini_model' => 128, 'openai_model' => 128,
                       'email_tmforce' => 400, 'email_soc' => 400, 'email_supervisor' => 400, 'email_admin' => 400] as $k => $len) {
                 if (array_key_exists($k, $in)) {
                     $out[$k] = substr(trim((string) $in[$k]), 0, $len);
@@ -1534,7 +1570,7 @@ try {
                 $out['llm_provider'] = $in['llm_provider'];
             }
             // Secrets: only overwrite when a non-empty value is supplied.
-            foreach (['sense_password', 'anthropic_key', 'live_stream_token', 'live_api_pass',
+            foreach (['sense_password', 'relay_password', 'anthropic_key', 'live_stream_token', 'live_api_pass',
                       'agent_key', 'gemini_key', 'openai_key'] as $k) {
                 if (!empty($in[$k]) && !str_contains((string) $in[$k], '•')) {
                     $out[$k] = trim((string) $in[$k]);
@@ -1778,6 +1814,9 @@ try {
             'sense_account'   => $config['sense_api']['account'] ?? '',
             'sense_password'  => $mask((string) ($config['sense_api']['password'] ?? '')),
             'image_base'      => $config['images']['base'] ?? '',
+            'relay_base'      => $config['dashboard_relay']['base'] ?? '',
+            'relay_user'      => $config['dashboard_relay']['user'] ?? '',
+            'relay_password'  => $mask((string) ($config['dashboard_relay']['password'] ?? '')),
             'live_stream_base'=> $config['live']['stream_base'] ?? '',
             'live_stream_token'=> $mask((string) ($config['live']['stream_token'] ?? '')),
             'live_hidden'     => array_values($config['live']['hidden'] ?? []),

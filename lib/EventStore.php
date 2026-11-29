@@ -407,6 +407,22 @@ final class EventStore
         return $row ? $this->hydrate($row) : null;
     }
 
+    /** @return array<string,array> Newest local record for each matching UUID. */
+    public function findByUuids(array $uuids): array
+    {
+        if (!$uuids) {
+            return [];
+        }
+        $in = implode(',', array_fill(0, count($uuids), '?'));
+        $stmt = $this->pdo->prepare("SELECT * FROM events WHERE uuid IN ($in) ORDER BY id DESC");
+        $stmt->execute($uuids);
+        $found = [];
+        while ($row = $stmt->fetch()) {
+            $found[$row['uuid']] ??= $this->hydrate($row);
+        }
+        return $found;
+    }
+
     /**
      * Record a triage action. First ack stamps acked_at; resolve stamps
      * resolved_at. Returns true when the event exists and the status is valid

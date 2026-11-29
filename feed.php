@@ -15,6 +15,7 @@ require_once APP_ROOT . '/lib/Text.php';
 require_once APP_ROOT . '/lib/Database.php';
 require_once APP_ROOT . '/lib/EventStore.php';
 require_once APP_ROOT . '/lib/DashboardMapper.php';
+require_once APP_ROOT . '/lib/DashboardRelay.php';
 require_once APP_ROOT . '/lib/Insights.php';
 require_once APP_ROOT . '/lib/Attendance.php';
 require_once APP_ROOT . '/lib/Overview.php';
@@ -302,19 +303,28 @@ try {
     // resolved. (Events are only purged after the Settings → Data Retention
     // window, default 90 days; MAX_EVENTS is off.)
     $limit  = max(1, min(1000, (int) ($_GET['limit'] ?? 300)));
-    $events = $store->query(['limit' => $limit]);   // newest first, hydrated
+    $remote = (new DashboardRelay($config))->events($store);
+    $events = $remote ?? $store->query(['limit' => $limit]);
     $unresolved = $store->query(['status_not' => 'resolved', 'limit' => 1000]);
     if ($unresolved) {
         $seen = [];
         foreach ($events as $e) {
-            $seen[(string) $e['id']] = true;
+            if (isset($e['id'])) {
+                $seen[(string) $e['id']] = true;
+            }
         }
         foreach ($unresolved as $e) {
             if (!isset($seen[(string) $e['id']])) {
                 $events[] = $e;
             }
         }
-        usort($events, static fn ($a, $b) => (int) $b['id'] <=> (int) $a['id']);
+        if ($remote === null) {
+            usort($events, static fn ($a, $b) => (int) $b['id'] <=> (int) $a['id']);
+        } else {
+            // Relay rows have no local id: order everything by time, newest first.
+            $at = static fn (array $e): string => (string) (($e['received_at'] ?? '') ?: ($e['trigger_time'] ?? ''));
+            usort($events, static fn ($a, $b) => strcmp($at($b), $at($a)));
+        }
     }
 
     // Incidents (feed / incident pages).

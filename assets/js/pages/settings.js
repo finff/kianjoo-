@@ -67,7 +67,7 @@
     ai: ['settings', 'mon', 'notify', 'models', 'th'], tickets: ['sla', 'notify', 'alerts', 'settings'], rules: ['alerts', 'notify', 'settings'], roles: ['roles'],
     users: ['users', 'links', 'roles', 'types'], integrations: ['int', 'notify', 'mail'], attendance: ['settings']
   };
-  var SECTION_NS = { general: ['reports'], cameras: ['sense', 'live', 'pb'], ai: ['th'], tickets: ['sla', 'esc', 'merge'], integrations: ['hooks', 'tg', 'mail'], roles: ['roles'], rules: ['strg'] };
+  var SECTION_NS = { general: ['reports'], cameras: ['sense', 'relay', 'live', 'pb'], ai: ['th'], tickets: ['sla', 'esc', 'merge'], integrations: ['hooks', 'tg', 'mail'], roles: ['roles'], rules: ['strg'] };
 
   var CRON_LINE = '* * * * * curl -s "https://kianjoo.weststar-dev.com/api/pipeline/run?token=PROVISION_TOKEN" > /dev/null 2>&1';
   var CRON_PHP = '* * * * * php ~/public_html/kianjoo.weststar-dev.com/bin/ai_worker.php > /dev/null 2>&1';
@@ -247,6 +247,12 @@
       ['sense_api_base', 'sense_account', 'image_base'].forEach(function (k) { if (k in d) o[k] = d[k].trim(); });
       if (d.sense_password) o.sense_password = d.sense_password;
       return post('/settings', o);
+    },
+    relay: function (d) {
+      var o = {};
+      ['relay_base', 'relay_user'].forEach(function (k) { if (k in d) o[k] = d[k].trim(); });
+      if (d.relay_password) o.relay_password = d.relay_password;
+      return post('/settings', o).then(function (r) { var a = A(); if (a) a.fetchFeed(); return r; });
     },
     live: function (d) {
       var o = {};
@@ -497,6 +503,14 @@
         field('API account', inp('sense', 'sense_account', st.sense_account)) +
         field('API password', inp('sense', 'sense_password', '', { secret: true, type: 'password', ph: st.sense_password || 'not set' }), 'Leave blank to keep the stored password.') +
         field('Image host base (trigger frames)', inp('sense', 'image_base', st.image_base, { ph: 'https://…' }), '', 'is-wide') + '</div>' });
+    var relayOn = !!(st.relay_base && st.relay_user && st.relay_password);
+    var relay = card({ icon: 'download', tone: relayOn ? 'success' : '', title: 'Detection source · Foundry relay',
+      sub: relayOn ? 'Main source — the latest 50 detections are pulled from the relay; SenseStudio push is the fallback' : 'Not set — detections come from SenseStudio push only',
+      actions: btn('relay-test', 'Test relay', 'activity', 'kj-btn-secondary kj-btn-sm'),
+      body: '<div class="kjs-form">' + field('Relay URL', inp('relay', 'relay_base', st.relay_base, { ph: 'https://175.140.166.217:8444' }), '', 'is-wide') +
+        field('User', inp('relay', 'relay_user', st.relay_user)) +
+        field('Password', inp('relay', 'relay_password', '', { secret: true, type: 'password', ph: st.relay_password || 'not set' }), 'Leave blank to keep the stored password.') + '</div>' +
+        msgLine('relay') });
     var auto = st.live_auto_sync != null ? !!st.live_auto_sync : ((lb && lb.autoSync != null) ? !!lb.autoSync : true);
     var live = card({ icon: 'radio-tower', tone: bs.tone === 'danger' ? 'danger' : 'success', title: 'Live video bridge (go2rtc)', sub: bs.text,
       actions: btn('live-test', 'Test bridge', 'activity', 'kj-btn-secondary kj-btn-sm') + btn('live-sync', 'Register all sources', 'refresh-cw', 'kj-btn-secondary kj-btn-sm', null, bs.cfg ? '' : ' disabled'),
@@ -540,7 +554,7 @@
     var net = card({ icon: 'network', title: 'Network test', sub: nd && nd.at ? String(nd.at).replace('T', ' ').slice(0, 19) + ' · ' + (ns.pass || 0) + ' pass · ' + (ns.warn || 0) + ' warn · ' + (ns.fail || 0) + ' fail' : 'TCP latency, loss, RTSP handshake, TTFB and throughput from the server to every source (up to ~50 s).',
       actions: btn('net-run', S.netBusy ? 'Testing…' : 'Run network test', 'gauge', 'kj-btn-secondary kj-btn-sm', '', S.netBusy ? ' disabled' : ''),
       body: (netRows.length ? '<div class="kj-table-wrap"><table class="kj-table"><thead><tr><th>Target</th><th class="kj-num">TCP</th><th class="kj-num">Loss</th><th class="kj-num">TTFB</th><th class="kj-num">Throughput</th><th>Result</th><th></th></tr></thead><tbody>' + netRows.join('') + '</tbody></table></div>' : '') + msgLine('net') });
-    return sec(m, chip(bs.text.split(' · ')[0], bs.tone, true), kpis + '<div class="kjs-grid-2">' + sense + live + '</div>' + sources + playbackCard(st, src) + net);
+    return sec(m, chip(bs.text.split(' · ')[0], bs.tone, true), kpis + '<div class="kjs-grid-2">' + sense + relay + '</div>' + live + sources + playbackCard(st, src) + net);
   };
 
   /* ── Violation playback (agent B): NVR / camera RTSP playback, lib/Playback.php ── */
@@ -1318,6 +1332,15 @@
           var a = A(); if (a) { a._over = {}; a.camPool = []; a.setState({ events: [], trend: [], byType: {}, byCam: {}, ai: null, ppe: null, policies: [] }); a.fetchFeed(); }
         }, function (e) { toast(e.message, 'danger'); });
       });
+    },
+    'relay-test': function () {
+      setMsg('relay', 'Contacting the relay…');
+      post('/dashboard/relay-test', {}).then(function (d) {
+        var r = (d && d.relay) || {}, t;
+        if (r.ok) t = ['Relay OK · ' + n0(r.count) + ' detections' + (r.latest ? ' · latest ' + r.latest + (r.camera ? ' (' + r.camera + ')' : '') : '') + (r.ms != null ? ' · ' + r.ms + ' ms' : ''), 'ok'];
+        else t = ['✗ ' + (r.error || 'Relay test failed'), 'err'];
+        S.msg.relay = { text: t[0], tone: t[1] }; paintSection(); toast(t[0], t[1] === 'ok' ? 'success' : 'danger');
+      }, function (e) { setMsg('relay', '✗ ' + e.message, 'err'); });
     },
     'live-test': function () {
       setMsg('live', 'Contacting the bridge…');

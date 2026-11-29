@@ -1463,7 +1463,7 @@ class Component extends DCLogic {
       return {raw:e, id:e.id, code:e.ticket||('DET-'+String(e.id).slice(-6)), codeCol:e.ticket?'var(--brand)':'var(--text3)',
         detDate:detTs.slice(0,10), detTime:detTs.slice(11,19)||'—',
         person:(prof&&prof.name)||e.person||'', hasPerson:!!((prof&&prof.name)||e.person),
-        isTicket:!!e.ticket, notTicket:!e.ticket, ticket:e.ticket||'',
+        isTicket:!!e.ticket, notTicket:!e.ticket&&!e.relayOnly, ticket:e.ticket||'',
         tag:m.tag, tagBg:m.tagBg, sev:e.sev, sevColor:this.SEV[e.sev],
         title:((prof&&prof.name)? ('Face match — '+prof.name) : e.title)+(nDet>1?(' · ×'+nDet+' detections over '+this.fmtDur(Math.max(0,(e.groupLast||e.ts)-(e.groupFirst||e.ts)))):''),
         camera:e.camera, zone:e.zone, device:e.device, ago:this.ago(e.ts), assignee:e.assignee,
@@ -1476,7 +1476,7 @@ class Component extends DCLogic {
         slaRank: sla.col==='var(--crit)'?0:(sla.col==='var(--gold)'?1:2),
         tsMs:e.ts, tickRank:e.ticket?1:0,
         ...this.escChip(e),                                   // Workstream A: auto-escalation level chip
-        onOpen:()=>this.openTicket(e), onTicket:(ev)=>this.makeTicket(e.id, ev)};
+        onOpen:()=>e.relayOnly?this.openModal('event', e):this.openTicket(e), onTicket:(ev)=>this.makeTicket(e.id, ev)};
     });
     const elOk=(x)=> st.incEl==='all'?true : st.incEl==='1h'?x.elapsedMs<3600e3
       : st.incEl==='12h'?(x.elapsedMs>=3600e3&&x.elapsedMs<12*3600e3) : x.elapsedMs>=12*3600e3;
@@ -2216,6 +2216,7 @@ class Component extends DCLogic {
           {k:'Confidence', v:conf==null?'—':conf+'%', plain:true, col:confCol},
           {k:'Status', v:sm2.label, chip:true, col:sm2.col},
         ].map(r=>({col:'var(--text)', ...r, plain:!r.chip})),
+        canTriage:!ev.relayOnly,
         onAck:()=>{ if(window.confirm('Acknowledge this incident?\n\n'+ev.title)) this.ack(ev.id); },
         onResolve:()=>{ if(window.confirm('Mark this incident as RESOLVED?\n\n'+ev.title)){ this.resolve(ev.id); this.closeModal(); } },
         onFalse:()=>{ if(window.confirm('Mark as FALSE ALARM?\n\nThis records a closing remark and resolves the detection.\n\n'+ev.title)){

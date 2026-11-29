@@ -232,6 +232,25 @@ plant camera counts, KPI meta) and the page-specific `/api/*` endpoints →
 `feed.php` reads the DB via `EventStore`, maps events with `DashboardMapper`,
 and enriches with the Weststar AI analytics summary (file-cached ~2 min).
 
+### Dashboard relay
+
+The Foundry relay is the main source of the dashboard's recent detections.
+Enter its URL, user and password in Settings → Cameras & RTSP → *Detection
+source · Foundry relay* (or `DASHBOARD_RELAY_*` in the server's `.env`) and
+press *Test relay*. The default host is `https://175.140.166.217:8444`; its
+self-signed certificate ships in `config/certs/foundry-relay.pem`
+(`DASHBOARD_RELAY_CA_FILE` overrides it). Pulls are cached for 10 s, and a
+failed pull is skipped for 30 s so a down relay never slows the pages. The dashboard requests the latest 50 detections
+with `GET /api/v1/events?limit=50` and falls back to stored detections if the
+relay is unavailable. A matching UUID keeps its local triage and ticket state.
+Detections that exist only on the relay are read-only in the dashboard.
+The relay adapter expects an `events` array with the same field names as
+the local `/api/events` response.
+
+The server requests images on demand with `POST /external/UTILITY/files/downloadImage`.
+It sends the event's image reference in a JSON field named `imageUrl` by
+default. Set `DASHBOARD_RELAY_IMAGE_FIELD` if the relay expects a different key.
+
 ### Weststar AI integration
 
 Each captured event is also forwarded to the Weststar AI SenseTime middleware

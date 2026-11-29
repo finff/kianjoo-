@@ -15,6 +15,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/EventStore.php';
 require_once __DIR__ . '/Attendance.php';
 require_once __DIR__ . '/DashboardMapper.php';
+require_once __DIR__ . '/DashboardRelay.php';
 
 final class Overview
 {
@@ -368,7 +369,8 @@ final class Overview
     private function events(string $plant, array $profiles): array
     {
         $locs = $this->config['poc']['cam_locations'] ?? [];
-        $rows = $this->store->query(['limit' => $plant === '' ? 8 : 300]);
+        $rows = (new DashboardRelay($this->config))->events($this->store)
+            ?? $this->store->query(['limit' => $plant === '' ? 8 : 300]);
         $out  = [];
         foreach ($rows as $e) {
             $loc = (string) ($locs[EventStore::streamLabel((string) ($e['stream'] ?? ''))] ?? '');
@@ -397,6 +399,7 @@ final class Overview
                 'location' => $loc !== '' ? $loc : ($i['device'] ?: $i['camera']),
                 'time' => (string) ($e['received_at'] ?? date('Y-m-d H:i:s', intdiv($i['ts'], 1000))),
                 'status' => $i['status'], 'sev' => $i['sev'], 'image' => $i['image'],
+                'relayOnly' => $i['relayOnly'],
             ];
             if (count($out) >= 8) {
                 break;
