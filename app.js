@@ -469,7 +469,7 @@ class Component extends DCLogic {
             }
             if(v._mirror===mid) return;              // mirrored — nothing else to do
           }
-        } else if(v.srcObject){                      // no longer a mirror
+        } else if(v.srcObject && v._mirror){         // no longer a mirror (WebRTC tiles keep their own srcObject)
           v.srcObject=null; v._mirror='';
         }
         if(visible){
