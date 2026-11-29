@@ -104,6 +104,9 @@ $config = [
         'api_pass'     => Env::get('LIVE_BRIDGE_PASS', ''),
         // Register fleet RTSP sources on the bridge automatically (every 5 min on fleet refresh).
         'auto_sync'    => Env::bool('LIVE_AUTO_SYNC', true),
+        // MediaMTX WebRTC base (e.g. http://175.140.166.217:8889): RTSP sources on the
+        // same host play over WebRTC at {base}/{rtsp path}, with the RTSP login.
+        'webrtc_base'  => rtrim(Env::get('LIVE_WEBRTC_BASE', ''), '/'),
     ],
     'alerts' => [
         // Minimum incident severity that triggers an email: low|medium|high|critical|off.
@@ -180,6 +183,9 @@ if ($app) {
     }
     if (isset($app['live_stream_token'])) {
         $config['live']['stream_token'] = (string) $app['live_stream_token'];
+    }
+    if (isset($app['live_webrtc_base'])) {
+        $config['live']['webrtc_base'] = rtrim((string) $app['live_webrtc_base'], '/');
     }
     if (isset($app['live_bridge_api'])) {
         $config['live']['api_base'] = rtrim((string) $app['live_bridge_api'], '/');

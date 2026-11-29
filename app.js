@@ -24,7 +24,8 @@ class Component extends DCLogic {
       lbNewName: '', lbNewUrl: '',                     // Live Video → add-manual-source row
       liveDirect: {},
       liveStill: [],
-      liveRelay: [],                                   // feed.liveRelay — RTSP streams the server relays as live H.264 (no bridge)                                   // feed.liveStill — streams with a server-proxied JPEG snapshot (no bridge needed)                                  // feed.liveDirect — HLS sources played directly {label: url}
+      liveWebrtc: [],                                  // feed.liveWebrtc — streams played over WebRTC (MediaMTX WHEP via /api/live/whep)
+      liveRelay: [],                                 // feed.liveRelay — RTSP streams the server relays as live H.264 (no bridge)                                   // feed.liveStill — streams with a server-proxied JPEG snapshot (no bridge needed)                                  // feed.liveDirect — HLS sources played directly {label: url}
       liveBridge: null,                                // feed.liveBridge — cached bridge summary {reachable, version, streams[], …}
       vTick: 0,                                        // bumped (throttled) when a <video> tile changes state
       navSec: (()=>{ try{ const v=JSON.parse(localStorage.getItem('tmns-nav-sec')||'{}'); return (v&&typeof v==='object')?v:{}; }catch(e){ return {}; } })(),   // sidebar sections folded by the user
@@ -221,7 +222,54 @@ class Component extends DCLogic {
     if(!stream || (this.state.liveRelay||[]).indexOf(stream)<0) return false;
     const _f=(this._relayFail||{})[stream];
     if(_f && Date.now()-_f<60000) return false;                  // snapshots for a minute, then retry live
+    if(this.webrtcOk(stream)) return true;
     return typeof window!=='undefined' && !!(window.MediaSource || window.ManagedMediaSource) && typeof fetch==='function';
+  }
+  // ── WebRTC (MediaMTX WHEP) ──
+  // The server only forwards the SDP offer/answer (/api/live/whep); video flows
+  // straight from MediaMTX to the browser. These streams are H.265: Chrome/Edge
+  // (recent) and Safari decode it, Firefox does not → those fall back to the relay.
+  webrtcOk(stream){
+    if(!stream || (this.state.liveWebrtc||[]).indexOf(stream)<0) return false;
+    if(typeof window==='undefined' || !window.RTCPeerConnection) return false;
+    if((this._rtcNoCodec||{})[stream]) return false;               // this browser can't decode the stream's codec
+    try{ const caps=window.RTCRtpReceiver&&RTCRtpReceiver.getCapabilities&&RTCRtpReceiver.getCapabilities('video');
+      if(caps && Array.isArray(caps.codecs) && !caps.codecs.some(c=>/h26[45]/i.test(c.mimeType||''))) return false; }catch(e){}
+    return true;
+  }
+  rtcStart(v, c, onState, giveUp){
+    let tries=0;
+    const open=()=>{
+      if(c.stopped) return;
+      try{ c.pc&&c.pc.close(); }catch(e){}
+      const pc=new RTCPeerConnection({bundlePolicy:'max-bundle'}); c.pc=pc;
+      pc.addTransceiver('video', {direction:'recvonly'});
+      pc.ontrack=(ev)=>{ if(c.stopped) return;
+        v.srcObject=(ev.streams&&ev.streams[0]) || new MediaStream([ev.track]);
+        const p=v.play&&v.play(); if(p&&p.catch) p.catch(()=>{}); };
+      pc.onconnectionstatechange=()=>{ if(c.stopped || c.pc!==pc) return;
+        const s=pc.connectionState;
+        if(s==='connected'){ tries=0; c.frames=1; }
+        if(s==='failed' || s==='closed'){ retry(); } };
+      // Wait for ICE gathering (max 2 s) so the offer carries the candidates — WHEP without trickle.
+      pc.createOffer().then(o=>pc.setLocalDescription(o)).then(()=>new Promise(res=>{
+          if(pc.iceGatheringState==='complete') return res();
+          const t=setTimeout(res, 2000);
+          pc.onicegatheringstatechange=()=>{ if(pc.iceGatheringState==='complete'){ clearTimeout(t); res(); } }; }))
+        .then(()=>fetch(this.liveApiUrl('/live/whep?stream='+encodeURIComponent(c.stream)), {method:'POST', cache:'no-store',
+          headers:{'Content-Type':'application/sdp'}, body:pc.localDescription.sdp}))
+        .then(r=>r.text().then(t=>{ if(r.status===415){ c.noCodec=true; throw new Error('codec'); } if(!r.ok) throw new Error('HTTP '+r.status); return t; }))
+        .then(sdp=>{ if(c.stopped || c.pc!==pc) return; return pc.setRemoteDescription({type:'answer', sdp}); })
+        .catch(()=>retry());
+      // No picture within 15 s → treat as failed.
+      clearTimeout(c.wd); c.wd=setTimeout(()=>{ if(!c.stopped && c.pc===pc && pc.connectionState!=='connected') retry(); }, 15000);
+    };
+    const retry=()=>{ if(c.stopped) return; clearTimeout(c.wd);
+      if(c.noCodec){ (this._rtcNoCodec=this._rtcNoCodec||{})[c.stream]=true; }
+      if(c.noCodec || ++tries>=3){ giveUp(); return; }
+      setTimeout(open, 1500*tries); };
+    v.muted=true; v.playsInline=true;
+    open();
   }
   loadJmuxer(cb){
     if(window.JMuxer){ cb(); return; }
@@ -240,6 +288,7 @@ class Component extends DCLogic {
     if(this._relayActive && c.stream && this._relayActive[c.stream]===c) delete this._relayActive[c.stream];
     try{ c.ab&&c.ab.abort(); }catch(e){}
     try{ c.jm&&c.jm.destroy(); }catch(e){}
+    if(c.pc){ clearTimeout(c.wd); try{ c.pc.close(); }catch(e){} c.pc=null; try{ if(v.srcObject) v.srcObject=null; }catch(e){} }
   }
   relayStart(v, stream, onState){
     this.relayStop(v);
@@ -247,12 +296,13 @@ class Component extends DCLogic {
     // over and the older connection is closed instead of lingering on the server.
     this._relayActive=this._relayActive||{};
     const prev=this._relayActive[stream];
-    if(prev && !prev.stopped){ prev.stopped=true; try{ prev.ab&&prev.ab.abort(); }catch(e){} try{ prev.jm&&prev.jm.destroy(); }catch(e){} if(prev.v&&prev.v._relay===prev) prev.v._relay=null; }
-    const c={stopped:false, jm:null, ab:null, fails:0, frames:0, stream, v}; v._relay=c; this._relayActive[stream]=c;
+    if(prev && !prev.stopped){ if(prev.v) this.relayStop(prev.v); prev.stopped=true; try{ prev.ab&&prev.ab.abort(); }catch(e){} try{ prev.jm&&prev.jm.destroy(); }catch(e){} if(prev.v&&prev.v._relay===prev) prev.v._relay=null; }
+    const c={stopped:false, jm:null, ab:null, pc:null, fails:0, frames:0, stream, v}; v._relay=c; this._relayActive[stream]=c;
     v.muted=true; v.playsInline=true;
     const giveUp=()=>{ if(c.stopped) return; this.relayStop(v);
       (this._relayFail=this._relayFail||{})[stream]=Date.now();     // tiles drop back to camera snapshots
       onState('error'); this.bumpVTick(); };
+    if(this.webrtcOk(stream)){ this.rtcStart(v, c, onState, giveUp); return; }
     const jm=()=>{ if(!c.jm){
         c.jm=new window.JMuxer({node:v, mode:'video', flushingTime:0, fps:25, clearBuffer:true, debug:false,
           onError:()=>{ /* recoverable: next keyframe resets the decoder */ }});
@@ -643,7 +693,7 @@ class Component extends DCLogic {
           trend: Array.isArray(d.trend)?d.trend:[],
           byType: d.byType || {}, byCam: d.byCam || {}, ai: d.ai || null,
           ppe: d.ppe || null, gpu: Array.isArray(d.gpu)?d.gpu:[],
-          fleet: Array.isArray(d.fleet)?d.fleet:[], liveBase: d.liveBase || '', liveToken: d.liveToken || '', liveBridge: d.liveBridge || null, liveDirect: (d.liveDirect && typeof d.liveDirect==='object') ? d.liveDirect : {}, liveStill: Array.isArray(d.liveStill) ? d.liveStill : [], liveRelay: Array.isArray(d.liveRelay) ? d.liveRelay : [],
+          fleet: Array.isArray(d.fleet)?d.fleet:[], liveBase: d.liveBase || '', liveToken: d.liveToken || '', liveBridge: d.liveBridge || null, liveDirect: (d.liveDirect && typeof d.liveDirect==='object') ? d.liveDirect : {}, liveStill: Array.isArray(d.liveStill) ? d.liveStill : [], liveRelay: Array.isArray(d.liveRelay) ? d.liveRelay : [], liveWebrtc: Array.isArray(d.liveWebrtc) ? d.liveWebrtc : [],
           // Don't clobber an in-flight local toggle with a stale poll response.
           liveHidden: this._hidePending ? this.state.liveHidden : (Array.isArray(d.liveHidden)?d.liveHidden:[]),
           policies: Array.isArray(d.policies)?d.policies:[],

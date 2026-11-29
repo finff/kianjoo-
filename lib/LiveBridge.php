@@ -380,6 +380,44 @@ final class LiveBridge
         return $out;
     }
 
+    /**
+     * MediaMTX WebRTC (WHEP) endpoint for a stream: an rtsp:// source on the same
+     * host as live.webrtc_base plays at {base}/{rtsp path}/whep with the RTSP login.
+     *
+     * @return array{url:string, user:string, pass:string}|null
+     */
+    public static function webrtcFor(array $config, string $name, array $fleet = []): ?array
+    {
+        $base = (string) ($config['live']['webrtc_base'] ?? '');
+        $src  = (string) (self::desired($config, $fleet)[$name]['src'] ?? '');
+        if ($base === '' || !preg_match('~^rtsp://~i', $src)) {
+            return null;
+        }
+        $b = parse_url($base);
+        $s = parse_url($src);
+        $path = trim((string) ($s['path'] ?? ''), '/');
+        if (!$b || !$s || $path === '' || strcasecmp((string) ($b['host'] ?? ''), (string) ($s['host'] ?? '')) !== 0) {
+            return null;
+        }
+        return [
+            'url'  => rtrim($base, '/') . '/' . $path . '/whep',
+            'user' => rawurldecode((string) ($s['user'] ?? '')),
+            'pass' => rawurldecode((string) ($s['pass'] ?? '')),
+        ];
+    }
+
+    /** Stream labels that play over WebRTC (see webrtcFor). */
+    public static function webrtcSources(array $config, array $fleet = []): array
+    {
+        $out = [];
+        foreach (array_keys(self::desired($config, $fleet)) as $name) {
+            if (self::webrtcFor($config, (string) $name, $fleet) !== null) {
+                $out[] = (string) $name;
+            }
+        }
+        return $out;
+    }
+
     /** Stream labels whose source supports an HTTP snapshot (direct HLS excluded). */
     public static function stillSources(array $config, array $fleet = []): array
     {

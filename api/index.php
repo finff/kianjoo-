@@ -1559,7 +1559,7 @@ try {
             $cur = is_file($file) ? (json_decode((string) file_get_contents($file), true) ?: []) : [];
             $out = [];
 
-            foreach (['sense_api_base' => 512, 'sense_account' => 128, 'image_base' => 512, 'relay_base' => 512, 'relay_user' => 128, 'live_stream_base' => 512, 'live_bridge_api' => 512, 'live_api_user' => 128, 'anthropic_model' => 128, 'gemini_model' => 128, 'openai_model' => 128,
+            foreach (['sense_api_base' => 512, 'sense_account' => 128, 'image_base' => 512, 'relay_base' => 512, 'relay_user' => 128, 'live_webrtc_base' => 512, 'live_stream_base' => 512, 'live_bridge_api' => 512, 'live_api_user' => 128, 'anthropic_model' => 128, 'gemini_model' => 128, 'openai_model' => 128,
                       'email_tmforce' => 400, 'email_soc' => 400, 'email_supervisor' => 400, 'email_admin' => 400] as $k => $len) {
                 if (array_key_exists($k, $in)) {
                     $out[$k] = substr(trim((string) $in[$k]), 0, $len);
@@ -1818,6 +1818,7 @@ try {
             'relay_user'      => $config['dashboard_relay']['user'] ?? '',
             'relay_password'  => $mask((string) ($config['dashboard_relay']['password'] ?? '')),
             'live_stream_base'=> $config['live']['stream_base'] ?? '',
+            'live_webrtc_base'=> $config['live']['webrtc_base'] ?? '',
             'live_stream_token'=> $mask((string) ($config['live']['stream_token'] ?? '')),
             'live_hidden'     => array_values($config['live']['hidden'] ?? []),
             'live_bridge_api' => $config['live']['api_base'] ?? '',
@@ -2774,6 +2775,47 @@ try {
         // dashboard plays through Media Source Extensions. One RTSP session per
         // viewer; the connection ends after a few minutes and the player
         // reconnects, which keeps shared-hosting execution limits happy.
+        // POST /live/whep?stream= (body: SDP offer) → MediaMTX WebRTC answer.
+        // Only the signalling passes through here (the page is https, MediaMTX is
+        // http, and the camera login stays server-side); media flows camera→browser.
+        if ($sub === 'whep' && $method === 'POST') {
+            $name = $streamName($_GET['stream'] ?? '');
+            $w    = $name !== '' ? LiveBridge::webrtcFor($config, $name, LiveBridge::fleetRows($config, false)) : null;
+            if ($w === null) {
+                Response::error('No WebRTC source for this stream.', 404);
+            }
+            $offer = (string) file_get_contents('php://input');
+            if ($offer === '' || strlen($offer) > 64 * 1024 || strpos($offer, 'v=0') !== 0) {
+                Response::error('Send the SDP offer as the request body.', 422);
+            }
+            session_write_close();
+            $ch = curl_init($w['url']);
+            curl_setopt_array($ch, [
+                CURLOPT_POST           => true,
+                CURLOPT_POSTFIELDS     => $offer,
+                CURLOPT_HTTPHEADER     => ['Content-Type: application/sdp'],
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_CONNECTTIMEOUT => 5,
+                CURLOPT_TIMEOUT        => 10,
+            ]);
+            if ($w['user'] !== '') {
+                curl_setopt($ch, CURLOPT_HTTPAUTH, CURLAUTH_BASIC);
+                curl_setopt($ch, CURLOPT_USERPWD, $w['user'] . ':' . $w['pass']);
+            }
+            $answer = curl_exec($ch);
+            $code   = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+            $cerr   = curl_error($ch);
+            if (!is_string($answer) || $code !== 201) {
+                $msg = is_string($answer) ? (string) (json_decode($answer, true)['error'] ?? '') : '';
+                Response::error('WebRTC: ' . ($msg ?: ($code ? 'HTTP ' . $code : ($cerr ?: 'no answer'))), $code === 400 ? 415 : 502);
+            }
+            http_response_code(201);
+            header('Content-Type: application/sdp');
+            header('Cache-Control: no-store');
+            echo $answer;
+            exit;
+        }
+
         if ($sub === 'relay' && $method === 'GET') {
             require_once APP_ROOT . '/lib/RtspRelay.php';
             $name = $streamName($_GET['stream'] ?? '');

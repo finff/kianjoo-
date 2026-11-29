@@ -256,7 +256,7 @@
     },
     live: function (d) {
       var o = {};
-      ['live_stream_base', 'live_bridge_api', 'live_api_user'].forEach(function (k) { if (k in d) o[k] = d[k].trim(); });
+      ['live_stream_base', 'live_webrtc_base', 'live_bridge_api', 'live_api_user'].forEach(function (k) { if (k in d) o[k] = d[k].trim(); });
       ['live_stream_token', 'live_api_pass'].forEach(function (k) { if (d[k]) o[k] = d[k]; });
       if ('live_auto_sync' in d) o.live_auto_sync = d.live_auto_sync === '1';
       return post('/settings', o).then(function (r) {
@@ -514,7 +514,8 @@
     var auto = st.live_auto_sync != null ? !!st.live_auto_sync : ((lb && lb.autoSync != null) ? !!lb.autoSync : true);
     var live = card({ icon: 'radio-tower', tone: bs.tone === 'danger' ? 'danger' : 'success', title: 'Live video bridge (go2rtc)', sub: bs.text,
       actions: btn('live-test', 'Test bridge', 'activity', 'kj-btn-secondary kj-btn-sm') + btn('live-sync', 'Register all sources', 'refresh-cw', 'kj-btn-secondary kj-btn-sm', null, bs.cfg ? '' : ' disabled'),
-      body: '<div class="kjs-form">' + field('Public base URL', inp('live', 'live_stream_base', st.live_stream_base, { ph: 'https://live.example.com' })) +
+      body: '<div class="kjs-form">' + field('WebRTC base (MediaMTX)', inp('live', 'live_webrtc_base', st.live_webrtc_base, { ph: 'http://175.140.166.217:8889' }), 'RTSP sources on this host play over WebRTC — lowest delay, no load on this server.', 'is-wide') +
+        field('Public base URL', inp('live', 'live_stream_base', st.live_stream_base, { ph: 'https://live.example.com' })) +
         field('Token (if gated)', inp('live', 'live_stream_token', '', { secret: true, type: 'password', ph: st.live_stream_token || 'not set' })) +
         field('Internal API URL (server → bridge, optional)', inp('live', 'live_bridge_api', st.live_bridge_api, { ph: 'http://127.0.0.1:1984' })) +
         field('API user (optional)', inp('live', 'live_api_user', st.live_api_user)) +
