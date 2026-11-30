@@ -521,8 +521,8 @@
         msgLine('relay') });
     var fkOn = st.fk_alert_auto !== false;
     var fka = card({ icon: 'forklift', tone: fkOn ? 'success' : '', title: 'Forklift PPE check (Claude)',
-      sub: fkOn ? 'On — body detections without helmet / vest are checked for a forklift operator; violations open a ticket' : 'Off',
-      body: '<div class="kjs-rows">' + row('scan-eye', 'Auto-check body-attribute detections', 'Only detections where SenseStudio reports no helmet or no vest are sent to Claude.',
+      sub: fkOn ? 'On — person detections are checked by Claude for a forklift operator without PPE; violations open a ticket' : 'Off',
+      body: '<div class="kjs-rows">' + row('scan-eye', 'Auto-check body-attribute detections', 'Every person detection is sent to Claude unless SenseStudio already confirms helmet and vest.',
           draftSw('fka', 'fk_alert_auto', fkOn, 'Forklift PPE check')) + '</div>' +
         '<div class="kjs-form">' + field('Cameras (blank = all)', inp('fka', 'fk_alert_cams', st.fk_alert_cams, { ph: 'CAM05, CAM02' })) +
         field('At most one check per camera every (s)', inp('fka', 'fk_alert_rate', String(st.fk_alert_rate || 300), { ph: '300' })) +

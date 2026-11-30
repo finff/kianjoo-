@@ -116,10 +116,12 @@ final class ForkliftAlert
         if ($cams && !in_array((string) ($rec['stream'] ?? ''), $cams, true)) {
             return false;
         }
+        // Skip only when SenseStudio itself confirms both helmet and vest. Person-presence
+        // policies (e.g. "All(Human)" ROI events) carry no PPE attributes — Claude judges those.
         $d = (array) ($rec['decoded'] ?? []);
         $hat  = (string) ($d['HatsType'] ?? '');
         $vest = (string) ($d['WithReflectiveVest'] ?? '');
-        return ($hat !== '' && strcasecmp($hat, 'Helmet') !== 0) || $vest === 'NoReflectiveVest';
+        return !(strcasecmp($hat, 'Helmet') === 0 && $vest === 'ReflectiveVest');
     }
 
     /** True when this camera had a review (or an alert still pending) within $rate seconds. */
