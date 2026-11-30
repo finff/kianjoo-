@@ -101,9 +101,46 @@ final class ForkliftAlert
         return ['duplicate' => false, 'alert' => $this->find($a['id'])];
     }
 
-    /** Review the alert and open / extend a ticket. Returns the updated alert row. */
-    public function process(array $a): array
+    /**
+     * Auto-check from /api/ingest: a body-attribute detection where SenseStudio
+     * itself reports a missing helmet or vest, on an allowed camera, while the
+     * check is switched on (Settings → Forklift PPE check).
+     */
+    public static function wantsAuto(array $config, array $rec): bool
     {
+        $o = (array) ($config['ai']['forklift_alert'] ?? []);
+        if (empty($o['auto'])) {
+            return false;
+        }
+        $cams = array_filter(array_map(static fn ($c) => EventStore::streamLabel((string) $c), (array) ($o['cams'] ?? [])));
+        if ($cams && !in_array((string) ($rec['stream'] ?? ''), $cams, true)) {
+            return false;
+        }
+        $d = (array) ($rec['decoded'] ?? []);
+        $hat  = (string) ($d['HatsType'] ?? '');
+        $vest = (string) ($d['WithReflectiveVest'] ?? '');
+        return ($hat !== '' && strcasecmp($hat, 'Helmet') !== 0) || $vest === 'NoReflectiveVest';
+    }
+
+    /** True when this camera had a review (or an alert still pending) within $rate seconds. */
+    public function recentlyChecked(string $camera, int $rate): bool
+    {
+        $st = $this->pdo->prepare("SELECT MAX(created_at) FROM forklift_alerts WHERE camera = :c AND status IN ('pending','clear','violation','low_confidence','extended')");
+        $st->execute(['c' => $camera]);
+        $last = (string) ($st->fetchColumn() ?: '');
+        return $last !== '' && time() - (int) strtotime($last) < $rate;
+    }
+
+    /** Seconds between auto-check reviews per camera (Settings, default 300). */
+    public static function autoRate(array $config): int
+    {
+        return max(30, (int) (($config['ai']['forklift_alert']['rate_sec'] ?? 0) ?: 300));
+    }
+
+    /** Review the alert and open / extend a ticket. Returns the updated alert row. */
+    public function process(array $a, ?int $rateSec = null): array
+    {
+        $rate = $rateSec ?? $this->opt['rate_sec'];
         $done = function (string $status, array $extra = []) use ($a): array {
             $set = ['status = :s', 'processed_at = :p'];
             $bind = ['s' => $status, 'p' => date('Y-m-d H:i:s'), 'i' => $a['id']];
@@ -126,7 +163,7 @@ final class ForkliftAlert
         $st = $this->pdo->prepare("SELECT MAX(processed_at) FROM forklift_alerts WHERE camera = :c AND status IN ('clear','violation','low_confidence') AND alert_id <> :i");
         $st->execute(['c' => $a['camera'], 'i' => $a['id']]);
         $last = (string) ($st->fetchColumn() ?: '');
-        if ($last !== '' && time() - (int) strtotime($last) < $this->opt['rate_sec']) {
+        if ($last !== '' && time() - (int) strtotime($last) < $rate) {
             return $done('skipped', ['note' => 'Rate limit: camera reviewed ' . (time() - (int) strtotime($last)) . ' s ago']);
         }
 

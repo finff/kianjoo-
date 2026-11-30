@@ -310,15 +310,47 @@ try {
         $logAttempt('STORED id=' . $rec['id'] . ' stream=' . $rec['stream'] . ' feed=' . ($rec['feed_kind'] ?? '-')
             . ' policy=' . (string) ($payload['policyName'] ?? '-'));
 
-        // SenseTime treats any 200 as success.
-        Response::ok([
+        $ack = [
             'id'      => $rec['id'],
             'uuid'    => $rec['uuid'],
             'stream'  => $rec['stream'],
             'feed'    => $rec['feed_kind'] ?? '',
             'images'  => $rec['images'],
             'decoded' => $rec['decoded'],
-        ]);
+        ];
+        // Forklift PPE auto-check (lib/ForkliftAlert.php): a body detection SenseStudio
+        // marks as missing a helmet / vest goes to Claude after SenseStudio has its 200.
+        require_once APP_ROOT . '/lib/ForkliftAlert.php';
+        $fkImg = (string) (($payload['bkImageUrl'] ?? '') ?: ($payload['triggerImgUrl'] ?? ''));
+        if (($rec['feed_kind'] ?? '') !== 'face' && $fkImg !== '' && ForkliftAlert::wantsAuto($config, $rec)) {
+            ignore_user_abort(true);
+            @set_time_limit(90);
+            header('Content-Type: application/json');
+            echo json_encode(['ok' => true] + $ack, JSON_UNESCAPED_SLASHES);
+            if (function_exists('litespeed_finish_request')) {
+                litespeed_finish_request();
+            } elseif (function_exists('fastcgi_finish_request')) {
+                fastcgi_finish_request();
+            } else {
+                @ob_end_flush();
+                flush();
+            }
+            try {
+                $fa = new ForkliftAlert(Database::connect($config['storage']), $config);
+                $a  = $fa->parse(['id' => (string) $rec['uuid'], 'camera' => (string) $rec['stream'],
+                                  'time' => (string) ($payload['triggerTime'] ?? ''), 'image_url' => $fkImg]);
+                $rate = ForkliftAlert::autoRate($config);
+                if (!$fa->recentlyChecked($a['camera'], $rate) && !$fa->accept($a)['duplicate']) {
+                    $fa->process($a, $rate);
+                }
+            } catch (Throwable $e) {
+                error_log('[forklift auto] ' . $e->getMessage());
+            }
+            exit;
+        }
+
+        // SenseTime treats any 200 as success.
+        Response::ok($ack);
     }
 
     // ── Purge every stored detection (Settings → Danger zone) ─
@@ -1627,7 +1659,7 @@ try {
             $cur = is_file($file) ? (json_decode((string) file_get_contents($file), true) ?: []) : [];
             $out = [];
 
-            foreach (['sense_api_base' => 512, 'sense_account' => 128, 'image_base' => 512, 'relay_base' => 512, 'relay_user' => 128, 'live_webrtc_base' => 512, 'live_stream_base' => 512, 'live_bridge_api' => 512, 'live_api_user' => 128, 'anthropic_model' => 128, 'gemini_model' => 128, 'openai_model' => 128,
+            foreach (['sense_api_base' => 512, 'sense_account' => 128, 'image_base' => 512, 'relay_base' => 512, 'relay_user' => 128, 'live_webrtc_base' => 512, 'fk_alert_cams' => 400, 'live_stream_base' => 512, 'live_bridge_api' => 512, 'live_api_user' => 128, 'anthropic_model' => 128, 'gemini_model' => 128, 'openai_model' => 128,
                       'email_tmforce' => 400, 'email_soc' => 400, 'email_supervisor' => 400, 'email_admin' => 400] as $k => $len) {
                 if (array_key_exists($k, $in)) {
                     $out[$k] = substr(trim((string) $in[$k]), 0, $len);
@@ -1643,6 +1675,12 @@ try {
                 if (!empty($in[$k]) && !str_contains((string) $in[$k], '•')) {
                     $out[$k] = trim((string) $in[$k]);
                 }
+            }
+            if (array_key_exists('fk_alert_auto', $in)) {
+                $out['fk_alert_auto'] = filter_var($in['fk_alert_auto'], FILTER_VALIDATE_BOOLEAN);
+            }
+            if (isset($in['fk_alert_rate']) && is_numeric($in['fk_alert_rate'])) {
+                $out['fk_alert_rate'] = max(30, min(86400, (int) $in['fk_alert_rate']));
             }
             if (array_key_exists('live_auto_sync', $in)) {
                 $out['live_auto_sync'] = filter_var($in['live_auto_sync'], FILTER_VALIDATE_BOOLEAN);
@@ -1886,6 +1924,9 @@ try {
             'relay_user'      => $config['dashboard_relay']['user'] ?? '',
             'relay_password'  => $mask((string) ($config['dashboard_relay']['password'] ?? '')),
             'claude_alert_key'=> $mask((string) ($config['ai']['claude_alert_key'] ?? '')),
+            'fk_alert_auto'   => (bool) ($config['ai']['forklift_alert']['auto'] ?? true),
+            'fk_alert_cams'   => implode(', ', (array) ($config['ai']['forklift_alert']['cams'] ?? [])),
+            'fk_alert_rate'   => max(30, (int) (($config['ai']['forklift_alert']['rate_sec'] ?? 0) ?: 300)),
             'live_stream_base'=> $config['live']['stream_base'] ?? '',
             'live_webrtc_base'=> $config['live']['webrtc_base'] ?? '',
             'live_stream_token'=> $mask((string) ($config['live']['stream_token'] ?? '')),

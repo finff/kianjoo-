@@ -67,7 +67,7 @@
     ai: ['settings', 'mon', 'notify', 'models', 'th'], tickets: ['sla', 'notify', 'alerts', 'settings'], rules: ['alerts', 'notify', 'settings'], roles: ['roles'],
     users: ['users', 'links', 'roles', 'types'], integrations: ['int', 'notify', 'mail'], attendance: ['settings']
   };
-  var SECTION_NS = { general: ['reports'], cameras: ['sense', 'relay', 'live', 'pb'], ai: ['th'], tickets: ['sla', 'esc', 'merge'], integrations: ['hooks', 'tg', 'mail'], roles: ['roles'], rules: ['strg'] };
+  var SECTION_NS = { general: ['reports'], cameras: ['sense', 'relay', 'fka', 'live', 'pb'], ai: ['th'], tickets: ['sla', 'esc', 'merge'], integrations: ['hooks', 'tg', 'mail'], roles: ['roles'], rules: ['strg'] };
 
   var CRON_LINE = '* * * * * curl -s "https://kianjoo.weststar-dev.com/api/pipeline/run?token=PROVISION_TOKEN" > /dev/null 2>&1';
   var CRON_PHP = '* * * * * php ~/public_html/kianjoo.weststar-dev.com/bin/ai_worker.php > /dev/null 2>&1';
@@ -246,6 +246,14 @@
       var o = {};
       ['sense_api_base', 'sense_account', 'image_base'].forEach(function (k) { if (k in d) o[k] = d[k].trim(); });
       if (d.sense_password) o.sense_password = d.sense_password;
+      return post('/settings', o);
+    },
+    fka: function (d) {
+      var o = {};
+      if ('fk_alert_cams' in d) o.fk_alert_cams = d.fk_alert_cams.trim();
+      if ('fk_alert_rate' in d) o.fk_alert_rate = n0(d.fk_alert_rate);
+      if ('fk_alert_auto' in d) o.fk_alert_auto = d.fk_alert_auto === '1';
+      if (d.claude_alert_key) o.claude_alert_key = d.claude_alert_key;
       return post('/settings', o);
     },
     relay: function (d) {
@@ -511,6 +519,15 @@
         field('User', inp('relay', 'relay_user', st.relay_user)) +
         field('Password', inp('relay', 'relay_password', '', { secret: true, type: 'password', ph: st.relay_password || 'not set' }), 'Leave blank to keep the stored password.') + '</div>' +
         msgLine('relay') });
+    var fkOn = st.fk_alert_auto !== false;
+    var fka = card({ icon: 'forklift', tone: fkOn ? 'success' : '', title: 'Forklift PPE check (Claude)',
+      sub: fkOn ? 'On — body detections without helmet / vest are checked for a forklift operator; violations open a ticket' : 'Off',
+      body: '<div class="kjs-rows">' + row('scan-eye', 'Auto-check body-attribute detections', 'Only detections where SenseStudio reports no helmet or no vest are sent to Claude.',
+          draftSw('fka', 'fk_alert_auto', fkOn, 'Forklift PPE check')) + '</div>' +
+        '<div class="kjs-form">' + field('Cameras (blank = all)', inp('fka', 'fk_alert_cams', st.fk_alert_cams, { ph: 'CAM05, CAM02' })) +
+        field('At most one check per camera every (s)', inp('fka', 'fk_alert_rate', String(st.fk_alert_rate || 300), { ph: '300' })) +
+        field('Claude key for this check', inp('fka', 'claude_alert_key', '', { secret: true, type: 'password', ph: st.claude_alert_key || 'main key' }), 'Leave blank to keep the stored key.', 'is-wide') + '</div>' +
+        '<div class="kjs-muted">Alert endpoint: POST /api/alerts/forklift-ppe?token=INGEST_TOKEN</div>' });
     var auto = st.live_auto_sync != null ? !!st.live_auto_sync : ((lb && lb.autoSync != null) ? !!lb.autoSync : true);
     var live = card({ icon: 'radio-tower', tone: bs.tone === 'danger' ? 'danger' : 'success', title: 'Live video bridge (go2rtc)', sub: bs.text,
       actions: btn('live-test', 'Test bridge', 'activity', 'kj-btn-secondary kj-btn-sm') + btn('live-sync', 'Register all sources', 'refresh-cw', 'kj-btn-secondary kj-btn-sm', null, bs.cfg ? '' : ' disabled'),
@@ -555,7 +572,7 @@
     var net = card({ icon: 'network', title: 'Network test', sub: nd && nd.at ? String(nd.at).replace('T', ' ').slice(0, 19) + ' · ' + (ns.pass || 0) + ' pass · ' + (ns.warn || 0) + ' warn · ' + (ns.fail || 0) + ' fail' : 'TCP latency, loss, RTSP handshake, TTFB and throughput from the server to every source (up to ~50 s).',
       actions: btn('net-run', S.netBusy ? 'Testing…' : 'Run network test', 'gauge', 'kj-btn-secondary kj-btn-sm', '', S.netBusy ? ' disabled' : ''),
       body: (netRows.length ? '<div class="kj-table-wrap"><table class="kj-table"><thead><tr><th>Target</th><th class="kj-num">TCP</th><th class="kj-num">Loss</th><th class="kj-num">TTFB</th><th class="kj-num">Throughput</th><th>Result</th><th></th></tr></thead><tbody>' + netRows.join('') + '</tbody></table></div>' : '') + msgLine('net') });
-    return sec(m, chip(bs.text.split(' · ')[0], bs.tone, true), kpis + '<div class="kjs-grid-2">' + sense + relay + '</div>' + live + sources + playbackCard(st, src) + net);
+    return sec(m, chip(bs.text.split(' · ')[0], bs.tone, true), kpis + '<div class="kjs-grid-2">' + sense + relay + '</div>' + fka + live + sources + playbackCard(st, src) + net);
   };
 
   /* ── Violation playback (agent B): NVR / camera RTSP playback, lib/Playback.php ── */
