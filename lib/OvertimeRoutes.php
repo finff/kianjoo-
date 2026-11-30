@@ -137,7 +137,7 @@ try {
         fputcsv($out, ['Date', 'Staff ID', 'Employee', 'Department', 'Plant', 'Shift', 'Shift end', 'First sighting (check-in)',
                        'Check-in location', 'Check-in camera', 'Last sighting (check-out)', 'Check-out location', 'Check-out camera',
                        'OT type', 'Captured OT (min)', 'OT (min)', 'OT (h)', 'Status', 'Decided by', 'Decided at', 'Note',
-                       'Recalculated since decision', 'How it was derived']);
+                       'Recalculated since decision', 'How it was derived'], ',', '"', '\\');
         foreach ($res['records'] as $r) {
             $row = [$r['date'], $r['staffId'], $r['name'], $r['department'], $r['plant'], $r['shift'], $r['shiftEnd'],
                     $hm($r['inAt']), $r['inLoc'], $r['inCam'], $hm($r['outAt']), $r['outLoc'], $r['outCam'],
@@ -146,7 +146,7 @@ try {
                     (string) $r['decidedBy'], (string) $r['decidedAt'], (string) $r['note'], $r['changed'] ? 'Yes' : '',
                     $r['explain'] . ' Rule: ' . $r['rule']];
             // Neutralise spreadsheet formulas in operator-entered text.
-            fputcsv($out, array_map(static fn ($c) => is_string($c) && preg_match('/^[=+\-@]/', $c) ? "'" . $c : $c, $row));
+            fputcsv($out, array_map(static fn ($c) => is_string($c) && preg_match('/^[=+\-@]/', $c) ? "'" . $c : $c, $row), ',', '"', '\\');
         }
         fclose($out);
         exit;

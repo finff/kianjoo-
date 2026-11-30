@@ -30,6 +30,9 @@ declare(strict_types=1);
 
 define('APP_ROOT', dirname(__DIR__));
 
+// Warnings go to the error log only — printed into a JSON / CSV body they break the client.
+ini_set('display_errors', '0');
+
 $config = require APP_ROOT . '/config/config.php';
 
 require_once APP_ROOT . '/lib/Response.php';
@@ -804,10 +807,10 @@ try {
         header('Cache-Control: no-store');
         $out = fopen('php://output', 'w');
         fwrite($out, "\xEF\xBB\xBF");   // BOM so Excel opens UTF-8 names correctly
-        fputcsv($out, $head);
+        fputcsv($out, $head, ',', '"', '\\');
         foreach ($rows as $r) {
             // Neutralise spreadsheet formulas in operator-entered text.
-            fputcsv($out, array_map(static fn ($c) => is_string($c) && preg_match('/^[=+\-@]/', $c) ? "'" . $c : $c, $r));
+            fputcsv($out, array_map(static fn ($c) => is_string($c) && preg_match('/^[=+\-@]/', $c) ? "'" . $c : $c, $r), ',', '"', '\\');
         }
         fclose($out);
         exit;
@@ -855,7 +858,7 @@ try {
         $out = fopen('php://output', 'w');
         fwrite($out, "\xEF\xBB\xBF");
         foreach ($rows as $r) {
-            fputcsv($out, array_map(static fn ($c) => is_string($c) && preg_match('/^[=+\-@]/', $c) ? "'" . $c : $c, $r));
+            fputcsv($out, array_map(static fn ($c) => is_string($c) && preg_match('/^[=+\-@]/', $c) ? "'" . $c : $c, $r), ',', '"', '\\');
         }
         fclose($out);
         exit;
@@ -919,7 +922,7 @@ try {
         $out = fopen('php://output', 'w');
         fwrite($out, "\xEF\xBB\xBF");
         foreach ($rows as $r) {
-            fputcsv($out, array_map(static fn ($c) => is_string($c) && preg_match('/^[=+\-@]/', $c) ? "'" . $c : $c, $r));
+            fputcsv($out, array_map(static fn ($c) => is_string($c) && preg_match('/^[=+\-@]/', $c) ? "'" . $c : $c, $r), ',', '"', '\\');
         }
         fclose($out);
         exit;
@@ -983,7 +986,7 @@ try {
         $out = fopen('php://output', 'w');
         fwrite($out, "\xEF\xBB\xBF");
         foreach ($rows as $r) {
-            fputcsv($out, array_map(static fn ($c) => is_string($c) && preg_match('/^[=+\-@]/', $c) ? "'" . $c : $c, $r));
+            fputcsv($out, array_map(static fn ($c) => is_string($c) && preg_match('/^[=+\-@]/', $c) ? "'" . $c : $c, $r), ',', '"', '\\');
         }
         fclose($out);
         exit;
@@ -1055,7 +1058,7 @@ try {
         $out = fopen('php://output', 'w');
         fwrite($out, "\xEF\xBB\xBF");
         foreach ($rows as $r) {
-            fputcsv($out, array_map(static fn ($c) => is_string($c) && preg_match('/^[=+\-@]/', $c) ? "'" . $c : $c, $r));
+            fputcsv($out, array_map(static fn ($c) => is_string($c) && preg_match('/^[=+\-@]/', $c) ? "'" . $c : $c, $r), ',', '"', '\\');
         }
         fclose($out);
         exit;
@@ -2133,7 +2136,7 @@ try {
             $out = fopen('php://output', 'w');
             fwrite($out, "\xEF\xBB\xBF");
             foreach ($rows as $r) {
-                fputcsv($out, array_map(static fn ($c) => is_string($c) && preg_match('/^[=+\-@]/', $c) ? "'" . $c : $c, $r));
+                fputcsv($out, array_map(static fn ($c) => is_string($c) && preg_match('/^[=+\-@]/', $c) ? "'" . $c : $c, $r), ',', '"', '\\');
             }
             fclose($out);
             exit;
@@ -2163,7 +2166,7 @@ try {
             $out = fopen('php://output', 'w');
             fwrite($out, "\xEF\xBB\xBF");
             foreach ($rows as $r) {
-                fputcsv($out, array_map(static fn ($c) => is_string($c) && preg_match('/^[=+\-@]/', $c) ? "'" . $c : $c, $r));
+                fputcsv($out, array_map(static fn ($c) => is_string($c) && preg_match('/^[=+\-@]/', $c) ? "'" . $c : $c, $r), ',', '"', '\\');
             }
             fclose($out);
             exit;

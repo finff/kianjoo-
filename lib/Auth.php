@@ -80,6 +80,25 @@ final class Auth
     public static function session(): void
     {
         if (session_status() !== PHP_SESSION_ACTIVE) {
+            // Sessions live in the app's own storage for 12 h. The shared host's
+            // default (/tmp, ~24 min, purged by other sites' GC) signed users out
+            // of session-only pages while the token-polled dashboard looked fine.
+            $life = 12 * 3600;
+            $dir  = dirname(__DIR__) . '/storage/sessions';
+            if (!is_dir($dir)) {
+                @mkdir($dir, 0700, true);
+            }
+            if (is_dir($dir) && is_writable($dir)) {
+                session_save_path($dir);
+            }
+            ini_set('session.gc_maxlifetime', (string) $life);
+            session_set_cookie_params([
+                'lifetime' => $life,
+                'path'     => '/',
+                'secure'   => (($_SERVER['HTTPS'] ?? '') !== '' && ($_SERVER['HTTPS'] ?? '') !== 'off'),
+                'httponly' => true,
+                'samesite' => 'Lax',
+            ]);
             session_name('TMNSSESS');
             session_start();
         }
