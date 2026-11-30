@@ -118,10 +118,10 @@ final class ForkliftAlert
         }
         // Skip only when SenseStudio itself confirms both helmet and vest. Person-presence
         // policies (e.g. "All(Human)" ROI events) carry no PPE attributes — Claude judges those.
+        // Ppe::itemState reads every attribute style (HatsType, WithReflectiveVest, "Reflective vest": "1" …).
+        require_once __DIR__ . '/Ppe.php';
         $d = (array) ($rec['decoded'] ?? []);
-        $hat  = (string) ($d['HatsType'] ?? '');
-        $vest = (string) ($d['WithReflectiveVest'] ?? '');
-        return !(strcasecmp($hat, 'Helmet') === 0 && $vest === 'ReflectiveVest');
+        return !(Ppe::itemState('helmet', $d) === true && Ppe::itemState('vest', $d) === true);
     }
 
     /** True when this camera had a review (or an alert still pending) within $rate seconds. */

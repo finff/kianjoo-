@@ -180,7 +180,7 @@ final class Attributes
      *
      * @return array{key:string,feature:?string,category:?string,value:string,value_name:?string,conf:?float}
      */
-    public static function decodeOne(string $key, string $value, ?string $conf = null): array
+    public static function decodeOne(string $key, string $value, ?string $conf = null, ?string $orig = null): array
     {
         $id  = self::isIntLike($key) ? (int) $key : null;
         $def = ($id !== null && isset(self::MAP[$id])) ? self::MAP[$id] : null;
@@ -198,6 +198,14 @@ final class Attributes
             }
             if (isset($liveDef['values'][$value]) && $liveDef['values'][$value] !== '') {
                 $valueName = (string) $liveDef['values'][$value];
+            } elseif (($value === '0' || $value === '1') && count((array) ($liveDef['values'] ?? [])) === 1) {
+                // A yes/no policy target ("Reflective vest" 1 = yes) names only the value the
+                // operator picked; the other one of the pair is its opposite.
+                $opt = strtolower(trim((string) reset($liveDef['values'])));
+                $flip = ['yes' => 'no', 'no' => 'yes', 'true' => 'false', 'false' => 'true', 'with' => 'without', 'without' => 'with'];
+                if (isset($flip[$opt]) && (string) key($liveDef['values']) !== $value) {
+                    $valueName = $flip[$opt];
+                }
             }
         }
         if ($valueName !== null) {
@@ -218,6 +226,11 @@ final class Attributes
                 $vid = self::isIntLike($value) ? (int) $value : $value;
                 $valueName = $def['values'][$vid] ?? null;
             }
+        }
+        // SenseStudio's own value text (originalValue, e.g. "hat_style_type_without")
+        // names values the tables above don't know.
+        if ($valueName === null && $orig !== null && $orig !== '' && !is_numeric($orig)) {
+            $valueName = $orig;
         }
 
         return [
@@ -249,7 +262,8 @@ final class Attributes
             $rec = self::decodeOne(
                 (string) $a['key'],
                 isset($a['value']) ? (string) $a['value'] : '',
-                isset($a['conf']) ? (string) $a['conf'] : null
+                isset($a['conf']) ? (string) $a['conf'] : null,
+                isset($a['originalValue']) && is_scalar($a['originalValue']) ? (string) $a['originalValue'] : null
             );
             $list[] = $rec;
             if ($rec['feature'] !== null) {

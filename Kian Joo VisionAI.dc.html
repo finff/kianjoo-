@@ -1152,14 +1152,18 @@
         <div class="att-panel">
           <div class="c129">Cleaning sessions</div>
           <div class="att-thead cl-cols">
-            <span>SESSION</span><span>AREA</span><span>STATUS</span><span>OBSERVED</span><span>PPE DURING CLEANING</span><span>CONFIRMATION</span><span class="cl-act-h">ACTION</span>
+            <span>SESSION</span><span>AREA</span><span>STATUS</span><span>OBSERVED · AI</span><span>PPE DURING CLEANING</span><span>CONFIRMATION</span><span class="cl-act-h">ACTION</span>
           </div>
           <sc-for list="{{ clSessions }}" as="s" hint-placeholder-count="5">
             <div class="att-row cl-cols">
               <div><div class="att-name">{{ s.name }}</div><div class="att-src">{{ s.when }}</div></div>
               <div><div class="att-loc">{{ s.where }}</div><div class="att-attrs">{{ s.req }}</div></div>
               <div class="att-status" style="color:{{ s.stateCol }}">{{ s.state }}</div>
-              <div class="att-loc" style="color:{{ s.observedCol }}">{{ s.observed }}</div>
+              <div><div class="att-loc" style="color:{{ s.observedCol }}">{{ s.observed }}</div>
+                <sc-if value="{{ s.hasAi }}" hint-placeholder-val="{{ false }}">
+                  <div class="cl-ai"><sc-if value="{{ s.hasAiImg }}" hint-placeholder-val="{{ false }}"><span class="cl-ai-img" style="background:{{ s.aiThumb }}" onClick="{{ s.onAiImg }}" title="Open AI evidence"></span></sc-if><span class="att-attrs" style="color:{{ s.aiCol }}">{{ s.ai }}</span></div>
+                </sc-if>
+              </div>
               <div class="att-loc" style="color:{{ s.ppeCol }}">{{ s.ppe }}</div>
               <div><div class="att-status" style="color:{{ s.confCol }}">{{ s.conf }}</div><div class="att-attrs">{{ s.note }}</div></div>
               <div class="att-unk-btns cl-act">
@@ -1174,6 +1178,24 @@
             <div class="c100 att-cap">No cleaning sessions scheduled in this range.</div>
           </sc-if>
         </div>
+
+        <sc-if value="{{ clHasAiUn }}" hint-placeholder-val="{{ false }}">
+        <div class="att-panel">
+          <div class="c129">AI-detected cleaning (unscheduled)</div>
+          <div class="att-attrs">Cleaning seen by the AI check outside every scheduled window — supporting evidence, not a confirmation.</div>
+          <div class="ppe-viol-grid">
+            <sc-for list="{{ clAiUn }}" as="v" hint-placeholder-count="4">
+              <div class="ppe-viol">
+                <div class="ppe-viol-img" style="background:{{ v.thumb }}" onClick="{{ v.onOpen }}"></div>
+                <div class="ppe-viol-miss cl-ai-ok">{{ v.act }}</div>
+                <div class="att-loc">{{ v.where }}</div>
+                <div class="att-src">{{ v.cam }} · {{ v.time }}</div>
+                <div class="att-attrs">{{ v.reason }}</div>
+              </div>
+            </sc-for>
+          </div>
+        </div>
+        </sc-if>
 
         <div class="ppe-grid cl-grid">
           <div class="att-panel">

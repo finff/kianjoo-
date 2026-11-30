@@ -359,6 +359,97 @@ class Component extends DCLogic {
     const wait=Math.max(0, 1000-(Date.now()-(this._vtAt||0)));
     this._vtT=setTimeout(()=>{ this._vtT=null; this._vtAt=Date.now(); this.setState(s=>({vTick:(s.vTick||0)+1})); }, wait);
   }
+  // ── Custom detection frame capture (/api/custom-detect/due + /frame, Settings → Custom detection) ──
+  // Every poll_sec the server lists the streams with a case due; this tab grabs a frame
+  // (a tile already playing it, else a short hidden WebRTC session) and posts it as JPEG.
+  // The server re-checks what is due, so several open dashboards only cost a cheap no-op.
+  cdStart(){
+    if(this._cd || typeof document==='undefined' || typeof fetch!=='function') return;
+    const cd=this._cd={t:null, poll:15, fails:0, off:false, busy:false};
+    const next=(sec)=>{ if(cd.off) return; clearTimeout(cd.t); cd.t=setTimeout(tick, Math.max(5, sec)*1000); };
+    const tick=()=>{
+      if(cd.off) return;
+      const P=window.KJPages;
+      if(this.state.demo || document.hidden || cd.busy || (P && P.isStaff && P.isStaff())){ next(cd.poll); return; }
+      cd.busy=true;
+      fetch(this.liveApiUrl('/custom-detect/due'), {cache:'no-store', credentials:'same-origin'})
+        .then(r=>{
+          if(r.status===401 || r.status===403 || r.status===404){ cd.off=true; console.debug('[custom-detect] frame worker off — HTTP '+r.status); return null; }
+          if(!r.ok) throw new Error('due HTTP '+r.status);
+          return r.json(); })
+        .then(d=>{ if(!d) return;
+          if(d.ok===false) throw new Error(d.error||'due failed');
+          const ps=+d.poll_sec; if(ps>0) cd.poll=Math.min(300, Math.max(5, ps));
+          const due=(Array.isArray(d.streams)?d.streams:[]).map(x=>x&&x.stream).filter(Boolean).slice(0, 2);
+          let bad=0;
+          return due.reduce((p,s)=>p.then(()=>this.cdSend(s).catch(e=>{ bad++; console.debug('[custom-detect]', s, e&&e.message||e); })), Promise.resolve())
+            .then(()=>{ if(due.length && bad===due.length) throw new Error('frame posts failed'); cd.fails=0; }); })
+        .catch(e=>{ cd.fails++; console.debug('[custom-detect]', e&&e.message||e); })
+        .then(()=>{ cd.busy=false; next(cd.fails ? Math.min(300, cd.poll*Math.pow(2, Math.min(cd.fails, 5))) : cd.poll); });
+    };
+    next(5);
+  }
+  cdStop(){ const cd=this._cd; if(!cd) return; cd.off=true; clearTimeout(cd.t); this._cd=null; }
+  // One due stream → frame → POST raw JPEG. Resolves null when no frame could be had (server snapshots cover those).
+  cdSend(stream){
+    return this.captureFrame(stream, {live:true}).then(b=>{ if(!b) return null;
+      return fetch(this.liveApiUrl('/custom-detect/frame?stream='+encodeURIComponent(stream)), {method:'POST', cache:'no-store', credentials:'same-origin',
+          headers:{'Content-Type':'image/jpeg'}, body:b})
+        .then(r=>{ if(!r.ok) throw new Error('frame HTTP '+r.status); return r.json().catch(()=>null); }); });
+  }
+  // One JPEG frame (≤1280 px wide) of a stream: from a <video> already playing it, else —
+  // with o.live and a WebRTC stream — from a short hidden WHEP session. Blob or null.
+  captureFrame(stream, o){
+    o=o||{};
+    if(!stream || this.state.demo || typeof document==='undefined') return Promise.resolve(null);
+    const v=this.cdFindVideo(stream);
+    const viaRtc=()=>(o.live && this.webrtcOk(stream)) ? this.cdRtcFrame(stream) : null;
+    if(v && v.readyState>=2 && v.videoWidth>0) return this.cdGrab(v).then(b=>b || viaRtc());   // null = tainted (cross-origin tile)
+    return Promise.resolve(viaRtc());
+  }
+  // The page's <video> showing this stream: relay/WebRTC players by their session, URL players by src.
+  cdFindVideo(stream){
+    const want=this.videoSrc(stream); let best=null;
+    Array.prototype.some.call(document.querySelectorAll('video'), v=>{
+      if(v._cdTmp) return false;
+      const r=v._relay, ds=v.getAttribute('data-src')||'';
+      const hit=(r && !r.stopped && r.stream===stream) || (!!want && (ds===want || v._src===want)) || ds.replace(/[?&].*$/,'')==='relay:'+stream;
+      if(!hit) return false;
+      if(v.readyState>=2 && v.videoWidth>0){ best=v; return true; }
+      best=best||v; return false;
+    });
+    return best;
+  }
+  cdGrab(v){
+    return new Promise(res=>{
+      try{
+        const w=v.videoWidth, h=v.videoHeight; if(!w || !h){ res(null); return; }
+        const k=Math.min(1, 1280/w), cv=document.createElement('canvas');
+        cv.width=Math.round(w*k); cv.height=Math.round(h*k);
+        cv.getContext('2d').drawImage(v, 0, 0, cv.width, cv.height);
+        cv.toBlob(b=>res(b && b.size>0 ? b : null), 'image/jpeg', 0.8);
+      }catch(e){ res(null); }          // SecurityError: cross-origin tile without CORS
+    });
+  }
+  // Temporary off-DOM WebRTC reader. Uses rtcStart() with its own session object, so it is
+  // never registered in _relayActive and never displaces a visible tile; always stopped after.
+  cdRtcFrame(stream){
+    this._cdRtc=this._cdRtc||{};
+    if(this._cdRtc[stream]) return this._cdRtc[stream];
+    const p=new Promise(res=>{
+      const v=document.createElement('video');
+      v.muted=true; v.playsInline=true; v.setAttribute('muted',''); v.setAttribute('playsinline',''); v._cdTmp=true;
+      const c={stopped:false, jm:null, ab:null, pc:null, fails:0, frames:0, stream, v}; v._relay=c;
+      let done=false, to=null, poll=null;
+      const fin=(b)=>{ if(done) return; done=true; clearTimeout(to); clearInterval(poll); this.relayStop(v); res(b||null); };
+      to=setTimeout(()=>fin(null), 8000);
+      // First decoded frame → wait a moment past the keyframe, then grab.
+      poll=setInterval(()=>{ if(v.readyState>=2 && v.videoWidth>0){ clearInterval(poll); setTimeout(()=>{ if(!done) this.cdGrab(v).then(fin); }, 500); } }, 250);
+      try{ this.rtcStart(v, c, ()=>{}, ()=>fin(null)); }catch(e){ fin(null); }
+    });
+    this._cdRtc[stream]=p;
+    return p.then(b=>{ delete this._cdRtc[stream]; return b; });
+  }
 
   // ── Demo mode ────────────────────────────────────────────
   toggleDemo(){
@@ -641,6 +732,7 @@ class Component extends DCLogic {
     document.addEventListener('click', this._tbDate);
     this.clockT = setInterval(()=>{ this.tickStills(); this.setState({now:Date.now()}); this.mountVideos(); }, 1000);
     if(this.state.demo){ this.applyDemo(); } else { this.fetchFeed(); }
+    this.cdStart();          // Custom detection: posts frames of due WebRTC cameras (no-op until the server lists some)
     // 5 s feed poll. Each payload is forwarded to the active page module's onFeed
     // (KJPages.dispatchFeed in fetchFeed); the 30 s overview refresh lives in pages/dashboard.js.
     this.pollT = setInterval(()=>{
@@ -657,7 +749,7 @@ class Component extends DCLogic {
     // from the canonical nav config, and owns Back/Forward (popstate + hashchange).
     if(window.KJPages) window.KJPages.boot(this);
   }
-  componentWillUnmount(){ if(window.KJApp===this) window.KJApp=null; clearInterval(this.clockT); clearInterval(this.pollT); if(this._keys) document.removeEventListener('keydown', this._keys); if(this._tbDate) document.removeEventListener('click', this._tbDate); if(window.KJPages) window.KJPages.stop(); }
+  componentWillUnmount(){ if(window.KJApp===this) window.KJApp=null; clearInterval(this.clockT); clearInterval(this.pollT); this.cdStop(); if(this._keys) document.removeEventListener('keydown', this._keys); if(this._tbDate) document.removeEventListener('click', this._tbDate); if(window.KJPages) window.KJPages.stop(); }
 
   // Pull live SenseTime detections from the same-origin feed and map them into
   // the incident + camera-tile shapes the UI already renders.
@@ -2712,6 +2804,22 @@ class Component extends DCLogic {
       ['COMPLIANCE', ck.compliance==null?'—':(ck.compliance+'%'), ck.compliance==null?'var(--text3)':(ck.compliance>=95?'var(--ok)':(ck.compliance>=80?'var(--gold)':'var(--crit)')), 'checks with all required PPE'],
       ['NO ACTIVITY SEEN', ck.noActivity||0, ck.noActivity?'var(--high)':'var(--ok)', 'ended sessions with nobody detected'],
     ].map(([label,value,tone,sub])=>({label, value:String(value), tone, sub}));
+    const CL_ACT={mopping:'mopping', sweeping:'sweeping', wiping:'wiping', vacuuming:'vacuuming', scrubbing:'scrubbing', trolley:'cleaning trolley', other:'cleaning'};
+    const clAi=(s)=>{ const a=s.ai; if(!a) return {hasAi:false, ai:'', aiCol:'var(--text3)', hasAiImg:false, aiThumb:'', onAiImg:()=>{}};
+      const b=a.best||null, acts=(a.activities||[]).map(x=>CL_ACT[x]||x).join(', ');
+      const span=a.first?(String(a.first).slice(11,16)+(a.last&&a.last!==a.first?'–'+String(a.last).slice(11,16):'')):'';
+      const txt=a.status==='detected'?('✓ AI: '+acts+' · '+span+(a.count>1?' · ×'+a.count:''))
+        :(a.status==='not_seen'?('AI: no cleaning seen ('+a.checks+' check'+(a.checks===1?'':'s')+')'):(a.status==='upcoming'?'AI: watching when it starts':'AI: no checks in window'));
+      return {hasAi:true, ai:txt, aiCol:a.status==='detected'?'var(--ok)':(a.status==='not_seen'?'var(--gold)':'var(--text3)'),
+        hasAiImg:!!(b&&b.image), aiThumb:b&&b.image?`url('${b.image}') center/cover no-repeat`:'',
+        onAiImg:()=>{ if(b&&b.image) this.openLightbox(b.image, 'AI-detected cleaning · '+(CL_ACT[b.activity]||b.activity)+' · '+b.location+' · '+String(b.time).slice(0,16)
+          +(b.confidence!=null?' · '+Math.round(100*b.confidence)+'%':'')+(b.reason?' — '+b.reason:'')); }}; };
+    const clAiUn=(cd.aiUnscheduled||[]).map(v=>({
+      thumb:v.image?`url('${v.image}') center/cover no-repeat`:grad,
+      act:'✓ '+((CL_ACT[v.activity]||v.activity||'cleaning').replace(/^./,c=>c.toUpperCase()))+(v.confidence!=null?' · '+Math.round(100*v.confidence)+'%':''),
+      where:[v.location].filter(Boolean).join(' · '), cam:v.camera, time:String(v.time).slice(0,16), reason:v.reason||'',
+      onOpen:()=>{ if(v.image) this.openLightbox(v.image, 'AI-detected cleaning (unscheduled) · '+v.location+' · '+String(v.time).slice(0,16)+(v.reason?' — '+v.reason:'')); },
+    }));
     const CL_STATE={upcoming:['UPCOMING','var(--text3)'], in_progress:['IN PROGRESS','var(--gold)'], ended:['ENDED','var(--text2)']};
     const clSessions=(cd.sessions||[]).map(s=>{ const stt=CL_STATE[s.state]||[s.state,'var(--text3)'];
       const comp=s.checks?Math.round(100*(s.checks-s.violations)/s.checks):null;
@@ -2728,6 +2836,8 @@ class Component extends DCLogic {
         confCol:s.confirmed==='done'?'var(--ok)':(s.confirmed==='not_done'?'var(--crit)':'var(--text3)'),
         note:s.note||'', canConfirm:s.state!=='upcoming',
         onDone:()=>this.confirmCl(s,'done'), onNotDone:()=>this.confirmCl(s,'not_done'),
+        // AI-detected cleaning (lib/CleaningAi.php) — supporting evidence, never a confirmation.
+        ...clAi(s),
       }; });
     const clViol=(cd.violations||[]).map(v=>({
       thumb:v.image?`url('${v.image}') center/cover no-repeat`:grad,
@@ -3629,6 +3739,7 @@ class Component extends DCLogic {
       spTabPpe:st.spTab==='ppe', ppeRuleRows,
       isCleaning:st.page==='cleaning', clKpis, clSessions, clViol, clByItem, clEdit,
       clNoSessions:!!cd.from && clSessions.length===0, clNoViol:!!cd.from && clViol.length===0,
+      clAiUn, clHasAiUn:clAiUn.length>0,
       clNoSchedules:!!cd.from && !(cd.schedules||[]).length,
       clPlantSel, clLocSel, clItemSel, clMsg:st.clMsg||'', clStatus:cf.busy?'Loading…':(cf.err||''),
       clFrom:cf.from||cd.from||'', clTo:cf.to||cd.to||'',

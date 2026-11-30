@@ -47,6 +47,9 @@ final class Claude
         'chat'                 => ['sonnet', 4096,  'low',    120],
         'insight'              => ['sonnet', 2048,  'low',    90],
         'vision_review'        => ['sonnet', 2048,  'low',    90],
+        // Custom detection (lib/CustomDetect.php): one frame, several operator cases.
+        'custom_detect'        => ['sonnet', 2048,  'low',    60],
+        'custom_detect_fast'   => ['haiku',  1500,  'low',    45],
         'report'               => ['sonnet', 16000, 'medium', 240],
         'report_comprehensive' => ['opus',   16000, 'high',   300],
     ];

@@ -297,6 +297,14 @@ try {
     } catch (Throwable $e) {
         error_log('[feed] monitors: ' . $e->getMessage());
     }
+    // Custom detection: due cases on streams with an HTTP snapshot (≤ once per 30 s,
+    // per-stream flock shared with the browser frame route; never breaks the feed).
+    try {
+        require_once APP_ROOT . '/lib/CustomDetect.php';
+        CustomDetect::maybeRun($pdo, $config, 12);
+    } catch (Throwable $e) {
+        error_log('[feed] custom detect: ' . $e->getMessage());
+    }
 
     // The recent window, PLUS every detection that is still open or acknowledged
     // however old it is — nothing disappears from the incident list until it is

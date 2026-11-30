@@ -266,3 +266,47 @@
 @media (max-width: 560px) {
   .kjs-att-ot-grid { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* ── Custom detection (cases, test panel, runs, editor modal) ─────── */
+.kjs-cd-row.is-off .kjs-cell-name { color: var(--kj-text-2); }
+.kjs-cd-table .kjs-click { max-width: 320px; }
+.kjs-cd-table .kjs-switch { width: 40px; height: 24px; }
+.kjs-cd-table .kjs-switch::after { width: 18px; height: 18px; }
+.kjs-cd-table .kjs-switch.is-on::after { transform: translateX(16px); }
+.kjs-cd-btns { flex-wrap: nowrap; gap: 4px; }
+.kjs-cd-filter { width: auto; min-width: 160px; height: 32px; }
+.kjs-cd-note { max-width: 320px; font-size: var(--kj-fs-xs); color: var(--kj-text-2); }
+.kjs-cd-note.is-err { color: var(--kj-danger); }
+.kjs-cd-check { display: inline-flex; align-items: center; gap: var(--kj-s-2); font-size: var(--kj-fs-sm); color: var(--kj-text-2); cursor: pointer; }
+.kjs-cd-check input { width: 16px; height: 16px; accent-color: var(--kj-primary); }
+.kjs-cd-verdict { display: flex; flex-direction: column; gap: var(--kj-s-2); padding: var(--kj-s-3); border-radius: var(--kj-r-md); background: var(--kj-surface-2); border: 1px solid var(--kj-border); }
+.kjs-cd-verdict.is-hit { border-color: var(--kj-danger); background: var(--kj-danger-soft); }
+.kjs-cd-params-out { display: flex; flex-wrap: wrap; gap: var(--kj-s-2) var(--kj-s-4); }
+.kjs-cd-kv { display: flex; flex-direction: column; gap: 2px; font-size: var(--kj-fs-sm); font-weight: var(--kj-fw-semi); }
+.kjs-cd-params { display: flex; flex-direction: column; gap: var(--kj-s-2); }
+.kjs-cd-params:empty { display: none; }
+.kjs-cd-param { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1.2fr) minmax(0, 1fr) auto; gap: var(--kj-s-2); align-items: center; }
+.kjs-cd-streams { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--kj-s-2); max-height: 260px; overflow-y: auto; }
+.kjs-cd-stream { display: flex; align-items: center; gap: var(--kj-s-2); padding: 8px var(--kj-s-3); border: 1px solid var(--kj-border); border-radius: var(--kj-r-sm); background: var(--kj-surface); cursor: pointer; min-width: 0; }
+.kjs-cd-stream:hover { border-color: var(--kj-border-strong); }
+.kjs-cd-stream:has(input:checked) { border-color: var(--kj-primary); background: var(--kj-primary-soft); }
+.kjs-cd-stream.is-gone { border-style: dashed; }
+.kjs-cd-stream input { width: 16px; height: 16px; accent-color: var(--kj-primary); flex-shrink: 0; }
+.kjs-cd-stream-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--kj-fs-sm); font-weight: var(--kj-fw-semi); }
+.kjs-cd-stream .kj-chip { flex-shrink: 0; }
+@media (max-width: 720px) {
+  .kjs-cd-streams { grid-template-columns: minmax(0, 1fr); }
+  .kjs-cd-param { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+}
+
+/* ── Custom detection → Built-in checks (forklift PPE, cleaning, PPE per camera) ── */
+.kjs-bi-head { margin: var(--kj-s-2) 0 0; font-size: var(--kj-fs-xs); font-weight: var(--kj-fw-semi); letter-spacing: .06em; text-transform: uppercase; color: var(--kj-text-3); }
+.kjs-bi-cams { margin-top: 2px; }
+.kjs-bi-cams .kjs-opt, .kjs-bi-items .kjs-opt { height: 28px; padding: 0 10px; font-size: var(--kj-fs-xs); }
+.kjs-opt.kjs-bi-gone { border-style: dashed; border-color: var(--kj-danger); color: var(--kj-danger); background: var(--kj-danger-soft); }
+.kjs-bi-items { gap: 4px; }
+.kjs-bi-table td { vertical-align: middle; }
+.kjs-bi-table .kjs-switch { width: 40px; height: 24px; }
+.kjs-bi-table .kjs-switch::after { width: 18px; height: 18px; }
+.kjs-bi-table .kjs-switch.is-on::after { transform: translateX(16px); }
+.kjs-bi-row.is-off .kjs-cell-name { color: var(--kj-text-2); }

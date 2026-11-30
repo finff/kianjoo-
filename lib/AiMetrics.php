@@ -54,6 +54,8 @@ final class AiMetrics
     private const CLEAN_RE = '/clean|mop|sweep|wipe/i';
     private const MAX_ROWS = 60000;
     private const PPE_FEATURES = ['HatsType', 'WithReflectiveVest', 'WithGlove', 'ExpressionType', 'ShoesType'];
+    /** PPE attribute confidence cut-off (%) used while Settings → Models leaves ppe_min_conf at 0. */
+    public const PPE_MIN_CONF = 50.0;
 
     private PDO $pdo;
     private array $config;
@@ -74,7 +76,9 @@ final class AiMetrics
      * Apply the operator-tuned thresholds to one push before it is stored.
      * A face match under face_min_similarity loses its identity (becomes an
      * unknown person, tagged FaceBelowThreshold); a PPE attribute under
-     * ppe_min_conf is dropped so PPE rules treat it as "not reported".
+     * ppe_min_conf (0 = the default PPE_MIN_CONF) is dropped so PPE rules
+     * treat it as "not reported". PPE features are the doc names plus any
+     * helmet / vest / hi-vis / goggle feature SenseStudio's dictionary names.
      *
      * @return array{0:array,1:array} [payload, decoded]
      */
@@ -92,12 +96,13 @@ final class AiMetrics
                 $payload['personName'] = '';
             }
         }
-        $ppeMin = (float) $s['ppe_min_conf'];
+        $ppeMin = (float) $s['ppe_min_conf'] ?: self::PPE_MIN_CONF;
         if ($ppeMin > 0 && !empty($decoded['list'])) {
             foreach ($decoded['list'] as $a) {
                 $feat = (string) ($a['feature'] ?? '');
                 $conf = self::pct($a['conf'] ?? null);
-                if ($conf !== null && $conf < $ppeMin && (in_array($feat, self::PPE_FEATURES, true) || stripos($feat, 'goggle') !== false)) {
+                if ($conf !== null && $conf < $ppeMin && isset($decoded['map'][$feat])
+                    && (in_array($feat, self::PPE_FEATURES, true) || preg_match('/goggle|helmet|hard.?hat|reflective|vest|hi.?vis/i', $feat))) {
                     unset($decoded['map'][$feat]);
                     $decoded['map']['PpeLowConf'] = trim(($decoded['map']['PpeLowConf'] ?? '') . ' ' . $feat);
                 }

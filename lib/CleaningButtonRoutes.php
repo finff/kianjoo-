@@ -9,6 +9,8 @@
  *   GET      /cleaning/button/sessions   ?from=&to=&button_id=&location=&status=&limit=&offset=          [read token]
  *   GET      /cleaning/buttons           registered buttons + current state                              [read token]
  *   POST     /cleaning/buttons           {button_id, name?, location?, enabled?} create / update         [admin + settings]
+ *   GET      /cleaning/ai/proof/{id}     WebP evidence of an AI-detected cleaning check (lib/CleaningAi.php) [signed in, or read token]
+ *   GET      /cleaning/ai/recent         ?limit= latest AI cleaning checks (incl. errors)                 [read token]
  *
  * "ingest token" is the same token SenseStudio pushes detections with
  * (Settings → Endpoints & tokens). The provision token works on every route.
@@ -23,8 +25,44 @@ if (!defined('APP_ROOT')) {
     exit;
 }
 
-if (($seg[0] ?? '') !== 'cleaning' || !in_array($seg[1] ?? '', ['button', 'buttons'], true)) {
+if (($seg[0] ?? '') !== 'cleaning' || !in_array($seg[1] ?? '', ['button', 'buttons', 'ai'], true)) {
     return;   // not ours — /cleaning/summary|export|confirm stay in api/index.php
+}
+
+// ── AI-detected cleaning: evidence images + recent checks ───
+if ($seg[1] === 'ai') {
+    require_once APP_ROOT . '/lib/CleaningAi.php';
+    require_once APP_ROOT . '/lib/Auth.php';
+    if ($method !== 'GET') {
+        Response::error('Use GET.', 405);
+    }
+    $caGiven = $token();
+    $caTok   = static function (string $t) use ($caGiven): bool {
+        return $t !== '' && $caGiven !== '' && hash_equals($t, $caGiven);
+    };
+    $caAi = new CleaningAi(Database::connect($config['storage']), $config);
+    if (($seg[2] ?? '') === 'proof' && isset($seg[3]) && ctype_digit((string) $seg[3]) && !isset($seg[4])) {
+        if (Auth::user() === null && !$caTok((string) ($config['auth']['read_token'] ?? '')) && !$caTok((string) ($config['auth']['provision_token'] ?? ''))) {
+            Response::error('Sign in to view cleaning evidence.', 401);
+        }
+        $file = $caAi->proofFile((int) $seg[3]);
+        if ($file === null) {
+            Response::error('Not found.', 404);
+        }
+        header('Content-Type: image/webp');
+        header('Content-Length: ' . filesize($file));
+        header('Cache-Control: private, max-age=86400');
+        header('X-Content-Type-Options: nosniff');
+        readfile($file);
+        exit;
+    }
+    if (($seg[2] ?? '') === 'recent' && !isset($seg[3])) {
+        if (!$caTok((string) ($config['auth']['read_token'] ?? '')) && !$caTok((string) ($config['auth']['provision_token'] ?? ''))) {
+            Response::error('Unauthorized: invalid or missing token.', 401);
+        }
+        Response::ok(['checks' => $caAi->recent((int) ($_GET['limit'] ?? 20)), 'settings' => CleaningAi::settingsOut($config)]);
+    }
+    Response::error('Unknown cleaning AI route.', 404);
 }
 
 require_once APP_ROOT . '/lib/CleaningButton.php';

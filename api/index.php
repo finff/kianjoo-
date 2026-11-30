@@ -320,9 +320,16 @@ try {
         ];
         // Forklift PPE auto-check (lib/ForkliftAlert.php): a body detection SenseStudio
         // marks as missing a helmet / vest goes to Claude after SenseStudio has its 200.
+        // Claude PPE check (lib/PpeAiCheck.php): a person detection from a camera whose PPE
+        // rule has the AI check on, with no usable PPE attribute — same after-response pattern.
         require_once APP_ROOT . '/lib/ForkliftAlert.php';
-        $fkImg = (string) (($payload['bkImageUrl'] ?? '') ?: ($payload['triggerImgUrl'] ?? ''));
-        if (($rec['feed_kind'] ?? '') !== 'face' && $fkImg !== '' && ForkliftAlert::wantsAuto($config, $rec)) {
+        require_once APP_ROOT . '/lib/PpeAiCheck.php';
+        require_once APP_ROOT . '/lib/CleaningAi.php';     // Claude cleaning-activity check (off by default)
+        $fkImg  = (string) (($payload['bkImageUrl'] ?? '') ?: ($payload['triggerImgUrl'] ?? ''));
+        $fkAuto = ($rec['feed_kind'] ?? '') !== 'face' && $fkImg !== '' && ForkliftAlert::wantsAuto($config, $rec);
+        $ppeAi  = PpeAiCheck::wants($config, $rec);
+        $clAi   = CleaningAi::wantsAuto($config, $rec);
+        if ($fkAuto || $ppeAi || $clAi) {
             ignore_user_abort(true);
             @set_time_limit(90);
             header('Content-Type: application/json');
@@ -335,16 +342,31 @@ try {
                 @ob_end_flush();
                 flush();
             }
-            try {
-                $fa = new ForkliftAlert(Database::connect($config['storage']), $config);
-                $a  = $fa->parse(['id' => (string) $rec['uuid'], 'camera' => (string) $rec['stream'],
-                                  'time' => (string) ($payload['triggerTime'] ?? ''), 'image_url' => $fkImg]);
-                $rate = ForkliftAlert::autoRate($config);
-                if (!$fa->recentlyChecked($a['camera'], $rate) && !$fa->accept($a)['duplicate']) {
-                    $fa->process($a, $rate);
+            if ($fkAuto) {
+                try {
+                    $fa = new ForkliftAlert(Database::connect($config['storage']), $config);
+                    $a  = $fa->parse(['id' => (string) $rec['uuid'], 'camera' => (string) $rec['stream'],
+                                      'time' => (string) ($payload['triggerTime'] ?? ''), 'image_url' => $fkImg]);
+                    $rate = ForkliftAlert::autoRate($config);
+                    if (!$fa->recentlyChecked($a['camera'], $rate) && !$fa->accept($a)['duplicate']) {
+                        $fa->process($a, $rate);
+                    }
+                } catch (Throwable $e) {
+                    error_log('[forklift auto] ' . $e->getMessage());
                 }
-            } catch (Throwable $e) {
-                error_log('[forklift auto] ' . $e->getMessage());
+            }
+            if ($ppeAi) {
+                try {
+                    $pc = new PpeAiCheck(Database::connect($config['storage']), $config);
+                    if (!$pc->recentlyChecked((string) $rec['stream'], PpeAiCheck::rate($config))) {
+                        $pc->process($rec, $ppeAi);
+                    }
+                } catch (Throwable $e) {
+                    error_log('[ppe ai] ' . $e->getMessage());
+                }
+            }
+            if ($clAi) {
+                CleaningAi::afterIngest(Database::connect($config['storage']), $config, $rec, $payload);   // never throws
             }
             exit;
         }
@@ -646,6 +668,10 @@ try {
     // Admin session (or provision token); /monitors/cron is token-only. Table in lib/MonitorRoutes.php.
     require APP_ROOT . '/lib/MonitorRoutes.php';
 
+    // ── Custom detection (operator cases checked by Claude vision): /custom-detect/* ──
+    // Settings perm or provision token; /due + /frame also take the read token. Table in lib/CustomDetectRoutes.php.
+    require APP_ROOT . '/lib/CustomDetectRoutes.php';
+
     // ── Cleaning time by physical button: /cleaning/button*, /cleaning/buttons ──
     // Device presses use the ingest token; table in lib/CleaningButtonRoutes.php.
     require APP_ROOT . '/lib/CleaningButtonRoutes.php';
@@ -914,6 +940,14 @@ try {
     }
 
     // ── PPE compliance by area ───────────────────────────────
+    // GET /ppe/ai-checks[?limit=]  recent Claude PPE checks (lib/PpeAiCheck.php)  [read token]
+    if ($route === '/ppe/ai-checks' && $method === 'GET') {
+        $requireToken($config['auth']['read_token']);
+        require_once APP_ROOT . '/lib/PpeAiCheck.php';
+        $pc = new PpeAiCheck(Database::connect($config['storage']), $config);
+        Response::ok(['checks' => $pc->recent((int) ($_GET['limit'] ?? 20)), 'rate_sec' => PpeAiCheck::rate($config)]);
+    }
+
     // GET /ppe/summary?from=&to=&plant=&location=&camera=&item=  → KPIs, trend, breakdowns, violations
     // GET /ppe/export?report=violations|compliance&…             → CSV
     if ($route === '/ppe/summary' || $route === '/ppe/export') {
@@ -934,8 +968,17 @@ try {
 
         if ($route === '/ppe/summary') {
             $cams = $pdo->query("SELECT DISTINCT stream FROM ppe_checks WHERE stream <> '' ORDER BY stream")->fetchAll(PDO::FETCH_COLUMN);
+            // Rule cards: area rules plus each enabled per-camera rule under its camera point.
+            $rules = (array) ($config['ppe']['rules'] ?? []);
+            foreach ((array) ($config['ppe']['cams'] ?? []) as $k => $c) {
+                if (!empty($c['on']) && !empty($c['items'])) {
+                    $pt = Ppe::pointOf($config, (string) $k) ?: strtoupper((string) $k);
+                    $rules[$pt] = array_values(array_unique(array_merge($rules[$pt] ?? [], $c['items'])));
+                }
+            }
             Response::ok($ppe->summary($f) + [
-                'rules'     => (object) ($config['ppe']['rules'] ?? []),
+                'rules'     => (object) $rules,
+                'camRules'  => (object) ($config['ppe']['cams'] ?? []),
                 'items'     => Ppe::ITEMS,
                 'feasibility' => Ppe::FEASIBILITY,
                 'hairHats'  => $config['ppe']['hair_hats'] ?? ['Bonnet'],
@@ -1790,6 +1833,39 @@ try {
                 // (already-checked events are skipped, so nothing double-counts).
                 @unlink(APP_ROOT . '/storage/ppe_cursor.json');
             }
+            // Per-camera PPE compliance (Settings → Custom detection → PPE compliance):
+            // {stream → {on, items[], ai}} replaces the stored map; a camera left out is removed.
+            if (isset($in['ppe_cams']) && is_array($in['ppe_cams'])) {
+                $cams = [];
+                foreach (array_slice($in['ppe_cams'], 0, 200, true) as $k => $c) {
+                    $k = strtolower((string) preg_replace('/[^a-z0-9]+/i', '', substr((string) $k, 0, 64)));
+                    if ($k === '' || !is_array($c)) {
+                        continue;
+                    }
+                    $cams[$k] = [
+                        'on'    => filter_var($c['on'] ?? false, FILTER_VALIDATE_BOOLEAN),
+                        'items' => array_values(array_intersect(['helmet', 'vest', 'goggles', 'gloves', 'boots', 'hairnet', 'ear'], (array) ($c['items'] ?? []))),
+                        'ai'    => filter_var($c['ai'] ?? false, FILTER_VALIDATE_BOOLEAN),
+                    ];
+                }
+                $out['ppe_cams'] = (object) $cams;
+                // Coverage changed (camera on/off or items, not just the AI toggle): re-check
+                // the last 30 days, like an area-rule change (checked events are skipped).
+                $cover = static fn (array $m): array => array_map(static fn ($c) => !empty($c['on']) ? (array) ($c['items'] ?? []) : [],
+                    array_filter($m, 'is_array'));
+                $old = $cover(is_array($cur['ppe_cams'] ?? null) ? $cur['ppe_cams'] : []);
+                $new = $cover($cams);
+                ksort($old);
+                ksort($new);
+                if (array_filter($old) != array_filter($new)) {
+                    @unlink(APP_ROOT . '/storage/ppe_cursor.json');
+                }
+            }
+            require_once APP_ROOT . '/lib/CleaningAi.php';
+            $out += CleaningAi::sanitizeSettings($in);      // cl_ai_* (Custom detection → Cleaning activity)
+            if (isset($in['ppe_ai_rate']) && is_numeric($in['ppe_ai_rate'])) {
+                $out['ppe_ai_rate'] = max(30, min(86400, (int) $in['ppe_ai_rate']));
+            }
             // Restricted zones: {stream key → {enabled, name, hours, staff[], depts[]}}.
             if (isset($in['ra_zones']) && is_array($in['ra_zones'])) {
                 $zones = [];
@@ -1918,6 +1994,7 @@ try {
 
         // GET → effective settings + live endpoint URLs for the UI.
         $host = $config['app']['url'] ?: ('https://' . ($_SERVER['HTTP_HOST'] ?? 'localhost'));
+        require_once APP_ROOT . '/lib/Ppe.php';
         Response::ok(['settings' => [
             'sense_api_base'  => $config['sense_api']['base'] ?? '',
             'sense_account'   => $config['sense_api']['account'] ?? '',
@@ -1976,6 +2053,21 @@ try {
             'att_kiosk_clock'    => $config['attendance']['kiosk_clock'],
             'att_ot'             => $config['attendance']['ot'],   // OT defaults (ot_* keys)
             'ppe_rules'          => (object) ($config['ppe']['rules'] ?? []),
+            'ppe_cams'           => (object) ($config['ppe']['cams'] ?? []),
+            'ppe_ai_rate'        => (int) ($config['ppe']['ai_rate'] ?? 300),
+            ...(static function () use ($config): array {     // cl_ai_* (Custom detection → Cleaning activity)
+                require_once APP_ROOT . '/lib/CleaningAi.php';
+                return CleaningAi::settingsOut($config);
+            })(),
+            'ppe_items'          => Ppe::ITEMS,
+            // Pickable cameras for the per-camera checks (fleet + live + recent pushes).
+            'camera_choices'     => Ppe::cameraChoices($config, (static function () use ($config): ?PDO {
+                try {
+                    return Database::connect($config['storage']);
+                } catch (Throwable $e) {
+                    return null;
+                }
+            })()),
             'ra_zones'           => (object) ($config['restricted']['zones'] ?? []),
             'fk_zones'           => (object) ($config['forklift']['zones'] ?? []),
             'fk_operator_window' => (int) ($config['forklift']['operator_window'] ?? 10),

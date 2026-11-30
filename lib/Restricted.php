@@ -164,6 +164,9 @@ final class Restricted
             $seen = $this->pdo->prepare('SELECT COUNT(*) FROM restricted_events WHERE event_id = :id');
             $upd  = $this->pdo->prepare('UPDATE events SET decoded_json = :j WHERE id = :id');
             foreach ($rows as $r) {
+                if (($r['msg_source'] ?? '') === 'customDetect') {
+                    continue;   // custom detection (lib/CustomDetect.php): Claude already judged it
+                }
                 $zone = $this->zoneOf($r['stream'] ?? null, $r['device_name'] ?? null);
                 if ($zone === null) {
                     continue;

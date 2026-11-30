@@ -237,6 +237,14 @@ $config['ai']['forklift_alert'] = [
     'cams'     => array_values(array_filter(array_map('trim', explode(',', (string) ($app['fk_alert_cams'] ?? ''))))),
     'rate_sec' => (int) ($app['fk_alert_rate'] ?? 300),
 ];
+// AI-detected cleaning activity on chosen cameras (lib/CleaningAi.php; Settings keys cl_ai_*), off by default.
+// Camera labels are normalised and limits clamped again in CleaningAi::opt().
+$config['ai']['cleaning_ai'] = [
+    'auto'     => !empty($app['cl_ai_auto']),
+    'cams'     => array_values(array_filter(array_map('trim', explode(',', (string) ($app['cl_ai_cams'] ?? ''))))),
+    'rate_sec' => (int) ($app['cl_ai_rate'] ?? 120),
+    'min_conf' => (float) ($app['cl_ai_min_conf'] ?? 0.6),
+];
 $config['ai']['anthropic_key']   = $config['ai']['claude_key'];          // legacy alias (settings page reads it masked)
 $config['ai']['anthropic_model'] = 'claude-sonnet-5-5';                   // informational; routing lives in Claude::ROUTES
 $config['ai']['provider']        = 'claude';
@@ -276,6 +284,9 @@ $config['ai']['storage_dir'] = APP_ROOT . '/storage';
 // app_settings monitor_settings (global scan settings) + cam_monitors (per camera) override.
 require_once APP_ROOT . '/lib/Monitors.php';
 $config['monitor'] = Monitors::configFrom($app);
+// Custom detection cases (Settings → Custom detection; lib/CustomDetect.php), app_settings custom_detections.
+require_once APP_ROOT . '/lib/CustomDetect.php';
+$config['custom_detect'] = CustomDetect::configFrom($app);
 $config['ai']['gemini_key']   = '';   // retired provider (Claude only)
 $config['ai']['gemini_model'] = '';
 $config['ai']['openai_key']   = '';   // retired provider (Claude only)
@@ -421,6 +432,36 @@ $config['ppe'] = ['rules' => $ppeRules];
 $hairHats = array_values(array_filter(array_map(static fn ($v) => substr(trim((string) $v), 0, 40),
     is_array($app['ppe_hair_hats'] ?? null) ? $app['ppe_hair_hats'] : ['Bonnet'])));
 $config['ppe']['hair_hats'] = $hairHats ?: ['Bonnet'];
+// Per-camera PPE compliance (Settings → Custom detection → PPE compliance),
+// app_settings ppe_cams: {stream label → {on, items[], ai}}. `ai` = Claude
+// vision check when SenseStudio sends no usable PPE attribute (lib/PpeAiCheck.php),
+// at most one per camera every ppe_ai_rate seconds (default 300).
+$ppeCams = [];
+foreach ((is_array($app['ppe_cams'] ?? null) ? $app['ppe_cams'] : []) as $k => $c) {
+    $k = strtolower((string) preg_replace('/[^a-z0-9]+/i', '', substr((string) $k, 0, 64)));
+    if ($k === '' || !is_array($c)) {
+        continue;
+    }
+    $ppeCams[$k] = [
+        'on'    => !empty($c['on']),
+        'items' => array_values(array_intersect(['helmet', 'vest', 'goggles', 'gloves', 'boots', 'hairnet', 'ear'], (array) ($c['items'] ?? []))),
+        'ai'    => !empty($c['ai']),
+    ];
+}
+$config['ppe']['cams']    = $ppeCams;
+$config['ppe']['ai_rate'] = max(30, (int) ($app['ppe_ai_rate'] ?? 300));
+// A SenseStudio camera is pushed as its serial ("cam01") but streams live under
+// its bridge label ("hcpkjcam1"): both keys name the same camera for PPE rules.
+$ppeAlias = [];
+foreach (LiveBridge::fleetRows($config, false) as $r) {
+    $ser = strtolower((string) preg_replace('/[^a-z0-9]+/i', '', (string) ($r['serial'] ?? '')));
+    $liv = strtolower((string) preg_replace('/[^a-z0-9]+/i', '', (string) ($r['stream'] ?? '')));
+    if ($ser !== '' && $liv !== '' && $ser !== $liv) {
+        $ppeAlias[$ser] = $liv;
+        $ppeAlias[$liv] = $ser;
+    }
+}
+$config['ppe']['aliases'] = $ppeAlias;
 
 // Restricted zones (Settings → Restricted Zones): camera stream key → zone
 // name, restricted hours ("always" or "HH:MM-HH:MM") and the staff IDs /

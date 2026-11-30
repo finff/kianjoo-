@@ -25,6 +25,12 @@ final class DashboardMapper
     {
         $mod = self::modOf($e);
         $sev = self::sevOf($e, $mod);
+        $custom = self::isCustom($e);
+        if ($custom) {
+            // Custom detection (lib/CustomDetect.php): the case severity is authoritative —
+            // no module escalation / zone de-escalation triggered by the case name.
+            $sev = ['0' => 'low', '1' => 'medium', '2' => 'high', '3' => 'critical'][(string) ($e['alert_level'] ?? '')] ?? 'high';
+        }
         // Operator escalation/de-escalation wins over the computed severity.
         if (!empty($e['severity_override']) && isset(self::SEV_RANK[$e['severity_override']])) {
             $sev = (string) $e['severity_override'];
@@ -38,7 +44,7 @@ final class DashboardMapper
             'camera'   => strtoupper((string) ($e['stream'] ?: ($e['device_serial'] ?? 'CAM'))),
             // SenseStudio may return Chinese names — the dashboard is English-only.
             'zone'     => Text::latin($e['policy_name'] ?: ($e['device_name'] ?: ''), 'Zone'),
-            'title'    => self::titleOf($e, $mod),
+            'title'    => $custom ? self::customTitle($e) : self::titleOf($e, $mod),
             'ts'       => self::tsOf($e),
             'status'   => $status,
             'assignee' => $e['assignee'] ?: 'Unassigned',
@@ -63,7 +69,7 @@ final class DashboardMapper
             'triggerTime'=> $e['trigger_time'] ?: '',
             'received'   => $e['received_at'] ?: '',
             'ackedAt'    => $e['acked_at'] ?? null,
-            'decoded'    => self::normalizeDecoded(is_array($e['decoded'] ?? null) ? $e['decoded'] : []),
+            'decoded'    => self::normalizeDecoded(is_array($e['decoded'] ?? null) ? $e['decoded'] : []) + ($custom ? self::customDecoded($e) : []),
             // incident-ticket lifecycle (SLA / elapsed / history live off these)
             'ticket'     => $e['ticket_no'] ?? null,
             'ticketedTs' => $tsOf($e['ticketed_at'] ?? null),
@@ -441,6 +447,43 @@ final class DashboardMapper
             // reflect where the target is.
             'ts'    => self::tsOf($e),
         ];
+    }
+
+    // ── custom detection (lib/CustomDetect.php) ──────────────
+
+    /** An event stored by a Claude custom-detection case (msgSource customDetect). */
+    public static function isCustom(array $e): bool
+    {
+        return ($e['msg_source'] ?? '') === 'customDetect';
+    }
+
+    /** Title = the operator's case name, at the camera. */
+    private static function customTitle(array $e): string
+    {
+        $name = Text::latin((string) ($e['policy_name'] ?? ''), 'Custom detection');
+        $at   = Text::latin((string) (($e['device_name'] ?? '') ?: strtoupper((string) ($e['stream'] ?? ''))), 'camera');
+        return $name . ' — ' . $at;
+    }
+
+    /** The AI verdict (kept in raw_json.customDetect) as modal detail rows. */
+    private static function customDecoded(array $e): array
+    {
+        $cd = is_array($e['raw']['customDetect'] ?? null) ? $e['raw']['customDetect'] : [];
+        if (!$cd) {
+            return [];
+        }
+        $out = ['AI detection' => 'Claude vision (custom detection)'];
+        if (isset($cd['confidence']) && is_numeric($cd['confidence'])) {
+            $out['AI confidence'] = round((float) $cd['confidence'] * 100) . '%';
+        }
+        if (!empty($cd['reason'])) {
+            $out['AI reason'] = (string) $cd['reason'];
+        }
+        $labels = is_array($cd['param_labels'] ?? null) ? $cd['param_labels'] : [];
+        foreach ((is_array($cd['params'] ?? null) ? $cd['params'] : []) as $k => $v) {
+            $out[(string) ($labels[$k] ?? $k)] = is_bool($v) ? ($v ? 'Yes' : 'No') : (is_scalar($v) ? (string) $v : json_encode($v));
+        }
+        return $out;
     }
 
     /** Public box accessor so the feed can add boxes from additional events. */

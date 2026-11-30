@@ -15,15 +15,20 @@
  *   scheduled  the window from the schedule (upcoming / in progress / ended)
  *   observed   people actually detected at the area's cameras in the window
  *   confirmed  a supervisor's "cleaning done" / "not performed" record
- * Recognising cleaning itself would need an action-recognition capability
- * (cleaning-tool detection or pose/action classification) — not in SenseStudio
- * today.
+ * SenseStudio cannot recognise cleaning itself. Where the AI cleaning check is
+ * switched on (lib/CleaningAi.php, Claude vision on chosen cameras) a fourth,
+ * supporting signal is added:
+ *   ai         AI-detected cleaning at the area's cameras inside the window
+ *              (count, first / last, activities, best evidence image)
+ * plus AI-detected cleaning OUTSIDE every scheduled window (aiUnscheduled).
+ * AI never confirms a session — `confirmed` stays the supervisor's record.
  */
 
 declare(strict_types=1);
 
 require_once __DIR__ . '/EventStore.php';
 require_once __DIR__ . '/Attendance.php';
+require_once __DIR__ . '/CleaningAi.php';
 
 final class Cleaning
 {
@@ -107,6 +112,7 @@ final class Cleaning
         $chk = $this->pdo->prepare("SELECT COUNT(*) c, SUM(CASE WHEN missing <> '' THEN 1 ELSE 0 END) v
                                       FROM ppe_checks WHERE schedule_id = :id AND checked_at >= :a AND checked_at < :b");
 
+        $ai  = new CleaningAi($this->pdo, $this->config);
         $now = time();
         $out = [];
         for ($d = strtotime($from); $d <= strtotime($to) && count($out) < 2000; $d += 86400) {
@@ -130,16 +136,19 @@ final class Cleaning
                 $chk->execute(['id' => $s['id'], 'a' => $ta, 'b' => $tb]);
                 $c = $chk->fetch() ?: ['c' => 0, 'v' => 0];
                 $cf = $conf[$s['id'] . '|' . $date] ?? null;
+                $state = $now < $a ? 'upcoming' : ($now < $b ? 'in_progress' : 'ended');
                 $out[] = [
                     'scheduleId' => $s['id'], 'name' => $s['name'], 'date' => $date,
                     'start' => $ta, 'end' => $tb, 'location' => $s['location'], 'plant' => $plant,
                     'items' => $s['items'], 'cameras' => count($cams[$s['location']] ?? []),
-                    'state' => $now < $a ? 'upcoming' : ($now < $b ? 'in_progress' : 'ended'),
+                    'state' => $state,
                     'detections' => $seen, 'checks' => (int) $c['c'], 'violations' => (int) $c['v'],
                     // Workstream C: cleaning activity detected (policy or PPE proxy) — lib/Behaviour.php
                     'activity' => class_exists('Behaviour') ? Behaviour::cleaningCount($this->pdo, $s['location'], $ta, $tb) : 0,
                     'confirmed' => $cf['status'] ?? null, 'confirmedBy' => $cf['actor'] ?? null,
                     'confirmedAt' => $cf['created_at'] ?? null, 'note' => $cf['note'] ?? null,
+                    // Supporting evidence only (lib/CleaningAi.php); null when the area has no AI-checked camera.
+                    'ai' => $ai->sessionInfo($cams[$s['location']] ?? [], $s['location'], $ta, $tb, $state),
                 ];
             }
         }
@@ -165,8 +174,13 @@ final class Cleaning
         [$sess, $from, $to] = $this->sessions($f);
         $p = $ppe->summary(['from' => $from, 'to' => $to, 'cleaning' => 1] + array_intersect_key($f, array_flip(['plant', 'location', 'item'])));
         $k = ['sessions' => count($sess), 'inProgress' => 0, 'ended' => 0, 'noActivity' => 0, 'confirmedDone' => 0,
-              'notPerformed' => 0, 'unconfirmed' => 0] + $p['kpi'];
+              'notPerformed' => 0, 'unconfirmed' => 0, 'aiSessions' => 0, 'aiDetected' => 0, 'aiNotSeen' => 0] + $p['kpi'];
         foreach ($sess as $s) {
+            if ($s['ai'] !== null) {
+                $k['aiSessions']++;
+                $k['aiDetected'] += $s['ai']['status'] === 'detected' ? 1 : 0;
+                $k['aiNotSeen']  += $s['ai']['status'] === 'not_seen' ? 1 : 0;
+            }
             if ($s['state'] === 'in_progress') {
                 $k['inProgress']++;
             }
@@ -185,8 +199,24 @@ final class Cleaning
                 $k['notPerformed']++;
             }
         }
+        $un = $this->aiUnscheduled($f, $from, $to);
+        $k['aiUnscheduled'] = count($un);
         return ['from' => $from, 'to' => $to, 'kpi' => $k, 'sessions' => array_reverse($sess),
-                'violations' => $p['violations'], 'byItem' => $p['byItem']];
+                'violations' => $p['violations'], 'byItem' => $p['byItem'], 'aiUnscheduled' => $un,
+                'ai' => ['enabled' => !empty($this->config['ai']['cleaning_ai']['auto']), 'settings' => CleaningAi::settingsOut($this->config)]];
+    }
+
+    /** AI-detected cleaning outside every scheduled window, honouring the plant / location filters. */
+    public function aiUnscheduled(array $f, string $from, string $to): array
+    {
+        $att  = new Attendance($this->store, $this->config);
+        $map  = $this->config['poc']['cam_locations'] ?? [];
+        $keep = static function (array $r) use ($f, $att, $map): bool {
+            $loc = (string) (($map[$r['camera']] ?? '') ?: $r['location']);
+            return (empty($f['location']) || $loc === $f['location'] || $r['location'] === $f['location'])
+                && (empty($f['plant']) || $att->plantOf($loc) === $f['plant']);
+        };
+        return (new CleaningAi($this->pdo, $this->config))->unscheduled($from, $to, $this->config['cleaning']['schedules'] ?? [], $keep);
     }
 
     /** CSV rows: one per scheduled session. */
@@ -195,11 +225,14 @@ final class Cleaning
         [$sess] = $this->sessions($f);
         $state = ['upcoming' => 'Upcoming', 'in_progress' => 'In progress', 'ended' => 'Ended'];
         $out = [['Date', 'Session', 'Plant', 'Cleaning area', 'Scheduled start', 'Scheduled end', 'Required PPE', 'Schedule state',
-                 'People detected in window', 'Cleaning activity detected', 'PPE checks', 'PPE violations', 'Compliance %', 'Supervisor confirmation', 'Confirmed by', 'Note']];
+                 'People detected in window', 'Cleaning activity detected', 'AI-detected cleaning', 'PPE checks', 'PPE violations', 'Compliance %', 'Supervisor confirmation', 'Confirmed by', 'Note']];
         foreach ($sess as $s) {
             $out[] = [$s['date'], $s['name'], $s['plant'], $s['location'], substr($s['start'], 11, 5), substr($s['end'], 11, 5),
                 implode('; ', array_map(static fn ($i) => Ppe::ITEMS[$i] ?? $i, $s['items'])), $state[$s['state']],
-                $s['detections'], $s['activity'] ?? 0, $s['checks'], $s['violations'],
+                $s['detections'], $s['activity'] ?? 0,
+                $s['ai'] === null ? '' : ($s['ai']['count'] ? $s['ai']['count'] . '× ' . implode('/', $s['ai']['activities'])
+                    . ' ' . substr((string) $s['ai']['first'], 11, 5) . '–' . substr((string) $s['ai']['last'], 11, 5) : $s['ai']['label']),
+                $s['checks'], $s['violations'],
                 $s['checks'] ? round(100 * ($s['checks'] - $s['violations']) / $s['checks'], 1) : '',
                 ['done' => 'Cleaning done', 'not_done' => 'Not performed'][$s['confirmed']] ?? 'Not confirmed',
                 (string) $s['confirmedBy'], (string) $s['note']];

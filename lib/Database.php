@@ -404,7 +404,8 @@ SQL);
     private static function migrateCleaning(PDO $pdo): void
     {
         $txt = static fn (int $n) => self::$driver === 'sqlite' ? 'TEXT' : "VARCHAR({$n}) NULL";
-        foreach (['schedule_id' => $txt(40), 'schedule_name' => $txt(80)] as $c => $ddl) {
+        // source: NULL = SenseStudio attributes, 'claude' = AI vision check (lib/PpeAiCheck.php).
+        foreach (['schedule_id' => $txt(40), 'schedule_name' => $txt(80), 'source' => $txt(20)] as $c => $ddl) {
             if (!self::columnExists($pdo, 'ppe_checks', $c)) {
                 $pdo->exec("ALTER TABLE ppe_checks ADD COLUMN {$c} {$ddl}");
             }

@@ -79,6 +79,12 @@ final class EventStore
         require_once __DIR__ . '/AiMetrics.php';
         [$payload, $decoded] = AiMetrics::applyThresholds($payload, $decoded, $this->cfg);
 
+        // A custom detection (lib/CustomDetect.php) already carries Claude's verdict
+        // for the operator's case: skip the module re-classifiers below (PPE rule,
+        // forklift zone, restricted zone, behaviour) — they would re-judge it from
+        // the case name (e.g. auto-resolve a "forklift …" case as a logged forklift).
+        $custom = $this->str($payload, 'msgSource') === 'customDetect';
+
         // PPE area rule: a person at a location that requires PPE they are not
         // wearing is tagged PpeMissing → classified, titled and alerted as PPE.
         $ppeEval = null;
@@ -90,10 +96,10 @@ final class EventStore
         $ppeText = Ppe::policyText(['trigger_image_type' => $this->str($payload, 'triggerImageType') ?? '',
             'event_type' => $this->str($payload, 'eventType') ?? '', 'policy_name' => $this->str($payload, 'policyName') ?? '',
             'policy_desc' => $this->str($payload, 'policyDesc') ?? '']);
-        if (((!empty($this->cfg['ppe']['rules']) || !empty($this->cfg['cleaning']['schedules'])) && $decoded['map'])
-            || Ppe::customItems($ppeText)) {
-            $ppeLoc  = (string) (($this->cfg['poc']['cam_locations'] ?? [])[self::streamLabel((string) ($stream ?: ''))] ?? '');
-            $ppeChk  = Ppe::check($decoded['map'], $ppeLoc, time(), $this->cfg, $ppeText);
+        if (!$custom && (((!empty($this->cfg['ppe']['rules']) || !empty($this->cfg['ppe']['cams']) || !empty($this->cfg['cleaning']['schedules'])) && $decoded['map'])
+            || Ppe::customItems($ppeText))) {
+            $ppeLoc  = Ppe::pointOf($this->cfg, (string) ($stream ?: ''));
+            $ppeChk  = Ppe::check($decoded['map'], $ppeLoc, time(), $this->cfg, $ppeText, (string) ($stream ?: ''));
             $ppeReq  = $ppeChk['req'];
             $ppeEval = $ppeChk['eval'];
             if ($ppeEval && $ppeEval['missing']) {
@@ -115,7 +121,7 @@ final class EventStore
             'policy_desc' => $this->str($payload, 'policyDesc') ?? '',
             'decoded'     => $decoded['map'],
         ];
-        if (!empty($this->cfg['forklift']['zones']) || preg_match('/fork.?lift/i', implode(' ', array_slice($fkProbe, 0, 4)))) {
+        if (!$custom && (!empty($this->cfg['forklift']['zones']) || preg_match('/fork.?lift/i', implode(' ', array_slice($fkProbe, 0, 4))))) {
             require_once __DIR__ . '/Forklift.php';
             [$fkRec, $fkZone] = (new Forklift($this->pdo, $this->cfg, $this))
                 ->applies($fkProbe, $stream, $this->str($payload, 'deviceName'));
@@ -144,7 +150,7 @@ final class EventStore
         // gets an authorization verdict (authorized / violation / review).
         // A forklift detection is a vehicle, not a person entry — skip it.
         $raZone = $raJudge = null;
-        if (!empty($this->cfg['restricted']['zones']) && $fkJudge === null) {
+        if (!$custom && !empty($this->cfg['restricted']['zones']) && $fkJudge === null) {
             require_once __DIR__ . '/Restricted.php';
             $ra     = new Restricted($this->pdo, $this->cfg, $this);
             $raZone = $ra->zoneOf($stream, $this->str($payload, 'deviceName'));
@@ -167,7 +173,7 @@ final class EventStore
         // Workstream C — behaviour algorithm (fight / fall / cleaning /
         // loitering policy) → tagged BehKind so it alerts as module "beh".
         $behKind = null;
-        if ($fkJudge === null) {
+        if ($fkJudge === null && !$custom) {
             require_once __DIR__ . '/Behaviour.php';
             $behKind = Behaviour::classify($fkProbe);
             if ($behKind !== null && ($raJudge === null || $behKind[0] === 'abnormal')) {
@@ -1540,6 +1546,24 @@ final class EventStore
         ]);
         curl_exec($ch);
         curl_close($ch);
+    }
+
+    /**
+     * Alert for a stored event whose verdict arrived after ingest (the Claude PPE
+     * check tags PpeMissing later — lib/PpeAiCheck.php). Same channels, cooldowns
+     * and rules as an alert raised at ingest.
+     */
+    public function alertLate(int $id): void
+    {
+        if ($this->silent) {
+            return;
+        }
+        $st = $this->pdo->prepare('SELECT * FROM events WHERE id = :id');
+        $st->execute(['id' => $id]);
+        $row = $st->fetch();
+        if ($row) {
+            $this->notifyIfSevere($row, json_decode((string) ($row['decoded_json'] ?? ''), true) ?: []);
+        }
     }
 
     /**

@@ -3,7 +3,7 @@
  * Styles: assets/css/pages/settings.css (injected below — the dc.html is not edited).
  *
  * Vertical section rail (one sub per section, host-mounted):
- *   general · cameras · floorplans · ai · tickets · rules · roles · users · integrations
+ *   general · cameras · floorplans · ai · custom · tickets · rules · roles · users · integrations
  * Legacy hashes: #settings → General, #users → Users, #rules → Alert rules (native section since the
  * rules rebuild — same POST /alerts + /notify/settings {conditions} contract as the old dc page).
  *
@@ -46,6 +46,8 @@
       title: 'Floor Plans', sub: 'Factory floor plans with camera pins for movement playback.' },
     { key: 'ai', label: 'AI Engine', icon: 'sparkles',
       title: 'AI Engine', sub: 'The AI engine powers the assistant, reports, forecasts and the PPE-forklift review pipeline.' },
+    { key: 'custom', label: 'Custom detection', icon: 'scan-search',
+      title: 'Custom detection', sub: 'Describe what to look for in plain words — Claude checks frames from the chosen cameras on a schedule.' },
     { key: 'tickets', label: 'Tickets & SLA', icon: 'ticket',
       title: 'Tickets & SLA', sub: 'Set response targets and automate ticket handling.' },
     { key: 'attendance', label: 'Attendance & OT', icon: 'calendar-clock',
@@ -65,9 +67,9 @@
   var NEEDS = {
     general: ['settings', 'retention', 'users?'], cameras: ['settings', 'live'], floorplans: ['plans'],
     ai: ['settings', 'mon', 'notify', 'models', 'th'], tickets: ['sla', 'notify', 'alerts', 'settings'], rules: ['alerts', 'notify', 'settings'], roles: ['roles'],
-    users: ['users', 'links', 'roles', 'types'], integrations: ['int', 'notify', 'mail'], attendance: ['settings']
+    users: ['users', 'links', 'roles', 'types'], integrations: ['int', 'notify', 'mail'], attendance: ['settings'], custom: ['settings', 'cd', 'cdruns']
   };
-  var SECTION_NS = { general: ['reports'], cameras: ['sense', 'relay', 'fka', 'live', 'pb'], ai: ['th'], tickets: ['sla', 'esc', 'merge'], integrations: ['hooks', 'tg', 'mail'], roles: ['roles'], rules: ['strg'] };
+  var SECTION_NS = { general: ['reports'], cameras: ['sense', 'relay', 'live', 'pb'], ai: ['th'], tickets: ['sla', 'esc', 'merge'], integrations: ['hooks', 'tg', 'mail'], roles: ['roles'], rules: ['strg'] };
 
   var CRON_LINE = '* * * * * curl -s "https://kianjoo.weststar-dev.com/api/pipeline/run?token=PROVISION_TOKEN" > /dev/null 2>&1';
   var CRON_PHP = '* * * * * php ~/public_html/kianjoo.weststar-dev.com/bin/ai_worker.php > /dev/null 2>&1';
@@ -82,7 +84,8 @@
   var S = {
     el: null, app: null, sec: 'general', data: {}, err: {}, at: {}, drafts: {}, hookDraft: null,
     msg: {}, probe: {}, arMail: null, net: null, netBusy: false, pipe: null, escRes: null, newKey: '',
-    monBusy: {}, confirms: {}, seq: 0, uFilter: 'all', uQuery: '', leaveYear: new Date().getFullYear(), handlers: null
+    monBusy: {}, confirms: {}, seq: 0, uFilter: 'all', uQuery: '', leaveYear: new Date().getFullYear(), handlers: null,
+    cdCase: '', cdTest: null
   };
 
   /* ── API ─────────────────────────────────────────────────────────────── */
@@ -118,7 +121,9 @@
     int: function () { return get('/integration/config'); },
     plans: function () { return get('/floorplans'); },
     mail: function () { return get('/mail/settings').then(function (d) { return d.settings || {}; }); },
-    mon: function () { return get('/monitors'); }
+    mon: function () { return get('/monitors'); },
+    cd: function () { return get('/custom-detect/cases'); },
+    cdruns: function () { return get('/custom-detect/runs?limit=50' + (S.cdCase ? '&case_id=' + encodeURIComponent(S.cdCase) : '')); }
   };
   function load(key) {
     return LOADERS[key]().then(function (d) { S.data[key] = d; delete S.err[key]; S.at[key] = Date.now(); return d; },
@@ -248,14 +253,7 @@
       if (d.sense_password) o.sense_password = d.sense_password;
       return post('/settings', o);
     },
-    fka: function (d) {
-      var o = {};
-      if ('fk_alert_cams' in d) o.fk_alert_cams = d.fk_alert_cams.trim();
-      if ('fk_alert_rate' in d) o.fk_alert_rate = n0(d.fk_alert_rate);
-      if ('fk_alert_auto' in d) o.fk_alert_auto = d.fk_alert_auto === '1';
-      if (d.claude_alert_key) o.claude_alert_key = d.claude_alert_key;
-      return post('/settings', o);
-    },
+
     relay: function (d) {
       var o = {};
       ['relay_base', 'relay_user'].forEach(function (k) { if (k in d) o[k] = d[k].trim(); });
@@ -519,15 +517,7 @@
         field('User', inp('relay', 'relay_user', st.relay_user)) +
         field('Password', inp('relay', 'relay_password', '', { secret: true, type: 'password', ph: st.relay_password || 'not set' }), 'Leave blank to keep the stored password.') + '</div>' +
         msgLine('relay') });
-    var fkOn = st.fk_alert_auto !== false;
-    var fka = card({ icon: 'forklift', tone: fkOn ? 'success' : '', title: 'Forklift PPE check (Claude)',
-      sub: fkOn ? 'On — person detections are checked by Claude for a forklift operator without PPE; violations open a ticket' : 'Off',
-      body: '<div class="kjs-rows">' + row('scan-eye', 'Auto-check body-attribute detections', 'Every person detection is sent to Claude unless SenseStudio already confirms helmet and vest.',
-          draftSw('fka', 'fk_alert_auto', fkOn, 'Forklift PPE check')) + '</div>' +
-        '<div class="kjs-form">' + field('Cameras (blank = all)', inp('fka', 'fk_alert_cams', st.fk_alert_cams, { ph: 'CAM05, CAM02' })) +
-        field('At most one check per camera every (s)', inp('fka', 'fk_alert_rate', String(st.fk_alert_rate || 300), { ph: '300' })) +
-        field('Claude key for this check', inp('fka', 'claude_alert_key', '', { secret: true, type: 'password', ph: st.claude_alert_key || 'main key' }), 'Leave blank to keep the stored key.', 'is-wide') + '</div>' +
-        '<div class="kjs-muted">Alert endpoint: POST /api/alerts/forklift-ppe?token=INGEST_TOKEN</div>' });
+    // Forklift PPE check moved to Custom detection → Built-in checks (builtInChecks()).
     var auto = st.live_auto_sync != null ? !!st.live_auto_sync : ((lb && lb.autoSync != null) ? !!lb.autoSync : true);
     var live = card({ icon: 'radio-tower', tone: bs.tone === 'danger' ? 'danger' : 'success', title: 'Live video bridge (go2rtc)', sub: bs.text,
       actions: btn('live-test', 'Test bridge', 'activity', 'kj-btn-secondary kj-btn-sm') + btn('live-sync', 'Register all sources', 'refresh-cw', 'kj-btn-secondary kj-btn-sm', null, bs.cfg ? '' : ' disabled'),
@@ -572,7 +562,7 @@
     var net = card({ icon: 'network', title: 'Network test', sub: nd && nd.at ? String(nd.at).replace('T', ' ').slice(0, 19) + ' · ' + (ns.pass || 0) + ' pass · ' + (ns.warn || 0) + ' warn · ' + (ns.fail || 0) + ' fail' : 'TCP latency, loss, RTSP handshake, TTFB and throughput from the server to every source (up to ~50 s).',
       actions: btn('net-run', S.netBusy ? 'Testing…' : 'Run network test', 'gauge', 'kj-btn-secondary kj-btn-sm', '', S.netBusy ? ' disabled' : ''),
       body: (netRows.length ? '<div class="kj-table-wrap"><table class="kj-table"><thead><tr><th>Target</th><th class="kj-num">TCP</th><th class="kj-num">Loss</th><th class="kj-num">TTFB</th><th class="kj-num">Throughput</th><th>Result</th><th></th></tr></thead><tbody>' + netRows.join('') + '</tbody></table></div>' : '') + msgLine('net') });
-    return sec(m, chip(bs.text.split(' · ')[0], bs.tone, true), kpis + '<div class="kjs-grid-2">' + sense + relay + '</div>' + fka + live + sources + playbackCard(st, src) + net);
+    return sec(m, chip(bs.text.split(' · ')[0], bs.tone, true), kpis + '<div class="kjs-grid-2">' + sense + relay + '</div>' + live + sources + playbackCard(st, src) + net);
   };
 
   /* ── Violation playback (agent B): NVR / camera RTSP playback, lib/Playback.php ── */
@@ -778,6 +768,169 @@
     var pick = function (keys) { for (var i = 0; i < keys.length; i++) if (st[keys[i]] != null) return n0(st[keys[i]]); return 0; };
     return pick(['frames', 'scanned', 'gates']) + ' frames screened · ' + pick(['gate_hits', 'hits']) + ' flagged · ' + pick(['reviews', 'reviewed']) + ' reviewed · ' +
       pick(['violations']) + ' violations' + (pick(['errors']) ? ' · ' + pick(['errors']) + ' errors' : '') + (st.locked ? ' · another scan is in progress' : '') + (st.disabled ? ' · monitoring is switched off' : '');
+  }
+
+  /* ── Custom detection (GET/POST /custom-detect/* — Claude checks frames for user-defined cases) ── */
+  var CD_IV = [[30, '30 s'], [60, '1 min'], [120, '2 min'], [300, '5 min'], [600, '10 min'], [1800, '30 min'], [3600, '1 h']];
+  var CD_CONF = [0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95].map(function (v) { return [v, Math.round(v * 100) + '%']; });
+  var CD_SEV = [['low', 'Low', ''], ['medium', 'Medium', 'info'], ['high', 'High', 'orange'], ['critical', 'Critical', 'danger']];
+  var CD_ACT = [['event', 'Log an event'], ['event_ticket', 'Event + open a ticket']];
+  var CD_MODEL = [['sonnet', 'Sonnet — accurate'], ['haiku', 'Haiku — cheaper']];
+  var CD_PTYPE = [['yes_no', 'Yes / no'], ['count', 'Count'], ['text', 'Text']];
+  var CD_MAXP = 10;
+  var CD_HOW = 'Frames are captured by an open dashboard (live wall) for WebRTC cameras, and by the server for cameras with HTTP snapshots — keep a dashboard open on a screen for WebRTC-only cameras.';
+  function cdD() { var d = S.data.cd; return d && typeof d === 'object' ? d : null; }
+  function cdCases() { var c = (cdD() || {}).cases; return Array.isArray(c) ? c.filter(function (x) { return x && x.id != null; }) : []; }
+  function cdStreams() { var s = (cdD() || {}).streams; return Array.isArray(s) ? s.filter(function (x) { return x && x.name; }) : []; }
+  function cdCase(id) { return cdCases().filter(function (c) { return String(c.id) === String(id); })[0] || null; }
+  function cdStream(name) { return cdStreams().filter(function (x) { return x.name === name; })[0] || null; }
+  function cdLabel(name) { var s = cdStream(name); return s ? (s.label || s.name) : String(name); }
+  function cdMoney(v) { v = n0(v); return '$' + (v > 0 && v < 0.01 ? v.toFixed(4) : v.toFixed(v < 1 ? 3 : 2)); }
+  function cdTok(n) { n = n0(n); return n >= 10000 ? Math.round(n / 1000) + 'k' : String(n); }
+  function cdIv(sec) { var o = CD_IV.filter(function (x) { return x[0] === n0(sec); })[0]; return o ? o[1] : (n0(sec) ? n0(sec) + ' s' : '—'); }
+  function cdSevChip(k) { var s = CD_SEV.filter(function (x) { return x[0] === k; })[0] || CD_SEV[1]; return chip(s[1], s[2]); }
+  function cdPct(v) { return v == null || v === '' ? '—' : Math.round(n0(v) * (n0(v) <= 1 ? 100 : 1)) + '%'; }
+  function cdSlug(s) { return String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').replace(/^(\d)/, 'p_$1').slice(0, 32); }
+  function cdEventLink(id) { var h = window.KJModal && window.KJModal.h; return h && h.link ? h.link('event', id, 'Event') : chip('Event'); }
+  function cdStreamChip(name) {
+    var s = cdStream(name), lbl = cdLabel(name);
+    if (!s) return monChip(lbl, 'warn', 'This camera is no longer available');
+    return monChip(lbl, s.snapshot ? 'info' : (s.webrtc ? 'purple' : ''), s.snapshot ? 'HTTP snapshot — the server captures frames' : (s.webrtc ? 'WebRTC — frames come from an open dashboard' : 'No frame source'));
+  }
+  function cdReload() { return Promise.all([load('cd'), load('cdruns')]).then(function () { if (S.el && S.sec === 'custom') paintSection(); }); }
+  function cdUpsert(c, okMsg) {
+    return post('/custom-detect/cases', { case: c }).then(function (r) { if (okMsg) toast(okMsg); return cdReload().then(function () { return r; }); });
+  }
+  function blobB64(b) {
+    return new Promise(function (res, rej) {
+      var fr = new FileReader();
+      fr.onload = function () { res(String(fr.result || '').replace(/^data:[^,]*,/, '')); };
+      fr.onerror = function () { rej(fr.error || new Error('read')); };
+      fr.readAsDataURL(b);
+    });
+  }
+  function cdUsageCard() {
+    var d = cdD() || {}, u = d.usage || {}, t = u.today || {}, w = u.d7 || {}, mo = u.d30 || {};
+    return card({ icon: 'coins', tone: 'orange', title: 'API usage', sub: 'Each frame check is one Claude API call. Costs are estimated from token counts.',
+      body: '<div class="kjs-kpis">' +
+        tile('scan-search', String(n0(t.calls)), 'Checks today', 'primary', null, 'noop', null, cdTok(n0(t['in']) + n0(t.out)) + ' tokens') +
+        tile('coins', cdMoney(t.cost), 'Est. cost today', 'orange', null, 'noop', null, cdTok(t['in']) + ' in · ' + cdTok(t.out) + ' out') +
+        tile('calendar-days', cdMoney(w.cost), 'Est. cost · 7 days', '', null, 'noop', null, n0(w.calls) + ' checks') +
+        tile('calendar-range', cdMoney(mo.cost), 'Est. cost · 30 days', 'purple', null, 'noop', null, n0(mo.calls) + ' checks') + '</div>' +
+        '<div class="kjs-muted">Estimated' + (d.pricing_note ? ' — ' + esc(d.pricing_note) : ' from published per-token prices.') + '</div>' });
+  }
+  function cdCasesCard() {
+    var cases = cdCases(), by = ((cdD() || {}).usage || {}).by_case || {};
+    var body;
+    if (!cases.length) {
+      body = P.h.emptyState({ icon: 'scan-search', title: 'No custom detections yet',
+        text: 'Describe in plain words what Claude should look for, pick the cameras and how often to check. ' + CD_HOW });
+      body += '<div class="kjs-btns">' + btn('cd-new', 'Add detection', 'plus', 'kj-btn-primary') + '</div>';
+    } else {
+      body = '<div class="kj-table-wrap"><table class="kj-table kjs-table kjs-cd-table"><thead><tr><th>Detection</th><th>Cameras</th><th>Every</th><th>Action</th><th>Severity</th>' +
+        '<th class="kj-num">Today</th><th>Last hit</th><th>Enabled</th><th></th></tr></thead><tbody>' +
+        cases.map(function (c) {
+          var on = c.enabled !== false && c.enabled !== 0 && c.enabled !== '0', id = String(c.id), us = by[id] || by[c.id] || null;
+          var det = String(c.detect || ''), short = det.length > 90 ? det.slice(0, 88) + '…' : det;
+          return '<tr class="kjs-cd-row' + (on ? '' : ' is-off') + '">' +
+            '<td><button type="button" class="kjs-click" data-kjs-act="cd-edit" data-arg="' + esc(id) + '" title="' + esc(det) + '"><span class="kjs-cell-name">' + esc(c.name || 'Detection ' + id) + '</span>' +
+              '<div class="kjs-cell-sub">' + esc(short) + '</div></button></td>' +
+            '<td><div class="kjs-mon-chips">' + ((c.streams || []).length ? (c.streams || []).map(cdStreamChip).join('') : '<span class="kjs-muted">None</span>') + '</div></td>' +
+            '<td>' + esc(cdIv(c.interval_sec)) + '</td>' +
+            '<td>' + (c.action === 'event_ticket' ? chip('Event + ticket', 'primary') : chip('Event')) + '</td>' +
+            '<td>' + cdSevChip(c.severity) + '</td>' +
+            '<td class="kj-num"' + (us ? attr('title', n0(us.calls) + ' checks · ' + n0(us.hits) + ' hits · ' + cdTok(n0(us['in']) + n0(us.out)) + ' tokens · est. ' + cdMoney(us.cost)) : '') + '>' +
+              n0(c.runs_today) + ' <span class="kjs-cell-sub">runs</span> · ' + n0(c.hits_today) + ' <span class="kjs-cell-sub">hits</span>' + (us ? '<div class="kjs-cell-sub">est. ' + esc(cdMoney(us.cost)) + '</div>' : '') + '</td>' +
+            '<td>' + (c.last_hit_at ? esc(monWhen(c.last_hit_at)) : '<span class="kjs-muted">—</span>') + (c.last_run_at ? '<div class="kjs-cell-sub">checked ' + esc(monWhen(c.last_run_at)) + '</div>' : '') + '</td>' +
+            '<td>' + sw('cd-toggle', on, id, (on ? 'Pause ' : 'Enable ') + (c.name || 'detection')) + '</td>' +
+            '<td><div class="kjs-btns kjs-cd-btns">' + btn('cd-edit', 'Edit', 'pencil', 'kj-btn-secondary kj-btn-sm', id) + btn('cd-test', 'Test', 'flask-conical', 'kj-btn-secondary kj-btn-sm', id) +
+              btn('cd-del', 'Delete', 'trash-2', 'kj-btn-ghost kj-btn-sm', id) + '</div></td></tr>';
+        }).join('') + '</tbody></table></div><div class="kjs-muted">' + esc(CD_HOW) + '</div>';
+    }
+    return card({ icon: 'scan-search', tone: 'primary', title: 'Detection cases', sub: 'Positives appear on the dashboard as normal detections.', body: body });
+  }
+  function cdTestCard() {
+    var t = S.cdTest, c = t && cdCase(t.id); if (!c) return '';
+    var streams = c.streams || [], r = t.res;
+    var sel = '<select class="kj-select" data-kjs-local="cd-test-stream" aria-label="Camera to test"' + (t.busy ? ' disabled' : '') + '>' + streams.map(function (s) {
+      return '<option value="' + esc(s) + '"' + (s === t.stream ? ' selected' : '') + '>' + esc(cdLabel(s)) + '</option>'; }).join('') + '</select>';
+    var verdict = '';
+    if (t.err) verdict = '<div class="kjs-msg is-err">' + esc(t.err) + '</div>';
+    else if (r) {
+      var pv = r.params && typeof r.params === 'object' ? r.params : {};
+      var plab = {}; (c.params || []).forEach(function (p) { if (p && p.key) plab[p.key] = p.label || p.key; });
+      var pk = Object.keys(pv);
+      verdict = '<div class="kjs-cd-verdict' + (r.detected ? ' is-hit' : '') + '"><div class="kjs-btns">' +
+        (r.detected ? chip('Detected', 'danger', true) : chip('Not detected', 'success', true)) + chip('Confidence ' + cdPct(r.confidence)) +
+        (t.src ? chip(t.src === 'browser' ? 'Frame from this browser' : 'Frame fetched by the server', 'info') : '') +
+        (t.eventId ? cdEventLink(t.eventId) : '') + '</div>' +
+        (r.reason ? '<p class="kjs-mon-scene">' + esc(r.reason) + '</p>' : '') +
+        (pk.length ? '<div class="kjs-cd-params-out">' + pk.map(function (k) {
+          var v = pv[k]; v = v === true ? 'Yes' : (v === false ? 'No' : (v == null || v === '' ? '—' : String(v)));
+          return '<span class="kjs-cd-kv"><span class="kj-label">' + esc(plab[k] || k) + '</span><span>' + esc(v) + '</span></span>'; }).join('') + '</div>' : '') +
+        '<div class="kjs-muted">' + esc([r.model || '', n0(r.in_tokens) + ' in · ' + n0(r.out_tokens) + ' out tokens', r.ms != null ? (n0(r.ms) / 1000).toFixed(1) + ' s' : ''].filter(Boolean).join(' · ')) + '</div></div>';
+    }
+    return card({ icon: 'flask-conical', tone: 'purple', title: 'Test · ' + (c.name || 'detection'), cls: 'kjs-cd-test',
+      sub: 'Runs one check now. A live frame from this browser is used when the camera plays here; otherwise the server fetches a snapshot.',
+      actions: btn('cd-test-close', 'Close', 'x', 'kj-btn-ghost kj-btn-sm'),
+      body: (streams.length ? '<div class="kjs-inline">' + field('Camera', sel) + btn('cd-test-run', t.busy ? 'Checking…' : 'Run test', 'play', 'kj-btn-primary', null, t.busy ? ' disabled' : '') + '</div>' +
+          '<label class="kjs-cd-check"><input type="checkbox" data-kjs-local="cd-test-create"' + (t.create ? ' checked' : '') + (t.busy ? ' disabled' : '') + '><span>Log a real event (and ticket, if set) when detected</span></label>'
+        : '<div class="kjs-msg is-err">Attach at least one camera to this detection first.</div>') +
+        (t.note ? '<div class="kjs-msg">' + esc(t.note) + '</div>' : '') + verdict });
+  }
+  function cdRunTest() {
+    var t = S.cdTest, c = t && cdCase(t.id); if (!c || t.busy) return;
+    var stream = t.stream || (c.streams || [])[0]; if (!stream) { toast('Attach a camera first', 'warn'); return; }
+    var cb = S.el && S.el.querySelector('[data-kjs-local="cd-test-create"]');
+    t.stream = stream; t.create = !!(cb && cb.checked); t.busy = true; t.res = null; t.err = ''; t.eventId = null; t.src = '';
+    t.note = 'Looking for a live frame of ' + cdLabel(stream) + ' in this browser…'; paintSection();
+    var a = A(), grab = a && typeof a.captureFrame === 'function' ? Promise.resolve().then(function () { return a.captureFrame(stream, { live: true }); }).catch(function () { return null; }) : Promise.resolve(null);
+    grab.then(function (blob) { return blob ? blobB64(blob).catch(function () { return null; }) : null; }).then(function (b64) {
+      if (S.cdTest !== t) return null;
+      t.src = b64 ? 'browser' : 'server';
+      t.note = b64 ? 'Frame captured — asking Claude…' : 'No live frame in this browser — asking the server to fetch a snapshot…'; paintSection();
+      var body = { stream: stream, create: t.create }; if (b64) body.image_base64 = b64;
+      return post('/custom-detect/cases/' + encodeURIComponent(c.id) + '/test', body);
+    }).then(function (r) {
+      if (!r || S.cdTest !== t) return;
+      t.busy = false; t.note = ''; t.res = r.result || {}; t.eventId = r.event_id || null;
+      cdReload();
+    }, function (e) { if (S.cdTest !== t) return; t.busy = false; t.note = ''; t.src = ''; t.err = (e && e.message) || 'Test failed'; paintSection(); });
+  }
+  function cdRunsCard() {
+    var d = S.data.cdruns, runs = d && Array.isArray(d.runs) ? d.runs : null, cases = cdCases();
+    var names = {}; cases.forEach(function (c) { names[String(c.id)] = c.name; });
+    var filt = '<select class="kj-select kjs-cd-filter" data-kjs-local="cd-case" aria-label="Filter runs by detection"><option value="">All detections</option>' + cases.map(function (c) {
+      return '<option value="' + esc(c.id) + '"' + (String(c.id) === String(S.cdCase || '') ? ' selected' : '') + '>' + esc(c.name || ('#' + c.id)) + '</option>'; }).join('') + '</select>';
+    var body;
+    if (!runs) body = S.err.cdruns ? '<div class="kjs-msg is-err">Recent runs are unavailable — ' + esc(S.err.cdruns) + '</div>' : skel(3);
+    else if (!runs.length) body = P.h.emptyState({ icon: 'history', title: 'No checks yet', text: 'Checks appear here as soon as a frame is analysed. ' + CD_HOW });
+    else body = '<div class="kj-table-wrap"><table class="kj-table kjs-table kjs-cd-runs"><thead><tr><th>Time</th><th>Detection</th><th>Camera</th><th>Source</th><th>Result</th><th class="kj-num">Conf.</th><th class="kj-num">Tokens</th><th>Notes</th></tr></thead><tbody>' +
+      runs.map(function (r) {
+        var res = r.error ? chip('Error', 'warn') : (r.detected ? chip('Detected', 'danger', true) : chip('Clear', 'success'));
+        var links = (r.event_id ? cdEventLink(r.event_id) : '') + (r.ticket_id ? '<button type="button" class="kj-link" data-kj-modal="ticket:' + esc(encodeURIComponent(String(r.ticket_id))) + '">Ticket</button>' : '');
+        var note = r.error || r.reason || '';
+        return '<tr><td>' + esc(monWhen(r.ran_at) || '—') + '</td><td>' + esc(names[String(r.case_id)] || ('#' + r.case_id)) + '</td><td>' + esc(cdLabel(r.stream)) + '</td>' +
+          '<td>' + esc(r.source || '—') + (r.model ? '<div class="kjs-cell-sub">' + esc(r.model) + '</div>' : '') + '</td><td><div class="kjs-mon-chips">' + res + links + '</div></td>' +
+          '<td class="kj-num">' + (r.error ? '—' : cdPct(r.confidence)) + '</td><td class="kj-num">' + cdTok(n0(r.in_tokens) + n0(r.out_tokens)) + (r.ms ? '<div class="kjs-cell-sub">' + (n0(r.ms) / 1000).toFixed(1) + ' s</div>' : '') + '</td>' +
+          '<td class="kjs-cd-note' + (r.error ? ' is-err' : '') + '" title="' + esc(note) + '">' + esc(note.length > 120 ? note.slice(0, 118) + '…' : note) + '</td></tr>';
+      }).join('') + '</tbody></table></div>';
+    return card({ icon: 'history', title: 'Recent checks', sub: 'The last 50 frame checks, newest first.',
+      actions: filt + btn('cd-runs-refresh', 'Refresh', 'refresh-cw', 'kj-btn-secondary kj-btn-sm'), body: body });
+  }
+  RENDER.custom = function (m) {
+    var d = cdD(), bi = builtInChecks();
+    if (!d) return sec(m, '', bi + (S.err.cd ? errBox('cd', 'custom detections') : '<div class="kjs-card">' + skel(5) + '</div>'));
+    return sec(m, btn('cd-new', 'Add detection', 'plus', 'kj-btn-primary'), bi + cdUsageCard() + cdTestCard() + cdCasesCard() + cdRunsCard());
+  };
+  /* parameter editor row (kjs-cd modal) */
+  function cdParamRow(p) {
+    p = p || {};
+    return '<div class="kjs-cd-param" data-cd-param>' +
+      '<input class="kj-input" data-p="label" maxlength="60" value="' + esc(p.label || '') + '" placeholder="e.g. Number of people" aria-label="Parameter label" autocomplete="off">' +
+      '<input class="kj-input kjs-mono" data-p="key" maxlength="32" value="' + esc(p.key || '') + '"' + (p.key ? ' data-touched="1"' : '') + ' placeholder="key" aria-label="Parameter key" autocomplete="off" spellcheck="false">' +
+      '<select class="kj-select" data-p="type" aria-label="Parameter type">' + CD_PTYPE.map(function (o) { return '<option value="' + o[0] + '"' + (o[0] === (p.type || 'yes_no') ? ' selected' : '') + '>' + esc(o[1]) + '</option>'; }).join('') + '</select>' +
+      '<button type="button" class="kj-btn kj-btn-ghost kj-btn-sm" data-kj-action="prm" aria-label="Remove parameter">' + ico('x') + '</button></div>';
   }
 
   /* ── AI & Claude ─────────────────────────────────────────────────────── */
@@ -1449,6 +1602,34 @@
       var cfg = c.cfg; cfg.enabled = !cfg.enabled;
       monPostCam(c.stream, cfg).then(function () { toast(c.name + (cfg.enabled ? ' monitored' : ' no longer monitored')); }, function (e) { toast(e.message, 'danger'); paintSection(); });
     },
+    'cd-new': function () { openModal('kjs-cd', 'new'); },
+    'cd-edit': function (el) { var c = cdCase(el.getAttribute('data-arg')); if (c) openModal('kjs-cd', c.id, { name: c.name }); },
+    'cd-toggle': function (el) {
+      var c = cdCase(el.getAttribute('data-arg')); if (!c) return;
+      var on = !(c.enabled !== false && c.enabled !== 0 && c.enabled !== '0'), o = {};
+      Object.keys(c).forEach(function (k) { o[k] = c[k]; }); o.enabled = on;
+      el.disabled = true; el.classList.toggle('is-on', on); el.setAttribute('aria-checked', String(on));
+      cdUpsert(o, (c.name || 'Detection') + (on ? ' enabled' : ' paused')).catch(function (e) { toast(e.message, 'danger'); paintSection(); });
+    },
+    'cd-del': function (el) {
+      var c = cdCase(el.getAttribute('data-arg')); if (!c) return;
+      confirmDo({ title: 'Delete "' + (c.name || 'detection') + '"?', text: 'Claude stops checking for it. Events it already logged stay on the dashboard.', confirm: 'Delete', icon: 'trash-2' }, function () {
+        post('/custom-detect/cases/' + encodeURIComponent(c.id) + '/delete', {}).then(function () {
+          if (S.cdTest && String(S.cdTest.id) === String(c.id)) S.cdTest = null;
+          if (String(S.cdCase) === String(c.id)) S.cdCase = '';
+          toast('Detection deleted'); return cdReload();
+        }, function (e) { toast(e.message, 'danger'); });
+      });
+    },
+    'cd-test': function (el) {
+      var c = cdCase(el.getAttribute('data-arg')); if (!c) return;
+      if (!(S.cdTest && String(S.cdTest.id) === String(c.id))) S.cdTest = { id: c.id, stream: (c.streams || [])[0] || '', busy: false, res: null, err: '', note: '', create: false };
+      paintSection();
+      var box = S.el && S.el.querySelector('.kjs-cd-test'); if (box && box.scrollIntoView) box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    },
+    'cd-test-run': function () { cdRunTest(); },
+    'cd-test-close': function () { if (S.cdTest && S.cdTest.busy) return; S.cdTest = null; paintSection(); },
+    'cd-runs-refresh': function () { load('cdruns').then(function () { if (S.el && S.sec === 'custom') paintSection(); }); },
     'esc-toggle': function () { var es = notifyS().escalation || {}; notifyPost({ escalation: { enabled: !es.enabled } }, !es.enabled ? 'Escalation workflow on' : 'Escalation workflow off'); },
     'esc-min': function (el) { var v = +el.getAttribute('data-arg'); notifyPost({ escalation: { unattended_min: v } }, 'Unattended threshold ' + v + ' min'); },
     'esc-sev': function (el) { notifyPost({ escalation: { min_severity: el.getAttribute('data-arg') } }, 'Escalation severity saved'); },
@@ -1743,6 +1924,187 @@
       .catch(function (e) { el.disabled = false; setMsg('att', (e && e.message) || 'Save failed', 'err'); });
   };
 
+  /* ── Custom detection → Built-in checks ─────────────────────────────── */
+  /* Forklift PPE check, cleaning activity and per-camera PPE compliance. Every control
+     auto-saves (POST /settings) and repaints only its own card; failures roll back. */
+  var PPE_SHORT = { helmet: 'Helmet', vest: 'Vest', goggles: 'Goggles', gloves: 'Gloves', boots: 'Boots', hairnet: 'Hair net', ear: 'Ear protection' };
+  var AICARDS = {
+    fka: { title: 'Forklift PPE check (Claude)', icon: 'forklift', on: 'fk_alert_auto', onDef: true, cams: 'fk_alert_cams', rate: 'fk_alert_rate', rateDef: 300, key: true,
+      what: 'Person detections are checked by Claude for a forklift operator without PPE; violations open a ticket.',
+      skip: 'Skipped when SenseStudio already confirms helmet and vest.', note: 'Alert endpoint: POST /api/alerts/forklift-ppe?token=INGEST_TOKEN' },
+    cla: { title: 'Cleaning activity (Claude)', icon: 'spray-can', on: 'cl_ai_auto', onDef: false, cams: 'cl_ai_cams', rate: 'cl_ai_rate', rateDef: 120, conf: 'cl_ai_min_conf', confDef: 0.6,
+      what: 'Person detections are checked by Claude for someone cleaning (mopping, sweeping, wiping…); results show on the Cleaning page.',
+      skip: '', note: 'Uses the same Claude key as the Forklift PPE check.' }
+  };
+  function camKey(v) { return String(v || '').toLowerCase().replace(/[^a-z0-9]+/g, ''); }
+  function camChoices() { return ((S.data.settings || {}).camera_choices || []).filter(function (c) { return c && c.value; }); }
+  function camKnown(k) { k = camKey(k); return camChoices().some(function (c) { return c.value === k || c.alias === k; }); }
+  function camList(str) { return String(str || '').split(/[\s,;]+/).map(camKey).filter(Boolean); }
+  function camSub(c) { return [c.value.toUpperCase()].concat(c.alias ? [c.alias.toUpperCase()] : []).join(' · ') + (c.source === 'events' ? ' · seen in detections' : (c.source === 'live' ? ' · live source' : '')); }
+  function biWrap(id) { return '<div data-kjs-bi="' + id + '">' + BI[id]() + '</div>'; }
+  function biPaint(id) { var w = S.el && S.el.querySelector('[data-kjs-bi="' + id + '"]'); if (w) w.innerHTML = BI[id](); }
+  /* optimistic: apply to S.data.settings, repaint the card, POST; saves run one at a time */
+  function biSave(id, patch, okMsg) {
+    var st = S.data.settings || (S.data.settings = {}), prev = {};
+    Object.keys(patch).forEach(function (k) { prev[k] = st[k]; st[k] = patch[k]; });
+    biPaint(id);
+    S.biQ = (S.biQ || Promise.resolve()).then(function () {
+      return post('/settings', patch).then(function () { toast(okMsg); }, function (e) {
+        Object.keys(prev).forEach(function (k) { st[k] = prev[k]; });
+        biPaint(id); toast('Not saved — ' + ((e && e.message) || 'request failed'), 'danger');
+      });
+    });
+    return S.biQ;
+  }
+  function biNum(id, key, val, ph, o) {
+    o = o || {};
+    return '<input class="kj-input" type="' + (o.type || 'number') + '" data-kjs-bi-in="' + key + '" data-kjs-bi-card="' + id + '" value="' + esc(val) + '"' +
+      attr('placeholder', ph) + attr('min', o.min) + attr('max', o.max) + attr('step', o.step) + ' autocomplete="off" spellcheck="false">';
+  }
+  function camChips(id, list) {
+    var all = !list.length, seen = {};
+    var b = function (arg, label, on, title, extra) {
+      return '<button type="button" class="kjs-opt' + (on ? ' is-on' : '') + (extra || '') + '" aria-pressed="' + on + '" data-kjs-act="bi-cam" data-arg="' + esc(id + '|' + arg) + '"' + attr('title', title) + '>' + esc(label) + '</button>';
+    };
+    var html = b('', 'All cameras', all, 'Check every camera');
+    camChoices().forEach(function (c) {
+      var on = list.indexOf(c.value) >= 0 || (!!c.alias && list.indexOf(c.alias) >= 0);
+      seen[c.value] = 1; if (c.alias) seen[c.alias] = 1;
+      html += b(c.value, c.label, on, camSub(c));
+    });
+    list.filter(function (k) { return !seen[k]; }).forEach(function (k) { html += b(k, k.toUpperCase() + ' · no longer exists', true, 'Camera no longer exists — click to remove', ' kjs-bi-gone'); });
+    return '<div class="kjs-opts kjs-bi-cams">' + html + '</div>';
+  }
+  function aiCamCard(id) {
+    var c = AICARDS[id], st = S.data.settings || {};
+    var on = st[c.on] == null ? c.onDef : !!st[c.on], list = camList(st[c.cams]);
+    var rate = n0(st[c.rate]) || c.rateDef;
+    var where = list.length ? list.length + ' camera' + (list.length === 1 ? '' : 's') : 'all cameras';
+    var form = field('At most one check per camera every (s)', biNum(id, c.rate, String(rate), String(c.rateDef), { min: 30, max: 86400, step: 10 }), 'Saved when you leave the field.');
+    if (c.conf) form += field('Minimum confidence', biNum(id, c.conf, String(st[c.conf] != null ? st[c.conf] : c.confDef), String(c.confDef), { min: 0.5, max: 0.95, step: 0.05 }), '0.5–0.95 — Claude verdicts below this are ignored.');
+    if (c.key) form += field('Claude key for these checks', biNum(id, 'claude_alert_key', '', st.claude_alert_key || 'main key', { type: 'password' }), 'Saved on Enter or when you leave the field; blank keeps the stored key.', 'is-wide');
+    return card({ icon: c.icon, tone: on ? 'success' : '', title: c.title, sub: on ? 'On — ' + where : 'Off',
+      body: '<div class="kjs-rows">' + row('scan-eye', 'Check detections with Claude', c.what + (c.skip ? ' ' + c.skip : ''), sw('bi-on', on, id, c.title)) + '</div>' +
+        group('Cameras', camChips(id, list), 'Tap to add or remove a camera — saved at once.') +
+        '<div class="kjs-form">' + form + '</div><div class="kjs-muted">' + esc(c.note) + '</div>' });
+  }
+
+  /* PPE compliance per camera — app_settings ppe_cams {stream → {on, items[], ai}}, ppe_ai_rate */
+  function ppeCams() { var c = (S.data.settings || {}).ppe_cams; return c && typeof c === 'object' && !Array.isArray(c) ? c : {}; }
+  function ppeRow(key, label, sub, r, gone) {
+    r = r || {}; var on = !!r.on && !gone, its = r.items || [];
+    var items = Object.keys(PPE_SHORT).map(function (i) {
+      var sel = its.indexOf(i) >= 0;
+      return '<button type="button" class="kjs-opt' + (sel ? ' is-on' : '') + '" aria-pressed="' + sel + '" data-kjs-act="ppe-item" data-arg="' + esc(key + '|' + i) + '"' + (gone ? ' disabled' : '') + '>' + esc(PPE_SHORT[i]) + '</button>';
+    }).join('');
+    return '<tr class="kjs-bi-row' + (on ? '' : ' is-off') + '"><td><span class="kjs-cell-name">' + esc(label) + '</span>' + (sub ? '<div class="kjs-cell-sub">' + esc(sub) + '</div>' : '') +
+      (gone ? '<div>' + chip('Camera no longer exists', 'danger') + '</div>' : '') + '</td>' +
+      '<td>' + (gone ? '' : sw('ppe-on', on, key, 'PPE compliance on ' + label)) + '</td>' +
+      '<td><div class="kjs-opts kjs-bi-items">' + items + '</div></td>' +
+      '<td>' + (gone ? btn('ppe-remove', 'Remove', 'trash-2', 'kj-btn-ghost kj-btn-sm', key) : sw('ppe-ai', !!r.ai, key, 'Claude check on ' + label, !on)) + '</td></tr>';
+  }
+  function ppeCard() {
+    var st = S.data.settings || {}, cams = ppeCams(), rows = [], seen = {};
+    camChoices().forEach(function (c) {
+      var k = cams[c.value] ? c.value : (c.alias && cams[c.alias] ? c.alias : c.value);
+      seen[c.value] = 1; if (c.alias) seen[c.alias] = 1;
+      rows.push(ppeRow(k, c.label, camSub(c), cams[k], false));
+    });
+    Object.keys(cams).forEach(function (k) { if (!seen[k]) rows.push(ppeRow(k, k.toUpperCase(), '', cams[k], true)); });
+    var onN = Object.keys(cams).filter(function (k) { return seen[k] && cams[k] && cams[k].on && (cams[k].items || []).length; }).length;
+    var aiN = Object.keys(cams).filter(function (k) { return seen[k] && cams[k] && cams[k].on && cams[k].ai; }).length;
+    var table = rows.length ? '<div class="kj-table-wrap"><table class="kj-table kjs-table kjs-bi-table"><thead><tr><th>Camera</th><th>On</th><th>Required PPE</th><th>AI check</th></tr></thead><tbody>' + rows.join('') + '</tbody></table></div>'
+      : P.h.emptyState({ icon: 'video-off', title: 'No cameras yet', text: 'Cameras appear here once the SenseStudio fleet, a live source or a detection push names them.' });
+    // Older rules keyed by location (Detections → PPE area rules). A location no camera maps to any more is stale.
+    var rules = st.ppe_rules || {}, locs = st.poc_locations || [];
+    var area = Object.keys(rules).map(function (L) {
+      var live = locs.indexOf(L) >= 0;
+      return row('map-pin', L, (rules[L] || []).map(function (i) { return PPE_SHORT[i] || i; }).join(' · ') + (live ? ' · area rule, applies to cameras mapped to this location' : ''),
+        btn('ppe-area-remove', 'Remove', 'trash-2', 'kj-btn-ghost kj-btn-sm', L), live ? '' : chip('Camera no longer exists', 'danger'));
+    }).join('');
+    return card({ icon: 'hard-hat', tone: onN ? 'success' : '', title: 'PPE compliance (per camera)',
+      sub: onN ? onN + ' camera' + (onN === 1 ? '' : 's') + ' checked' + (aiN ? ' · ' + aiN + ' with Claude check' : '') : 'Off — switch a camera on to start counting PPE checks',
+      body: '<div class="kjs-muted">Each person detection from a switched-on camera is checked for the selected items from SenseStudio\'s body / face attributes (helmet, reflective vest = 1, gloves …) and counted on Detections → PPE. ' +
+          'AI check: when SenseStudio sends no PPE attribute for the required items, Claude judges the detection image instead (at most one check per camera per interval).</div>' +
+        table + (area ? '<div class="kjs-rows">' + area + '</div>' : '') +
+        '<div class="kjs-form">' + field('At most one AI check per camera every (s)', biNum('ppe', 'ppe_ai_rate', String(n0(st.ppe_ai_rate) || 300), '300', { min: 30, max: 86400, step: 10 }), 'Saved when you leave the field. Uses the Forklift PPE check\'s Claude key.') + '</div>' });
+  }
+  var BI = { fka: function () { return aiCamCard('fka'); }, cla: function () { return aiCamCard('cla'); }, ppe: ppeCard };
+  function builtInChecks() {
+    if (!S.data.settings) return S.err.settings ? errBox('settings', 'built-in checks') : '<div class="kjs-card">' + skel(3) + '</div>';
+    return '<h4 class="kjs-bi-head">Built-in checks</h4><div class="kjs-grid-2">' + biWrap('fka') + biWrap('cla') + '</div>' + biWrap('ppe') + '<h4 class="kjs-bi-head">Your detections</h4>';
+  }
+  function ppeSet(key, fn, msg) {
+    var cur = ppeCams(), next = {};
+    Object.keys(cur).forEach(function (k) { next[k] = { on: !!cur[k].on, items: (cur[k].items || []).slice(), ai: !!cur[k].ai }; });
+    var r = next[key] || { on: false, items: [], ai: false };
+    if (fn(r) === false) delete next[key];
+    else if (!r.on && !r.items.length && !r.ai) delete next[key];
+    else next[key] = r;
+    biSave('ppe', { ppe_cams: next }, msg);
+  }
+  function camName(key) { var c = camChoices().filter(function (x) { return x.value === key || x.alias === key; })[0]; return c ? c.label : key.toUpperCase(); }
+  ACT['bi-on'] = function (el) {
+    var id = el.getAttribute('data-arg'), c = AICARDS[id], st = S.data.settings || {}, p = {};
+    var on = st[c.on] == null ? c.onDef : !!st[c.on];
+    p[c.on] = !on; biSave(id, p, c.title + (on ? ' off' : ' on'));
+  };
+  ACT['bi-cam'] = function (el) {
+    var a = String(el.getAttribute('data-arg') || ''), i = a.indexOf('|'), id = a.slice(0, i), k = a.slice(i + 1), c = AICARDS[id];
+    var list = camList((S.data.settings || {})[c.cams]), p = {};
+    if (!k) list = [];                       // "All cameras" clears the list
+    else {
+      var ch = camChoices().filter(function (x) { return x.value === k; })[0], keys = [k].concat(ch && ch.alias ? [ch.alias] : []);
+      var had = list.some(function (x) { return keys.indexOf(x) >= 0; });
+      list = list.filter(function (x) { return keys.indexOf(x) < 0; });
+      if (!had) list.push(k);
+    }
+    p[c.cams] = list.join(', ');
+    biSave(id, p, list.length ? c.title + ' — ' + list.length + ' camera' + (list.length === 1 ? '' : 's') : c.title + ' — all cameras');
+  };
+  ACT['ppe-on'] = function (el) {
+    var k = el.getAttribute('data-arg'), was = !!(ppeCams()[k] || {}).on;
+    ppeSet(k, function (r) { r.on = !was; if (r.on && !r.items.length) r.items = ['helmet', 'vest']; }, 'PPE compliance ' + (was ? 'off' : 'on') + ' for ' + camName(k) + (was ? '' : ' — recent detections are re-checked'));
+  };
+  ACT['ppe-item'] = function (el) {
+    var a = String(el.getAttribute('data-arg') || ''), i = a.lastIndexOf('|'), k = a.slice(0, i), it = a.slice(i + 1);
+    ppeSet(k, function (r) {
+      var j = r.items.indexOf(it);
+      if (j >= 0) r.items.splice(j, 1); else { r.items.push(it); if (!ppeCams()[k]) r.on = true; }
+      if (!r.items.length) r.on = false;
+    }, 'Required PPE saved for ' + camName(k));
+  };
+  ACT['ppe-ai'] = function (el) {
+    var k = el.getAttribute('data-arg'), was = !!(ppeCams()[k] || {}).ai;
+    ppeSet(k, function (r) { r.ai = !was; }, 'Claude PPE check ' + (was ? 'off' : 'on') + ' for ' + camName(k));
+  };
+  ACT['ppe-remove'] = function (el) {
+    var k = el.getAttribute('data-arg');
+    ppeSet(k, function () { return false; }, 'Removed the PPE rule for ' + k.toUpperCase());
+  };
+  ACT['ppe-area-remove'] = function (el) {
+    var L = el.getAttribute('data-arg'), cur = (S.data.settings || {}).ppe_rules || {}, next = {};
+    Object.keys(cur).forEach(function (x) { if (x !== L) next[x] = cur[x]; });
+    biSave('ppe', { ppe_rules: next }, 'Removed the area rule for ' + L);
+  };
+  /* number / key fields of the built-in cards: saved on change (blur / Enter) */
+  function biInput(t) {
+    var key = t.getAttribute('data-kjs-bi-in'), id = t.getAttribute('data-kjs-bi-card'), v = String(t.value || '').trim(), p = {};
+    if (key === 'claude_alert_key') {
+      if (!v || v.indexOf('•') >= 0) return;
+      t.value = '';   // never kept in page state — the server returns it masked
+      post('/settings', { claude_alert_key: v }).then(function () { toast('Claude key saved'); return load('settings'); },
+        function (e) { toast('Key not saved — ' + ((e && e.message) || 'request failed'), 'danger'); }).then(function () { biPaint(id); });
+      return;
+    }
+    var conf = /_conf$/.test(key), n = conf ? parseFloat(v) : parseInt(v, 10);
+    if (!(n >= (conf ? 0.5 : 30) && n <= (conf ? 0.95 : 86400))) {
+      toast(conf ? 'Minimum confidence is 0.5–0.95' : 'Interval is 30–86400 seconds', 'warn'); biPaint(id); return;
+    }
+    p[key] = n;
+    biSave(id, p, conf ? 'Minimum confidence ' + n : 'One check per camera every ' + n + ' s');
+  }
+
   function onClick(ev) {
     var t = ev.target && ev.target.closest ? ev.target.closest('[data-kjs-act]') : null;
     if (!t || !S.el || !S.el.contains(t) || t.tagName === 'SELECT' || t.disabled) return;
@@ -1765,6 +2127,13 @@
     var t = ev.target; if (!t || !t.getAttribute) return;
     if (t.tagName === 'SELECT' && t.hasAttribute('data-kjs-ns')) { onInput(ev); return; }
     if (t.hasAttribute('data-kjs-att')) { attInput(t, ev); return; }
+    if (t.hasAttribute('data-kjs-bi-in')) { biInput(t); return; }
+    if (t.getAttribute('data-kjs-local') === 'cd-test-stream') { if (S.cdTest) { S.cdTest.stream = t.value; S.cdTest.res = null; S.cdTest.err = ''; } return; }
+    if (t.getAttribute('data-kjs-local') === 'cd-test-create') { if (S.cdTest) S.cdTest.create = !!t.checked; return; }
+    if (t.getAttribute('data-kjs-local') === 'cd-case') {
+      S.cdCase = t.value; S.data.cdruns = null; paintSection();
+      load('cdruns').then(function () { if (S.el && S.sec === 'custom') paintSection(); }); return;
+    }
     if (t.getAttribute('data-kjs-act') === 'u-role') {
       var u = userById(t.getAttribute('data-arg')), v = t.value; if (!u || u.role === v) return;
       umPost('/users/' + u.id, { role: v }, 'Role updated — ' + u.username + ' is now ' + v).catch(function () { paintSection(); });
@@ -2018,6 +2387,96 @@
           actions: {
             copy: function () { copyText(cr.suggested_line || ''); },
             cam: function (cx, el) { var s = el.getAttribute('data-s'); if (monFind(s)) openModal('kjs-mon', s, { name: monFind(s).name }); }
+          } };
+      } });
+    M.register('kjs-cd', { kicker: 'Custom detection', icon: 'scan-search', size: 'lg', deepLink: false,
+      load: function (ctx) {
+        if (ctx.id === 'new') return cdD() ? Promise.resolve({}) : load('cd').then(function () { return {}; });
+        var c = cdCase(ctx.id); if (c) return Promise.resolve(c);
+        return load('cd').then(function () { var x = cdCase(ctx.id); if (!x) throw new Error(S.err.cd || 'Detection not found'); return x; });
+      },
+      render: function (ctx, c) {
+        var isNew = ctx.id === 'new'; c = c || {};
+        var sel = function (f, list, cur, label) {
+          return '<select class="kj-select" data-f="' + f + '" aria-label="' + esc(label) + '">' + list.map(function (o) { return '<option value="' + esc(o[0]) + '"' + (String(o[0]) === String(cur) ? ' selected' : '') + '>' + esc(o[1]) + '</option>'; }).join('') + '</select>';
+        };
+        var on = isNew ? true : (c.enabled !== false && c.enabled !== 0 && c.enabled !== '0');
+        var chosen = Array.isArray(c.streams) ? c.streams.map(String) : [];
+        var avail = cdStreams(), known = {}; avail.forEach(function (s) { known[s.name] = 1; });
+        var list = avail.concat(chosen.filter(function (n) { return !known[n]; }).map(function (n) { return { name: n, label: n, gone: true }; }));
+        var streams = list.length ? list.map(function (s) {
+          return '<label class="kjs-cd-stream' + (s.gone ? ' is-gone' : '') + '"><input type="checkbox" data-cd-stream="' + esc(s.name) + '"' + (chosen.indexOf(s.name) >= 0 ? ' checked' : '') + '>' +
+            '<span class="kjs-cd-stream-name">' + esc(s.label || s.name) + '</span>' +
+            (s.gone ? chip('Not available', 'warn') : (s.webrtc ? chip('WebRTC', 'purple') : '') + (s.snapshot ? chip('snapshot', 'info') : '') + (!s.webrtc && !s.snapshot ? chip('No frame source') : '')) + '</label>';
+        }).join('') : '<div class="kjs-muted">No cameras with a live source yet — add one under Cameras &amp; RTSP.</div>';
+        var iv = n0(c.interval_sec) || 300, ivs = CD_IV.some(function (o) { return o[0] === iv; }) ? CD_IV : CD_IV.concat([[iv, iv + ' s']]);
+        var conf = c.min_confidence == null || c.min_confidence === '' ? 0.7 : Math.round(n0(c.min_confidence) * 20) / 20;
+        var params = (Array.isArray(c.params) ? c.params : []).slice(0, CD_MAXP);
+        return { title: isNew ? 'New custom detection' : (c.name || 'Custom detection'), icon: 'scan-search', tone: on ? 'success' : '',
+          body: '<div class="kjs-modal-form">' +
+            field('Name', '<input class="kj-input" data-f="name" maxlength="80" value="' + esc(c.name || '') + '" placeholder="e.g. Blocked fire exit" autocomplete="off">') +
+            field('What to detect', '<textarea class="kj-textarea" data-f="detect" maxlength="1000" rows="3" placeholder="Describe it in plain words, e.g. Boxes, pallets or a forklift parked in front of the green fire-exit door.">' + esc(c.detect || '') + '</textarea>',
+              'Be specific about what counts — Claude answers yes or no for every frame.') +
+            group('Extra details to report (optional)', '<div class="kjs-cd-params" data-cd-params>' + params.map(cdParamRow).join('') + '</div>' +
+              '<div class="kjs-btns"><button type="button" class="kj-btn kj-btn-secondary kj-btn-sm" data-kj-action="padd"' + (params.length >= CD_MAXP ? ' disabled' : '') + '>' + ico('plus') + '<span>Add detail</span></button></div>',
+              'Reported with each positive, e.g. "Is a person present?" (yes / no) or "Number of pallets" (count). Up to ' + CD_MAXP + '.') +
+            group('Cameras', '<div class="kjs-cd-streams">' + streams + '</div>', CD_HOW) +
+            '<div class="kjs-form">' + field('Check every', sel('interval_sec', ivs, iv, 'Check every'), 'Shorter intervals cost more.') +
+              field('Minimum confidence', sel('min_confidence', CD_CONF, conf, 'Minimum confidence'), 'Positives below this are ignored.') +
+              field('Severity', sel('severity', CD_SEV, c.severity || 'medium', 'Severity')) +
+              field('When detected', sel('action', CD_ACT, c.action || 'event', 'When detected')) +
+              field('Model', sel('model', CD_MODEL, c.model || 'sonnet', 'Model'), 'Haiku costs much less per check; Sonnet is more reliable on subtle scenes.', 'is-wide') + '</div>' +
+            '<div class="kjs-row">' + ico('power') + '<div class="kjs-row-text"><div class="kjs-row-title">Enabled</div><div class="kjs-row-sub">Off keeps the case but stops all checks (and API cost).</div></div>' +
+              '<button type="button" role="switch" aria-checked="' + on + '" aria-label="Enabled" class="kjs-switch' + (on ? ' is-on' : '') + '" data-kj-action="tog" data-f="enabled"></button></div>' + '</div>',
+          foot: '<button type="button" class="kj-btn kj-btn-secondary" data-kj-close>Cancel</button>' + mh.btn('save', isNew ? 'Add detection' : 'Save detection', 'check', 'kj-btn-primary'),
+          actions: {
+            tog: function (cx, el) { var v = !el.classList.contains('is-on'); el.classList.toggle('is-on', v); el.setAttribute('aria-checked', String(v)); },
+            padd: function (cx, el) {
+              var box = cx.body.querySelector('[data-cd-params]'); if (!box || box.querySelectorAll('[data-cd-param]').length >= CD_MAXP) return;
+              box.insertAdjacentHTML('beforeend', cdParamRow({}));
+              el.disabled = box.querySelectorAll('[data-cd-param]').length >= CD_MAXP;
+              var last = box.lastElementChild && box.lastElementChild.querySelector('[data-p="label"]'); if (last) last.focus();
+            },
+            prm: function (cx, el) {
+              var r = el.closest('[data-cd-param]'); if (r) r.parentNode.removeChild(r);
+              var add = cx.body.querySelector('[data-kj-action="padd"]'); if (add) add.disabled = false;
+            },
+            save: function (cx) {
+              var q = function (s) { return cx.body.querySelector(s); };
+              var val = function (f) { var el = q('[data-f="' + f + '"]'); return el ? String(el.value || '').trim() : ''; };
+              var name = val('name'), detect = val('detect');
+              if (!name) { toast('Give the detection a name', 'warn'); var n = q('[data-f="name"]'); if (n) n.focus(); return; }
+              if (!detect) { toast('Describe what to detect', 'warn'); var dt = q('[data-f="detect"]'); if (dt) dt.focus(); return; }
+              var streams = Array.prototype.filter.call(cx.body.querySelectorAll('[data-cd-stream]'), function (i) { return i.checked; }).map(function (i) { return i.getAttribute('data-cd-stream'); });
+              if (!streams.length) { toast('Choose at least one camera', 'warn'); return; }
+              var seen = {}, bad = '';
+              var ps = Array.prototype.map.call(cx.body.querySelectorAll('[data-cd-param]'), function (r, i) {
+                var label = String(r.querySelector('[data-p="label"]').value || '').trim(), key = cdSlug(r.querySelector('[data-p="key"]').value || label);
+                if (!label && !key) return null;
+                if (!key) key = 'detail_' + (i + 1);
+                if (seen[key]) bad = bad || 'Two details share the key "' + key + '"';
+                seen[key] = 1;
+                return { key: key, label: label || key, type: r.querySelector('[data-p="type"]').value || 'yes_no' };
+              }).filter(Boolean);
+              if (bad) { toast(bad, 'warn'); return; }
+              var o = {}; Object.keys(c).forEach(function (k) { o[k] = c[k]; });
+              if (isNew) delete o.id;
+              o.name = name; o.detect = detect; o.params = ps.slice(0, CD_MAXP); o.streams = streams;
+              o.interval_sec = +val('interval_sec') || 300; o.min_confidence = +val('min_confidence') || 0.7;
+              o.severity = val('severity') || 'medium'; o.action = val('action') || 'event'; o.model = val('model') || 'sonnet';
+              var en = q('[data-kj-action="tog"][data-f="enabled"]'); o.enabled = !!(en && en.classList.contains('is-on'));
+              var b = q('[data-kj-action="save"]'); if (b) b.disabled = true;
+              cdUpsert(o, isNew ? 'Detection added' : 'Detection saved').then(function () { cx.close(); }, function (e) { toast(e.message, 'danger'); if (b) b.disabled = false; });
+            } },
+          mount: function (cx) {
+            // A new detail's key follows its label until the key is typed by hand.
+            cx.body.addEventListener('input', function (ev) {
+              var t = ev.target; if (!t || !t.getAttribute) return;
+              if (t.getAttribute('data-p') === 'key') { t.setAttribute('data-touched', '1'); return; }
+              if (t.getAttribute('data-p') !== 'label') return;
+              var r = t.closest('[data-cd-param]'), k = r && r.querySelector('[data-p="key"]');
+              if (k && !k.getAttribute('data-touched')) k.value = cdSlug(t.value);
+            });
           } };
       } });
   }

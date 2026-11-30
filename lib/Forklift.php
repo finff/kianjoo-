@@ -476,6 +476,9 @@ final class Forklift
             $seen = $this->pdo->prepare('SELECT COUNT(*) FROM forklift_events WHERE event_id = :id');
             $upd  = $this->pdo->prepare('UPDATE events SET decoded_json = :j WHERE id = :id');
             foreach ($rows as $r) {
+                if (($r['msg_source'] ?? '') === 'customDetect') {
+                    continue;   // Custom detection events (lib/CustomDetect.php) are judged by Claude, not the zone rules
+                }
                 $dec = json_decode((string) ($r['decoded_json'] ?? ''), true) ?: [];
                 if (!empty($dec['FkVerdict'])) {
                     continue;

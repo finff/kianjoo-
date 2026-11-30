@@ -27,6 +27,8 @@ storage/live_snap/
 
 # Employee/operator-uploaded profile photos — privacy, not source.
 uploads/profiles/
+# Custom-detection evidence frames (lib/CustomDetect.php) — runtime data.
+uploads/custom/
 
 # Vendor documentation bundle (large, not project source).
 sensetimedocumentation/
@@ -67,3 +69,4 @@ uploads/floorplans/*
 # Reference documents, not source
 kian_kianjoo/
 storage/sessions/
+storage/proofs/
