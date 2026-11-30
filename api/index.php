@@ -1124,6 +1124,9 @@ try {
         if ($f['from'] === '') {
             $f['from'] = date('Y-m-d', time() - 6 * 86400);
         }
+        if ($f['to'] === '') {
+            $f['to'] = date('Y-m-d');   // default window: last 7 days up to today
+        }
         if ($f['status'] !== '' && !in_array($f['status'], ['open', 'ack', 'resolved'], true)) {
             $f['status'] = '';
         }

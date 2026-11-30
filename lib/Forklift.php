@@ -550,7 +550,8 @@ final class Forklift
     private function rows(array $f): array
     {
         $from = Attendance::cleanDate((string) ($f['from'] ?? ''));
-        $to   = Attendance::cleanDate((string) (($f['to'] ?? '') ?: $from));
+        // No end date → up to today (as PPE / restricted do), not a single stale "from" day.
+        $to   = Attendance::cleanDate((string) ($f['to'] ?? ''));
         if ($to < $from) {
             [$from, $to] = [$to, $from];
         }

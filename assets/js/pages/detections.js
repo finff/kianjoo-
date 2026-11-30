@@ -1061,6 +1061,8 @@
             finding: [i.reason, op].filter(Boolean).join(' — '), verdict: i.verdict, status: i.status === 'open' && i.verdict !== 'violation' ? '' : i.status });
         }) : feedOf(s, 'forklift');
         var opPct = k.opChecked ? Math.round(100 * N(k.opCompliant) / N(k.opChecked)) : null;
+        // No violations in range (e.g. no zones configured — every detection is "logged"): chart detections instead.
+        var fkKey = N(k.violations) ? 'violations' : 'detections';
         return tabBody({
           busy: busy, err: s.fkF && s.fkF.err, list: list, listTitle: 'Recent forklift events',
           kpis: d ? [
@@ -1068,7 +1070,7 @@
             { icon: 'triangle-alert', val: fmtN(k.violations), lbl: 'Zone violations', tone: k.violations ? 'orange' : 'success', act: 'jump', arg: 'forklift' },
             { icon: 'siren', val: fmtN(k.open), lbl: 'Open — awaiting review', tone: k.open ? 'danger' : 'success', act: 'jump', arg: 'forklift@@high' },
             { icon: 'hard-hat', val: opPct == null ? '—' : opPct + '%', lbl: 'Operator PPE compliance', tone: opPct == null ? '' : (opPct >= 95 ? 'success' : 'warn'), tip: fmtN(k.opViolations) + ' operator PPE violations', modal: 'stat:fk' }] : [],
-          trend: d ? { title: 'Violations per day', sub: (d.from || '') + ' → ' + (d.to || ''), items: dailyItems(d.daily, 'violations', 'fk', 'orange') } : null,
+          trend: d ? { title: fkKey === 'violations' ? 'Violations per day' : 'Detections per day', sub: (d.from || '') + ' → ' + (d.to || ''), items: dailyItems(d.daily, fkKey, 'fk', 'orange') } : null,
           side: { title: 'Busiest zones', sub: 'violations / detections', tone: 'orange', rows: ((d && d.byZone) || []).slice().sort(function (a, b) { return N(b.violations) - N(a.violations) || N(b.detections) - N(a.detections); }).slice(0, 8).map(function (z) {
             return { label: z.zone + (z.camera && z.camera !== z.zone ? ' · ' + z.camera : ''), n: N(z.violations), val: fmtN(z.violations) + ' / ' + fmtN(z.detections), pct: N(z.detections) ? 100 * N(z.violations) / N(z.detections) : 0, modal: z.camera ? spec('camera', z.camera) : 'stat:fk' }; }) },
           emptyTitle: 'No forklift events — good news', emptyText: 'No forklift or pedestrian activity was flagged in this window.'
