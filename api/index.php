@@ -112,6 +112,71 @@ try {
         exit;
     }
 
+    // POST /alerts/forklift-ppe[?wait=1]  alert image → Claude (CLAUDE_API_KEY2) → ticket  [ingest token]
+    // GET  /alerts/forklift-ppe[?limit=]  recent alerts + verdicts                        [read token]
+    if ($route === '/alerts/forklift-ppe') {
+        require_once APP_ROOT . '/lib/ForkliftAlert.php';
+        $fa = new ForkliftAlert(Database::connect($config['storage']), $config);
+        if ($method === 'GET') {
+            $requireToken($config['auth']['read_token']);
+            Response::ok(['alerts' => $fa->recent((int) ($_GET['limit'] ?? 20))]);
+        }
+        if ($method !== 'POST') {
+            Response::error('Use POST (alert) or GET (recent alerts).', 405);
+        }
+        $requireToken($config['auth']['ingest_token']);
+        $raw = (string) file_get_contents('php://input');
+        $in  = json_decode($raw, true);
+        if (!is_array($in)) {
+            $in = $_POST;
+        }
+        if (!$in) {
+            Response::error('Send the alert as JSON: {"image_url" or "image_base64", "camera", "time"?, "id"?}.', 400);
+        }
+        $a = $fa->parse($in);
+        if ($a['image'] === null && $a['b64'] === null) {
+            Response::error('The alert has no image (image_url / image_base64 / bkImageUrl).', 422);
+        }
+        // A SenseStudio push also lands in the detection list (unless /ingest already stored it).
+        if ($a['sense']) {
+            try {
+                $store = new EventStore(Database::connect($config['storage']), $config);
+                if (!$store->findByUuids([$a['id']])) {
+                    $store->store($in, null, $_SERVER['REMOTE_ADDR'] ?? null, 'body');
+                }
+            } catch (Throwable $e) {
+                error_log('[forklift alert] store: ' . $e->getMessage());
+            }
+        }
+        $acc = $fa->accept($a);
+        if ($acc['duplicate']) {
+            Response::ok(['duplicate' => true, 'alert' => $acc['alert']]);
+        }
+        @set_time_limit(90);
+        if (!empty($_GET['wait'])) {
+            Response::ok(['alert' => $fa->process($a)]);
+        }
+        // Answer the pusher at once (202), then review in the same PHP worker.
+        ignore_user_abort(true);
+        http_response_code(202);
+        header('Content-Type: application/json');
+        echo json_encode(['ok' => true, 'accepted' => true, 'alert' => $acc['alert']], JSON_UNESCAPED_SLASHES);
+        if (function_exists('litespeed_finish_request')) {
+            litespeed_finish_request();
+        } elseif (function_exists('fastcgi_finish_request')) {
+            fastcgi_finish_request();
+        } else {
+            @ob_end_flush();
+            flush();
+        }
+        try {
+            $fa->process($a);
+        } catch (Throwable $e) {
+            error_log('[forklift alert] ' . $e->getMessage());
+        }
+        exit;
+    }
+
     // POST /dashboard/relay-test → one uncached pull from the Foundry relay  [signed in + settings, or provision token]
     if ($route === '/dashboard/relay-test' && $method === 'POST') {
         require_once APP_ROOT . '/lib/Auth.php';
@@ -1573,7 +1638,7 @@ try {
                 $out['llm_provider'] = $in['llm_provider'];
             }
             // Secrets: only overwrite when a non-empty value is supplied.
-            foreach (['sense_password', 'relay_password', 'anthropic_key', 'live_stream_token', 'live_api_pass',
+            foreach (['sense_password', 'relay_password', 'claude_alert_key', 'anthropic_key', 'live_stream_token', 'live_api_pass',
                       'agent_key', 'gemini_key', 'openai_key'] as $k) {
                 if (!empty($in[$k]) && !str_contains((string) $in[$k], '•')) {
                     $out[$k] = trim((string) $in[$k]);
@@ -1820,6 +1885,7 @@ try {
             'relay_base'      => $config['dashboard_relay']['base'] ?? '',
             'relay_user'      => $config['dashboard_relay']['user'] ?? '',
             'relay_password'  => $mask((string) ($config['dashboard_relay']['password'] ?? '')),
+            'claude_alert_key'=> $mask((string) ($config['ai']['claude_alert_key'] ?? '')),
             'live_stream_base'=> $config['live']['stream_base'] ?? '',
             'live_webrtc_base'=> $config['live']['webrtc_base'] ?? '',
             'live_stream_token'=> $mask((string) ($config['live']['stream_token'] ?? '')),

@@ -229,6 +229,8 @@ $config['playback'] = Playback::configFrom($app);
 $config['ai']['source'] = (($app['ai_source'] ?? Env::get('AI_SOURCE', 'claude')) === 'off') ? 'off' : 'claude';
 // Server-side only — never exposed to the browser.
 $config['ai']['claude_key'] = (string) (Env::get('CLAUDE_API_KEY', '') ?: Env::get('ANTHROPIC_API_KEY', '') ?: ($app['anthropic_key'] ?? ''));
+// Second key for the alert-detection review (lib/ForkliftAlert.php); falls back to the main key.
+$config['ai']['claude_alert_key'] = (string) (Env::get('CLAUDE_API_KEY2', '') ?: ($app['claude_alert_key'] ?? ''));
 $config['ai']['anthropic_key']   = $config['ai']['claude_key'];          // legacy alias (settings page reads it masked)
 $config['ai']['anthropic_model'] = 'claude-sonnet-5-5';                   // informational; routing lives in Claude::ROUTES
 $config['ai']['provider']        = 'claude';

@@ -305,7 +305,9 @@ final class PpeForkliftPipeline
         'additionalProperties' => false,
     ];
 
-    private function review(Claude $claude, array $img, string $camera, string $loc, array $needed): array
+    /** Public: lib/ForkliftAlert.php reviews alert images with the same prompt + schema. */
+    public function review(Claude $claude, array $img, string $camera, string $loc, array $needed,
+                           string $context = 'A face-recognition camera just detected a person here.'): array
     {
         $v = ImageTool::forVision($img['bytes'], $img['mime']);
         $needTxt = implode(' and ', array_map(static fn ($x) => match ($x) {
@@ -313,7 +315,7 @@ final class PpeForkliftPipeline
         }, $needed ?: ['helmet', 'vest']));
         $system = 'You are a workplace-safety vision reviewer for Kian Joo factory CCTV. You judge only what is visible in the image. '
             . 'Be conservative: report a violation only when it is clearly visible. Respond with the JSON object only.';
-        $prompt = "Camera {$camera}, location \"{$loc}\". A face-recognition camera just detected a person here.\n\n"
+        $prompt = "Camera {$camera}, location \"{$loc}\". {$context}\n\n"
             . "Question: is any person in this image OPERATING a forklift (driving it, seated at its controls, or standing on it and controlling it) "
             . "while NOT wearing the required PPE — {$needTxt}?\n\n"
             . "Rules:\n- violation = true only if (1) a forklift is visible, (2) a person is operating it, and (3) at least one required PPE item is clearly missing on that operator.\n"
