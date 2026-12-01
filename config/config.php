@@ -423,7 +423,7 @@ $config['attendance'] = [
     'plants'       => $attList($app['att_plants'] ?? null, ['Plant 1', 'Plant 2']),
     'departments'  => $attList($app['att_departments'] ?? null, ['Production', 'Warehouse', 'Quality', 'Maintenance', 'Admin']),
     'shifts'       => $attShifts ?: [[
-        'id' => 'day', 'name' => 'Day shift', 'start' => '08:00', 'end' => '17:00',
+        'id' => 'day', 'name' => 'Day shift', 'start' => '08:00', 'end' => '18:00',
         'grace' => 10, 'absent_after' => 120, 'days' => [1, 2, 3, 4, 5], 'ot' => [],
     ]],
     'ot'           => Overtime::configFrom($app),   // OT defaults: min 30 · round 15 · cap 6 h · rest day full · early off
