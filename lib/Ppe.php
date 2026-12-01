@@ -450,11 +450,19 @@ final class Ppe
     {
         $rules = ($this->config['ppe']['rules'] ?? []) || ($this->config['ppe']['cams'] ?? []) || ($this->config['cleaning']['schedules'] ?? []);
         $file  = dirname(__DIR__) . '/storage/ppe_cursor.json';
-        $cur   = is_file($file) ? (int) ((json_decode((string) file_get_contents($file), true) ?: [])['last'] ?? 0) : 0;
+        $cj    = is_file($file) ? (json_decode((string) file_get_contents($file), true) ?: []) : [];
+        // v2: rebuild once so checks left over from cameras since switched off are dropped.
+        $cur   = (int) ($cj['v'] ?? 1) >= 2 ? (int) ($cj['last'] ?? 0) : 0;
         if ($cur === 0) {
-            // First run: start 30 days back rather than at the beginning of time.
+            // First run / rules changed (the cursor is deleted on every rule save): start
+            // 30 days back, and drop that window's attribute checks so they are rebuilt
+            // against the current rules — a camera switched off must stop counting.
+            // Claude checks (source 'claude') are paid for and kept.
+            $since = date('Y-m-d H:i:s', time() - 30 * 86400);
+            $this->pdo->prepare("DELETE FROM ppe_checks WHERE checked_at >= :f AND (source IS NULL OR source <> 'claude')")
+                ->execute(['f' => $since]);
             $q = $this->pdo->prepare('SELECT MIN(id) FROM events WHERE received_at >= :f');
-            $q->execute(['f' => date('Y-m-d H:i:s', time() - 30 * 86400)]);
+            $q->execute(['f' => $since]);
             $cur = max(0, (int) $q->fetchColumn() - 1);
         }
         $st = $this->pdo->prepare('SELECT id, stream, device_name, received_at, trigger_img_url, person_id, decoded_json,
@@ -493,7 +501,7 @@ final class Ppe
             }
             $done++;
         }
-        @file_put_contents($file, json_encode(['last' => $cur, 'at' => date('c')]), LOCK_EX);
+        @file_put_contents($file, json_encode(['v' => 2, 'last' => $cur, 'at' => date('c')]), LOCK_EX);
         return $done;
     }
 

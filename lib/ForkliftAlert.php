@@ -154,12 +154,9 @@ final class ForkliftAlert
             return $this->find($a['id']) ?? [];
         };
 
-        // 1) Ongoing episode: an open alert ticket for this camera, last seen within the gap → extend, no new review.
-        $open = $this->openTicket($a['camera'], $a['location']);
-        if ($open && strtotime((string) ($open['event_last_at'] ?: $open['created_at'])) >= strtotime($a['at']) - $this->opt['gap_sec']) {
-            $this->extend($open, $a['at']);
-            return $done('extended', ['ticket_id' => (int) $open['id'], 'note' => 'Ongoing episode — joined ' . $open['ticket_no']]);
-        }
+        // 1) No blind "ongoing episode" extension: a forklift camera sees forklifts all day, so
+        //    extending an open ticket without a review would count every detection as a PPE
+        //    violation. Only a confirmed verdict (step 5) joins / extends the open ticket.
 
         // 2) Rate gate per camera (bursty alert sources).
         $st = $this->pdo->prepare("SELECT MAX(processed_at) FROM forklift_alerts WHERE camera = :c AND status IN ('clear','violation','low_confidence') AND alert_id <> :i");
@@ -203,7 +200,13 @@ final class ForkliftAlert
             return $done($claimed ? 'low_confidence' : 'clear', $verdict);
         }
 
-        // 5) Confirmed → ticket with the image as proof.
+        // 5) Confirmed → join the camera's open ticket if it was confirmed within the gap,
+        //    else a new ticket with the image as proof.
+        $open = $this->openTicket($a['camera'], $a['location']);
+        if ($open && strtotime((string) ($open['event_last_at'] ?: $open['created_at'])) >= strtotime($a['at']) - $this->opt['gap_sec']) {
+            $this->extend($open, $a['at']);
+            return $done('violation', $verdict + ['ticket_id' => (int) $open['id'], 'note' => mb_substr('Confirmed again — joined ' . $open['ticket_no'] . '. ' . ($v['reason'] ?? ''), 0, 500)]);
+        }
         $t = $this->openTicketFor($a, $v, $res);
         if ($t['created']) {
             $tickets = new Tickets($this->pdo, $this->dir);
