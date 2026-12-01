@@ -410,6 +410,8 @@ $config['attendance'] = [
     // Every employee pushed from the dashboard goes into this SenseStudio
     // person group (88 = "Kianjoo"). Empty = old per-plant groups.
     'ss_group_id'     => (string) Env::get('SENSE_PERSON_GROUP_ID', '88'),
+    // SenseStudio person group the staff list is pulled from (/api/employees/pull-group).
+    'ss_pull_group_id' => (string) Env::get('SENSE_PULL_GROUP_ID', '30006'),
 ];
 
 // PPE area rules (Settings → PPE Area Rules): camera point → required PPE.

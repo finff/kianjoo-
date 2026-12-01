@@ -1245,6 +1245,84 @@ try {
         Response::ok($sim->run(max(1, min(14, (int) ($in['days'] ?? 7))), (string) ($me['name'] ?? $me['username'] ?? 'operator')) + ['action' => 'run']);
     }
 
+    // ── Pull staff from a SenseStudio person group ──────────
+    // GET  /employees/pull-group[?group_id=]   preview the group's members        (settings permission or provision token)
+    // POST /employees/pull-group {group_id?}   create / update employee profiles
+    // A member becomes the profile keyed by its SenseStudio uid — the person_id face
+    // detections carry — so attendance and history link up. Re-pulling updates name
+    // and staff id; an operator-uploaded photo is never replaced.
+    if ($route === '/employees/pull-group') {
+        require_once APP_ROOT . '/lib/Auth.php';
+        require_once APP_ROOT . '/lib/SenseApi.php';
+        if ($provisionAdmin() === null && !Auth::can('settings')) {
+            Response::error('Forbidden: pulling staff needs the settings permission.', 403);
+        }
+        $in  = $method === 'POST' ? (json_decode(file_get_contents('php://input') ?: '', true) ?: []) : $_GET;
+        $gid = preg_replace('/\D/', '', (string) (($in['group_id'] ?? '') ?: ($config['attendance']['ss_pull_group_id'] ?? '')));
+        if ($gid === '') {
+            Response::error('group_id is required.', 422);
+        }
+        $api = new SenseApi($config['sense_api'] ?? [], APP_ROOT . '/storage');
+        $members = [];
+        for ($page = 1; $page <= 20; $page++) {
+            $r = $api->listGroupMembers($gid, $page, 200);
+            if (!$r['ok']) {
+                Response::error('SenseStudio: ' . ($r['msg'] ?? $r['error'] ?? 'member list failed'), 502);
+            }
+            $d    = $r['data'] ?? [];
+            $list = $d['list'] ?? $d['records'] ?? (is_array($d) && array_is_list($d) ? $d : []);
+            foreach ((array) $list as $m) {
+                $m   = (array) $m;
+                $uid = (string) ($m['uid'] ?? $m['personId'] ?? '');
+                if ($uid === '') {
+                    continue;
+                }
+                $members[$uid] = [
+                    'uid'      => $uid,
+                    'name'     => trim((string) (($m['cnName'] ?? '') ?: ($m['enName'] ?? '') ?: ('Person ' . $uid))),
+                    'staff_id' => trim((string) ($m['idNumber'] ?? '')),
+                    'photo'    => (string) (($m['imageURI'] ?? '') ?: ($m['imageUrl'] ?? '')),
+                    'desc'     => (string) ($m['desc'] ?? ''),
+                ];
+            }
+            $total = (int) ($d['total'] ?? 0);
+            if (count((array) $list) < 200 || ($total && count($members) >= $total)) {
+                break;
+            }
+        }
+        if ($method !== 'POST') {
+            Response::ok(['group_id' => $gid, 'count' => count($members), 'members' => array_values($members)]);
+        }
+        $pdo   = Database::connect($config['storage']);
+        $store = new EventStore($pdo, $config);
+        $prof  = $store->personProfiles();
+        $byUid = [];
+        foreach ($prof as $pid => $p) {
+            if (($p['ssUid'] ?? '') !== '') {
+                $byUid[(string) $p['ssUid']] = (string) $pid;
+            }
+        }
+        $res = ['group_id' => $gid, 'created' => 0, 'updated' => 0, 'people' => []];
+        foreach ($members as $uid => $m) {
+            $pid  = $byUid[$uid] ?? $uid;
+            $old  = $prof[$pid] ?? null;
+            // Keep an operator-uploaded photo (/uploads/…); otherwise use the enrolled face.
+            $keep = $old && str_contains((string) ($old['photo'] ?? ''), '/uploads/');
+            $store->savePersonProfile($pid, [
+                'name'     => $m['name'],
+                'staff_id' => $m['staff_id'] !== '' ? $m['staff_id'] : (string) ($old['staffId'] ?? ''),
+                'age'      => (string) ($old['age'] ?? ''),
+                'gender'   => (string) ($old['gender'] ?? ''),
+                'about'    => (string) ($old['about'] ?? $old['notes'] ?? ''),
+                'photo'    => $keep || $m['photo'] === '' ? null : $m['photo'],
+            ] + ($old ? [] : ['active' => true]), 'SenseStudio group ' . $gid);
+            $store->setSyncState($pid, $uid, 'synced', null);
+            $old ? $res['updated']++ : $res['created']++;
+            $res['people'][] = ['person_id' => $pid, 'name' => $m['name'], 'staff_id' => $m['staff_id'], 'new' => !$old];
+        }
+        Response::ok($res + ['count' => count($members)]);
+    }
+
     // ── Employee sync to the SenseStudio person library ─────
     // POST /employees/sync {person_id} | {all:true}  (settings permission)
     if ($route === '/employees/sync') {

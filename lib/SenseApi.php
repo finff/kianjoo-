@@ -300,6 +300,16 @@ final class SenseApi
         ]);
     }
 
+    /**
+     * §2.4.3 List Group Members (pagination). The member list only reads
+     * groupId / current / size from the URL query, so they go in both.
+     */
+    public function listGroupMembers(string $groupId, int $current = 1, int $size = 200): array
+    {
+        $q = http_build_query(['groupId' => $groupId, 'current' => $current, 'size' => $size]);
+        return $this->call('POST', '/PERSON/member/list?' . $q, ['groupId' => $groupId, 'current' => $current, 'size' => $size]);
+    }
+
     /** §2.4.1 Add Group Members. */
     public function addGroupMembers(string $groupId, array $uids): array
     {
