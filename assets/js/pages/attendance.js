@@ -575,6 +575,7 @@
     var pages = Math.max(1, Math.ceil(rows.length / PER_PAGE));
     if (S.page > pages) S.page = pages;
     var a = (S.page - 1) * PER_PAGE, list = rows.slice(a, a + PER_PAGE);
+    var canDel = !!(P && P.can && P.can('settings'));
     var body = list.map(function (r) {
       var s = effStatus(r), lv = s === 'leave' ? leaveFor(r, r.date) : null;
       var dayId = r.pid ? r.date + '@' + r.pid : r.date;
@@ -592,7 +593,9 @@
         '<td class="kj-num kj-mono">' + esc(fmtHours(r.hours)) + '</td>' +
         '<td class="att-nowrap">' + otCell(r.ot) + '</td>' +
         '<td class="att-nowrap">' + stChip + '</td>' +
-        '<td class="kj-num"><button type="button" class="kj-btn kj-btn-sm kj-btn-secondary att-view"' + kjm('attendance-day', dayId) + '>View</button></td></tr>';
+        '<td class="kj-num"><span class="att-row-acts"><button type="button" class="kj-btn kj-btn-sm kj-btn-secondary att-view"' + kjm('attendance-day', dayId) + '>View</button>' +
+          (canDel && r.pid ? '<button type="button" class="kj-btn kj-btn-sm kj-btn-ghost kj-btn-icon att-del" data-att-act="del-emp" data-pid="' + esc(r.pid) + '" title="' + esc('Delete employee ' + (r.name || '') + ' (the whole profile, not just this record)') + '" aria-label="' + esc('Delete employee ' + (r.name || r.pid)) + '">' + ico('trash-2') + '</button>' : '') +
+        '</span></td></tr>';
     }).join('');
     return '<div class="kj-table-wrap"><table class="kj-table att-table"><thead><tr><th>Employee</th><th>Department</th><th>Date</th><th>Check-in</th><th>Check-out</th><th class="kj-num">Hours</th><th><abbr title="Overtime captured from the last camera sighting after shift end — an estimate until approved">OT</abbr></th><th>Status</th><th class="kj-num"><span class="kj-sr-only">Details</span></th></tr></thead>' +
       '<tbody>' + body + '</tbody></table></div>' + pager(rows.length, pages);
@@ -804,12 +807,34 @@
       case 'retry-appr': S.appr = { busy: true }; loadApprovals(); break;
       case 'retry-leave': loadLeaves(S.ym, true); break;
       case 'export': if (window.KJModal) window.KJModal.open('att-export', S.ym); break;
+      case 'del-emp': deleteEmployee(hit.getAttribute('data-pid')); break;
       case 'decide':
         var id = hit.getAttribute('data-id'), d = hit.getAttribute('data-d');
         var l = ((S.appr && S.appr.list) || []).filter(function (x) { return String(x.id) === String(id); })[0] || {};
         if (window.KJModal) window.KJModal.open('att-leave-decide', d + ':' + id, { name: (d === 'approve' ? 'Approve ' : 'Reject ') + (l.leave_type_name || 'leave') + ' · ' + (l.user_name || ''), leave: l });
         break;
     }
+  }
+  /** Delete the EMPLOYEE behind a table row (profile + face-platform enrolment) via the
+   *  app's removeProfile (it confirms, POSTs /persons/delete and toasts), then reload. */
+  function deleteEmployee(pid) {
+    pid = String(pid || '');
+    var a = app();
+    if (!pid || !(P && P.can && P.can('settings'))) return;
+    if (!a || !a.removeProfile) { toast('Dashboard is still loading — try again in a moment.', 'warn'); return; }
+    var profs = (a.state && a.state.people && a.state.people.profiles) || {};
+    var prof = profs[pid];
+    if (!prof) Object.keys(profs).some(function (k) { var p = profs[k]; if (p && String(p.personId) === pid) { prof = p; return true; } return false; });
+    var e = empIndex().pid[pid] || {};
+    var person = prof ? Object.assign({}, prof, { personId: prof.personId || pid })
+      : { personId: pid, name: e.name || '', staffId: e.staffId || '', ssUid: '', vaiUid: '' };
+    var my = S;
+    Promise.resolve(a.removeProfile(person)).then(function (ok) {
+      if (!ok || S !== my) return;
+      if (S.f.sel === pid) S.f.sel = '';
+      S._empIdx = null; S.page = 1;
+      loadMonth(true); loadToday(true); paintSide();
+    });
   }
   function setYmSelects(ym) {
     var p = ym.split('-');

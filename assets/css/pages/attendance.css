@@ -85,6 +85,9 @@
 .att-staff { font-size: var(--kj-fs-2xs); font-weight: var(--kj-fw-regular); }
 .att-late { margin-left: 6px; font-size: var(--kj-fs-2xs); color: var(--kj-warn); font-weight: var(--kj-fw-semi); }
 .att-view { border-color: var(--kj-primary); color: var(--kj-primary); min-width: 64px; justify-content: center; }
+.att-row-acts { display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px; }
+.att-del { color: var(--kj-danger); }
+.att-del:hover { background: var(--kj-danger-soft); color: var(--kj-danger); }
 .att-table-skel { display: flex; flex-direction: column; gap: var(--kj-s-4); padding: var(--kj-s-3) 0; }
 .att-table-skel .kj-skel-circle { width: 36px; height: 36px; flex-shrink: 0; }
 .att-table-skel .kj-skel-line { flex: 1; margin: 0; }

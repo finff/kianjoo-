@@ -386,7 +386,9 @@
             : '<span class="kj-chip kjp-dept">No department</span>') +
           facesChip(p) + '</div>' +
         '</div></div>' +
-      '<div class="kjp-card-foot">' + todayChip(p) + '<span class="kjp-sep"></span>' + enrolChip(p) + '</div>' +
+      '<div class="kjp-card-foot">' + todayChip(p) + '<span class="kjp-sep"></span>' + enrolChip(p) +
+        (can('settings') ? '<span class="kj-spacer"></span><button type="button" class="kj-btn kj-btn-ghost kj-btn-sm kj-btn-icon kjp-danger kjp-card-del" data-kjp-act="delete" data-kjp-val="' + esc(p.personId) + '" title="' + esc('Delete ' + p.name) + '" aria-label="' + esc('Delete employee ' + p.name) + '">' + ico('trash-2') + '</button>' : '') +
+      '</div>' +
       '</article>';
   }
   function skeletonCards(n) {
@@ -529,6 +531,11 @@
       if (a === 'page') { S.page = Math.max(1, N(v)); paint(); var top = S.el.querySelector('.kjp-sec-head'); if (top && top.scrollIntoView) top.scrollIntoView({ block: 'start' }); return; }
       if (a === 'refresh') { refresh(); return; }
       if (a === 'add') { closeDrawer(); if (S.app && S.app.newEmployee) S.app.newEmployee(); return; }
+      if (a === 'delete') {
+        if (!S.app || !S.app.removeProfile) { toast('Dashboard is still loading — try again in a moment.', 'warn'); return; }
+        if (v && can('settings')) S.app.removeProfile(personOf(v));
+        return;
+      }
       if (a === 'sync-all') { if (S.app && S.app.syncEmployee) { toast('Syncing all employees to SenseStudio…'); S.app.syncEmployee(); } return; }
       return;
     }
@@ -1163,23 +1170,35 @@
         this._pfT=setTimeout(()=>this.setState(st=>({people:{...st.people, msg:''}})), 2500); })
       .catch(()=>this.setState(st=>({people:{...st.people, msg:'Save failed'}})));
   }
+  // Deletes the employee profile and (server side) removes them from the face
+  // platform(s) they are enrolled in. Resolves true once deleted, false when
+  // cancelled or failed, so callers (attendance table) can refresh their view.
   removeProfile(person){
+    person=person||{};
     const who=person.name||('#'+person.personId);
-    const inSs=!!person.ssUid;
+    const plats=[person.ssUid?'SenseStudio':'', person.vaiUid?'Vision AI':''].filter(Boolean);
     if(!window.confirm('Delete employee '+who+(person.staffId?(' ('+person.staffId+')'):'')+'?\n\n'
-      +(inSs?'They will also be deactivated in SenseStudio, so the cameras stop recognising them.\n':'')
-      +'Past detections stay; they just show as an unidentified person.')) return;
+      +'This deletes the employee profile itself, not just one attendance record.\n'
+      +(plats.length?('They will also be removed from '+plats.join(' and ')+', so the cameras stop recognising them.\n'):'')
+      +'Past detections stay; they just show as an unidentified person.')) return Promise.resolve(false);
     this.setState({empMsg:'Deleting '+who+'…'});
-    fetch(`${this.API}/persons/delete?token=${this.TOK}`, {method:'POST', headers:{'Content-Type':'application/json'},
+    return fetch(`${this.API}/persons/delete?token=${this.TOK}`, {method:'POST', headers:{'Content-Type':'application/json'},
       body:JSON.stringify({person_id:person.personId})})
       .then(r=>r.json())
       .then(d=>{
         if(!(d&&d.ok)) throw new Error((d&&d.error)||'Delete failed');
-        const ss=d.sensestudio||{};
-        const dm='Deleted '+who+' ✓'+(ss.uid?(ss.deactivated?' · removed from SenseStudio':' · ⚠ SenseStudio: '+(ss.error||'not removed')):'');
-        this.setState({empMsg:dm}); peopleNotice(dm, (ss.uid&&!ss.deactivated)?'warn':'success', person.personId);
-        this.loadPeople(); this.fetchFeed(); if(this.state.page==='attendance') this.loadRegister(); peopleChanged(); })
-      .catch(e=>{ const em='✗ '+((e&&e.message)||'Delete failed'); this.setState({empMsg:em}); peopleNotice(em, 'danger'); });
+        let warn=false;
+        // {uid, deactivated, error} per platform; absent / no uid = not enrolled there.
+        const part=(res, label)=>{
+          if(!res||typeof res!=='object'||!res.uid) return '';
+          if(res.deactivated) return ' · removed from '+label;
+          warn=true; return ' · ⚠ '+label+': '+(res.error||'not removed');
+        };
+        const dm='Deleted '+who+' ✓'+part(d.sensestudio, 'SenseStudio')+part(d.vai, 'Vision AI');
+        this.setState({empMsg:dm}); peopleNotice(dm, warn?'warn':'success', person.personId);
+        this.loadPeople(); this.fetchFeed(); if(this.state.page==='attendance' && this.loadRegister) this.loadRegister(); peopleChanged();
+        return true; })
+      .catch(e=>{ const em='✗ '+((e&&e.message)||'Delete failed'); this.setState({empMsg:em}); peopleNotice(em, 'danger'); return false; });
   }
   // Every stored capture of one tracked person (VisionAI personId — set even
   // for strangers). The dashboard feed only holds the recent window, so the
