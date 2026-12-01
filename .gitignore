@@ -70,3 +70,5 @@ uploads/floorplans/*
 kian_kianjoo/
 storage/sessions/
 storage/proofs/
+storage/vai_token.json
+storage/vai_*.json
