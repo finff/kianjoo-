@@ -1246,81 +1246,60 @@ try {
     }
 
     // ── Pull staff from a SenseStudio person group ──────────
-    // GET  /employees/pull-group[?group_id=]   preview the group's members        (settings permission or provision token)
-    // POST /employees/pull-group {group_id?}   create / update employee profiles
-    // A member becomes the profile keyed by its SenseStudio uid — the person_id face
-    // detections carry — so attendance and history link up. Re-pulling updates name
-    // and staff id; an operator-uploaded photo is never replaced.
+    // GET  /employees/pull-group[?group_id=&source=]   preview the group's members  (settings permission or provision token)
+    // POST /employees/pull-group {group_id?, source?}  create / update employee profiles
+    // source=sense (default): the main SenseStudio ($config['sense_api']); a member
+    // becomes the profile keyed by its SenseStudio uid — the person_id face
+    // detections carry — so attendance and history link up.
+    // source=vai: TM Vision AI ($config['vai']); members link by vai_uid / staff id,
+    // new ones are keyed "vai-<uid>", face photos are downloaded to /uploads/profiles.
+    // Re-pulling updates; an operator-uploaded photo is never replaced. See lib/StaffPull.php.
     if ($route === '/employees/pull-group') {
         require_once APP_ROOT . '/lib/Auth.php';
-        require_once APP_ROOT . '/lib/SenseApi.php';
+        require_once APP_ROOT . '/lib/StaffPull.php';
         if ($provisionAdmin() === null && !Auth::can('settings')) {
             Response::error('Forbidden: pulling staff needs the settings permission.', 403);
         }
-        $in  = $method === 'POST' ? (json_decode(file_get_contents('php://input') ?: '', true) ?: []) : $_GET;
-        $gid = preg_replace('/\D/', '', (string) (($in['group_id'] ?? '') ?: ($config['attendance']['ss_pull_group_id'] ?? '')));
+        $in     = $method === 'POST' ? (json_decode(file_get_contents('php://input') ?: '', true) ?: []) : $_GET;
+        $source = strtolower((string) ($in['source'] ?? '')) === 'vai' ? 'vai' : 'sense';
+        $defGid = $source === 'vai' ? ($config['attendance']['vai_pull_group_id'] ?? '30006') : ($config['attendance']['ss_pull_group_id'] ?? '');
+        $gid    = preg_replace('/\D/', '', (string) (($in['group_id'] ?? '') ?: $defGid));
         if ($gid === '') {
             Response::error('group_id is required.', 422);
         }
-        $api = new SenseApi($config['sense_api'] ?? [], APP_ROOT . '/storage');
-        $members = [];
-        for ($page = 1; $page <= 20; $page++) {
-            $r = $api->listGroupMembers($gid, $page, 200);
-            if (!$r['ok']) {
-                Response::error('SenseStudio: ' . ($r['msg'] ?? $r['error'] ?? 'member list failed'), 502);
-            }
-            $d    = $r['data'] ?? [];
-            $list = $d['list'] ?? $d['records'] ?? (is_array($d) && array_is_list($d) ? $d : []);
-            foreach ((array) $list as $m) {
-                $m   = (array) $m;
-                $uid = (string) ($m['uid'] ?? $m['personId'] ?? '');
-                if ($uid === '') {
-                    continue;
-                }
-                $members[$uid] = [
-                    'uid'      => $uid,
-                    'name'     => trim((string) (($m['cnName'] ?? '') ?: ($m['enName'] ?? '') ?: ('Person ' . $uid))),
-                    'staff_id' => trim((string) ($m['idNumber'] ?? '')),
-                    'photo'    => (string) (($m['imageURI'] ?? '') ?: ($m['imageUrl'] ?? '')),
-                    'desc'     => (string) ($m['desc'] ?? ''),
-                ];
-            }
-            $total = (int) ($d['total'] ?? 0);
-            if (count((array) $list) < 200 || ($total && count($members) >= $total)) {
-                break;
-            }
+        $api = $source === 'vai'
+            ? new SenseApi($config['vai'] ?? [], APP_ROOT . '/storage', 'vai_token.json')
+            : new SenseApi($config['sense_api'] ?? [], APP_ROOT . '/storage');
+        if (!$api->ready()) {
+            Response::error(($source === 'vai' ? 'Vision AI' : 'SenseStudio') . ' API account is not configured (Settings → Cameras & RTSP).', 422);
         }
-        if ($method !== 'POST') {
-            Response::ok(['group_id' => $gid, 'count' => count($members), 'members' => array_values($members)]);
-        }
-        $pdo   = Database::connect($config['storage']);
-        $store = new EventStore($pdo, $config);
-        $prof  = $store->personProfiles();
-        $byUid = [];
-        foreach ($prof as $pid => $p) {
-            if (($p['ssUid'] ?? '') !== '') {
-                $byUid[(string) $p['ssUid']] = (string) $pid;
+        @set_time_limit(300);
+        $store = new EventStore(Database::connect($config['storage']), $config);
+        $pull  = new StaffPull($api, $source, APP_ROOT);
+        $res   = $pull->run($gid, $store, $method === 'POST');
+        if ($source === 'vai' && $method === 'POST') {
+            // Same bookkeeping as the automatic run (feed.php → StaffPull::maybeAuto):
+            // enrol up to 10 staff on the main SenseStudio now, the rest follow
+            // every 5 minutes from the feed poll.
+            $st = StaffPull::status(APP_ROOT . '/storage');
+            $st['last_pull_at'] = time();
+            $st['pull'] = StaffPull::pullSummary($res) + ['at' => date('Y-m-d H:i:s'), 'mode' => 'manual'];
+            if ($res['ok']) {
+                $st['last_push_at'] = time();
+                $st['push'] = StaffPull::pushToSense($store, $config, new SenseApi($config['sense_api'] ?? [], APP_ROOT . '/storage'),
+                    APP_ROOT, 10, microtime(true) + 60, (array) ($res['photo_changed'] ?? [])) + ['at' => date('Y-m-d H:i:s'), 'mode' => 'manual'];
+                $res['push'] = $st['push'];
             }
+            StaffPull::saveStatus(APP_ROOT . '/storage', $st);
         }
-        $res = ['group_id' => $gid, 'created' => 0, 'updated' => 0, 'people' => []];
-        foreach ($members as $uid => $m) {
-            $pid  = $byUid[$uid] ?? $uid;
-            $old  = $prof[$pid] ?? null;
-            // Keep an operator-uploaded photo (/uploads/…); otherwise use the enrolled face.
-            $keep = $old && str_contains((string) ($old['photo'] ?? ''), '/uploads/');
-            $store->savePersonProfile($pid, [
-                'name'     => $m['name'],
-                'staff_id' => $m['staff_id'] !== '' ? $m['staff_id'] : (string) ($old['staffId'] ?? ''),
-                'age'      => (string) ($old['age'] ?? ''),
-                'gender'   => (string) ($old['gender'] ?? ''),
-                'about'    => (string) ($old['about'] ?? $old['notes'] ?? ''),
-                'photo'    => $keep || $m['photo'] === '' ? null : $m['photo'],
-            ] + ($old ? [] : ['active' => true]), 'SenseStudio group ' . $gid);
-            $store->setSyncState($pid, $uid, 'synced', null);
-            $old ? $res['updated']++ : $res['created']++;
-            $res['people'][] = ['person_id' => $pid, 'name' => $m['name'], 'staff_id' => $m['staff_id'], 'new' => !$old];
+        if (!$res['ok']) {
+            Response::error(($source === 'vai' ? 'Vision AI: ' : 'SenseStudio: ') . ($res['error'] ?? 'member list failed'), 502);
         }
-        Response::ok($res + ['count' => count($members)]);
+        unset($res['ok'], $res['photo_changed']);
+        if ($source === 'vai') {
+            $res['auto'] = StaffPull::status(APP_ROOT . '/storage');
+        }
+        Response::ok($res);
     }
 
     // ── Employee sync to the SenseStudio person library ─────
@@ -1625,8 +1604,28 @@ try {
                         $ss['error'] = 'SenseStudio API not configured';
                     }
                 }
+                // Staff pulled from TM Vision AI (?source=vai) are deactivated there
+                // too (v3 POST /PERSON/person/deactivate {uidList, operatePerson}).
+                // Own token cache + the SenseApi login-failure hold: one login at most.
+                $vaiUid = (string) ($prev['vaiUid'] ?? '');
+                $vai    = ['uid' => $vaiUid ?: null, 'deactivated' => false, 'error' => null];
+                if ($vaiUid !== '') {
+                    require_once APP_ROOT . '/lib/SenseApi.php';
+                    $vapi = new SenseApi($config['vai'] ?? [], APP_ROOT . '/storage', 'vai_token.json');
+                    if ($vapi->ready()) {
+                        $r = $vapi->deactivatePerson($vaiUid);
+                        $vai['deactivated'] = !empty($r['ok']);
+                        $vai['error'] = !empty($r['ok']) ? null : (string) ($r['msg'] ?? $r['error'] ?? 'Vision AI error');
+                    } else {
+                        $vai['error'] = 'Vision AI API not configured';
+                    }
+                    // The automatic group pull must not bring a deleted employee back
+                    // (even when the Vision AI deactivation failed).
+                    require_once APP_ROOT . '/lib/StaffPull.php';
+                    StaffPull::markDeleted(APP_ROOT . '/storage', $vaiUid);
+                }
                 $store->deletePersonProfile($pid);
-                Response::ok(['deleted' => $pid, 'sensestudio' => $ss]);
+                Response::ok(['deleted' => $pid, 'sensestudio' => $ss, 'vai' => $vai]);
             }
             $name = trim((string) ($in['name'] ?? ''));
             if ($name === '') {
@@ -1783,7 +1782,7 @@ try {
             $cur = is_file($file) ? (json_decode((string) file_get_contents($file), true) ?: []) : [];
             $out = [];
 
-            foreach (['sense_api_base' => 512, 'sense_account' => 128, 'image_base' => 512, 'relay_base' => 512, 'relay_user' => 128, 'live_webrtc_base' => 512, 'fk_alert_cams' => 400, 'live_stream_base' => 512, 'live_bridge_api' => 512, 'live_api_user' => 128, 'anthropic_model' => 128, 'gemini_model' => 128, 'openai_model' => 128,
+            foreach (['sense_api_base' => 512, 'sense_account' => 128, 'vai_api_base' => 512, 'vai_account' => 128, 'image_base' => 512, 'relay_base' => 512, 'relay_user' => 128, 'live_webrtc_base' => 512, 'fk_alert_cams' => 400, 'live_stream_base' => 512, 'live_bridge_api' => 512, 'live_api_user' => 128, 'anthropic_model' => 128, 'gemini_model' => 128, 'openai_model' => 128,
                       'email_tmforce' => 400, 'email_soc' => 400, 'email_supervisor' => 400, 'email_admin' => 400] as $k => $len) {
                 if (array_key_exists($k, $in)) {
                     $out[$k] = substr(trim((string) $in[$k]), 0, $len);
@@ -1794,7 +1793,7 @@ try {
                 $out['llm_provider'] = $in['llm_provider'];
             }
             // Secrets: only overwrite when a non-empty value is supplied.
-            foreach (['sense_password', 'relay_password', 'claude_alert_key', 'anthropic_key', 'live_stream_token', 'live_api_pass',
+            foreach (['sense_password', 'vai_password', 'relay_password', 'claude_alert_key', 'anthropic_key', 'live_stream_token', 'live_api_pass',
                       'agent_key', 'gemini_key', 'openai_key'] as $k) {
                 if (!empty($in[$k]) && !str_contains((string) $in[$k], '•')) {
                     $out[$k] = trim((string) $in[$k]);
@@ -2077,6 +2076,14 @@ try {
             'sense_api_base'  => $config['sense_api']['base'] ?? '',
             'sense_account'   => $config['sense_api']['account'] ?? '',
             'sense_password'  => $mask((string) ($config['sense_api']['password'] ?? '')),
+            'vai_api_base'    => $config['vai']['base'] ?? '',
+            'vai_account'     => $config['vai']['account'] ?? '',
+            'vai_password'    => $mask((string) ($config['vai']['password'] ?? '')),
+            'vai_pull_group_id' => (string) ($config['attendance']['vai_pull_group_id'] ?? '30006'),
+            'vai_auto'        => (static function (): object {
+                require_once APP_ROOT . '/lib/StaffPull.php';
+                return (object) StaffPull::status(APP_ROOT . '/storage');
+            })(),
             'image_base'      => $config['images']['base'] ?? '',
             'relay_base'      => $config['dashboard_relay']['base'] ?? '',
             'relay_user'      => $config['dashboard_relay']['user'] ?? '',

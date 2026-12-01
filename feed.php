@@ -305,6 +305,17 @@ try {
     } catch (Throwable $e) {
         error_log('[feed] custom detect: ' . $e->getMessage());
     }
+    // Vision AI staff: pull group attendance.vai_pull_group_id at most hourly (new
+    // staff get a profile, existing ones are updated, nothing is deleted) and enrol
+    // the ones without a SenseStudio uid for face matching (≤ 10 per run, every
+    // 5 min while pending). No-op unless Settings → Vision AI is filled in; flock +
+    // storage/vai_pull_status.json throttle; never breaks the feed.
+    try {
+        require_once APP_ROOT . '/lib/StaffPull.php';
+        StaffPull::maybeAuto($pdo, $config, APP_ROOT, 8);
+    } catch (Throwable $e) {
+        error_log('[feed] vai staff pull: ' . $e->getMessage());
+    }
 
     // The recent window, PLUS every detection that is still open or acknowledged
     // however old it is — nothing disappears from the incident list until it is

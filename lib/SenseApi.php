@@ -19,13 +19,25 @@ final class SenseApi
     private string $account;
     private string $password;
     private string $cacheFile;
+    private string $caFile;    // optional CA file for a self-signed endpoint (the Vision AI proxy)
+    private bool $loginHeld = false;
+    private bool $loginFailed = false;   // this instance already failed a login
 
-    public function __construct(array $cfg, string $storageDir)
+    /** A failed login is remembered this long, so a bad password can't lock the account (SenseStudio locks after a few failures). */
+    private const LOGIN_FAIL_HOLD = 600;
+
+    /**
+     * $cfg: base, account, password, optional ca_file.
+     * $cacheName: the token cache file in $storageDir — a second connection
+     * (Vision AI) uses its own file so it never clobbers the main token.
+     */
+    public function __construct(array $cfg, string $storageDir, string $cacheName = 'sense_token.json')
     {
         $this->base      = rtrim($cfg['base'] ?? '', '/');
         $this->account   = $cfg['account'] ?? '';
         $this->password  = $cfg['password'] ?? '';
-        $this->cacheFile = rtrim($storageDir, '/') . '/sense_token.json';
+        $this->caFile    = (string) ($cfg['ca_file'] ?? '');
+        $this->cacheFile = rtrim($storageDir, '/') . '/' . basename($cacheName);
     }
 
     public function ready(): bool
@@ -321,14 +333,63 @@ final class SenseApi
 
     // ── internals ────────────────────────────────────────────
 
+    /**
+     * §7.2 Download Image: POST /UTILITY/files/downloadImage {imagePath} →
+     * data = the image as base64. Returns the raw bytes, or null.
+     */
+    public function downloadImage(string $imagePath): ?string
+    {
+        if ($imagePath === '') {
+            return null;
+        }
+        $r = $this->call('POST', '/UTILITY/files/downloadImage', ['imagePath' => $imagePath]);
+        if (empty($r['ok']) || !is_string($r['data'] ?? null) || $r['data'] === '') {
+            return null;
+        }
+        $data = $r['data'];
+        if (str_starts_with($data, 'data:') && str_contains($data, ',')) {
+            $data = substr($data, strpos($data, ',') + 1);
+        }
+        $raw = base64_decode($data, true);
+        return $raw === false || $raw === '' ? null : $raw;
+    }
+
+    /** Last call() failed because a recent login failure is being held (no request was sent). */
+    public function loginHeld(): bool
+    {
+        return $this->loginHeld;
+    }
+
+    /** This instance could not log in (failed now, or a recent failure is held) — stop calling it. */
+    public function loginBlocked(): bool
+    {
+        return $this->loginFailed || $this->loginHeld;
+    }
+
+    private function credKey(): string
+    {
+        return hash('sha256', $this->base . "\n" . $this->account . "\n" . $this->password);
+    }
+
     private function token(bool $force = false): ?string
     {
-        if (!$force && is_file($this->cacheFile)) {
-            $c = json_decode((string) file_get_contents($this->cacheFile), true);
-            // SenseStudio tokens are long-lived; refresh after 20 min regardless.
-            if (is_array($c) && !empty($c['token']) && time() - (int) ($c['at'] ?? 0) < 1200) {
-                return $c['token'];
-            }
+        $c = is_file($this->cacheFile) ? json_decode((string) file_get_contents($this->cacheFile), true) : null;
+        $c = is_array($c) ? $c : [];
+        // SenseStudio tokens are long-lived; refresh after 20 min regardless.
+        if (!$force && !empty($c['token']) && time() - (int) ($c['at'] ?? 0) < 1200) {
+            return $c['token'];
+        }
+        if ($this->loginFailed) {
+            $this->loginHeld = true;
+            return null;
+        }
+        // Lockout guard: a failed login with these same credentials in the last
+        // 10 minutes is not retried (SenseStudio locks the account for 30 min
+        // after a few failures). Saving a new password clears the hold.
+        if (!empty($c['failed_at']) && ($c['failed_key'] ?? '') === $this->credKey()
+            && time() - (int) $c['failed_at'] < self::LOGIN_FAIL_HOLD) {
+            $this->loginHeld = true;
+            return null;
         }
         $res = $this->http('POST', $this->base . '/GUNS/mgr/login', [
             'username'    => $this->account,
@@ -339,7 +400,13 @@ final class SenseApi
             ? (string) $res['json']['data']
             : null;
         if ($tok) {
-            @file_put_contents($this->cacheFile, json_encode(['token' => $tok, 'at' => time()]));
+            @file_put_contents($this->cacheFile, json_encode(['token' => $tok, 'at' => time()]), LOCK_EX);
+        } else {
+            @file_put_contents($this->cacheFile, json_encode([
+                'token' => null, 'at' => 0, 'failed_at' => time(), 'failed_key' => $this->credKey(),
+                'failed_msg' => substr((string) ($res['json']['msg'] ?? ('HTTP ' . $res['status'])), 0, 200),
+            ]), LOCK_EX);
+            $this->loginFailed = true;   // never a second attempt from this instance either
         }
         return $tok;
     }
@@ -349,9 +416,10 @@ final class SenseApi
         if (!$this->ready()) {
             return ['ok' => false, 'error' => 'VisionAI API account not configured'];
         }
+        $this->loginHeld = false;
         $tok = $this->token();
         if (!$tok) {
-            return ['ok' => false, 'error' => 'VisionAI login failed'];
+            return ['ok' => false, 'error' => $this->loginHeld ? 'VisionAI login failed (cached)' : 'VisionAI login failed'];
         }
         $res = $this->http($method, $this->base . $path, $body, $tok, $form);
 
@@ -393,6 +461,10 @@ final class SenseApi
             CURLOPT_TIMEOUT        => 15,
             CURLOPT_CONNECTTIMEOUT => 6,
         ]);
+        // Only a connection that names a CA file overrides the default trust store.
+        if ($this->caFile !== '' && is_file($this->caFile)) {
+            curl_setopt($ch, CURLOPT_CAINFO, $this->caFile);
+        }
         $bodyOut = curl_exec($ch);
         $status  = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
         curl_close($ch);

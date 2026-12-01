@@ -563,6 +563,9 @@ SQL);
             'ss_sync'    => $txt(16),
             'ss_error'   => $txt(255),
             'ss_synced'  => self::$driver === 'sqlite' ? 'TEXT' : 'DATETIME NULL',
+            // TM Vision AI person uid (staff pulled with ?source=vai). Kept apart
+            // from ss_uid: the two servers' uid spaces overlap.
+            'vai_uid'    => $txt(64),
         ];
         foreach ($cols as $c => $ddl) {
             if (!self::columnExists($pdo, 'person_profiles', $c)) {

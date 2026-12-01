@@ -88,6 +88,15 @@ $config = [
         'account'  => Env::get('SENSE_API_ACCOUNT', ''),
         'password' => Env::get('SENSE_API_PASSWORD', ''),
     ],
+    'vai' => [
+        // TM Vision AI (SenseStudio v3) reached through its internet proxy — a second,
+        // read-mostly connection used to pull the staff list (/api/employees/pull-group
+        // ?source=vai). Separate from sense_api, which detections still come from.
+        'base'     => rtrim(Env::get('VAI_API_BASE', ''), '/'),
+        'account'  => Env::get('VAI_API_ACCOUNT', ''),
+        'password' => Env::get('VAI_API_PASSWORD', ''),
+        'ca_file'  => Env::get('VAI_API_CA_FILE', ''),
+    ],
     'live' => [
         // Monitored RTSP sources keyed by stream label + optional go2rtc base.
         'rtsp'         => LiveBridge::envSources(),
@@ -165,6 +174,16 @@ if ($app) {
     if (!empty($app['sense_password'])) {
         $config['sense_api']['password'] = (string) $app['sense_password'];
     }
+    // Vision AI connection (Settings → Cameras & RTSP → Vision AI).
+    if (!empty($app['vai_api_base'])) {
+        $config['vai']['base'] = rtrim((string) $app['vai_api_base'], '/');
+    }
+    if (!empty($app['vai_account'])) {
+        $config['vai']['account'] = (string) $app['vai_account'];
+    }
+    if (!empty($app['vai_password'])) {
+        $config['vai']['password'] = (string) $app['vai_password'];
+    }
     if (!empty($app['image_base'])) {
         $config['images']['base'] = rtrim((string) $app['image_base'], '/');
     }
@@ -222,6 +241,12 @@ $config['live']['rtsp'] = LiveBridge::mergeSources(
 // RTSP › Violation playback → app_settings.json "playback"); off by default.
 require_once APP_ROOT . '/lib/Playback.php';
 $config['playback'] = Playback::configFrom($app);
+// The Vision AI proxy (175.140.166.217) serves a self-signed certificate — the
+// same one the Foundry relay ships in config/certs.
+if (($config['vai']['ca_file'] ?? '') === ''
+    && parse_url((string) $config['vai']['base'], PHP_URL_HOST) === '175.140.166.217') {
+    $config['vai']['ca_file'] = APP_ROOT . '/config/certs/foundry-relay.pem';
+}
 // AI layer (M8): every AI feature goes through lib/Claude.php — the old
 // 'weststar' middleware path is retired ("weststar ai replace with claude").
 // source: 'claude' (default) or 'off'. Legacy values 'weststar' / 'anthropic'
@@ -412,6 +437,8 @@ $config['attendance'] = [
     'ss_group_id'     => (string) Env::get('SENSE_PERSON_GROUP_ID', '88'),
     // SenseStudio person group the staff list is pulled from (/api/employees/pull-group).
     'ss_pull_group_id' => (string) Env::get('SENSE_PULL_GROUP_ID', '30006'),
+    // Vision AI person group the staff list is pulled from (?source=vai; 30006 = "Kianjoo").
+    'vai_pull_group_id' => (string) Env::get('VAI_PULL_GROUP_ID', '30006'),
 ];
 
 // PPE area rules (Settings → PPE Area Rules): camera point → required PPE.

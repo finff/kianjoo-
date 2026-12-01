@@ -1089,6 +1089,7 @@ final class EventStore
                 'ssSync'     => (string) ($r['ss_sync'] ?? ''),
                 'ssError'    => (string) ($r['ss_error'] ?? ''),
                 'ssSynced'   => (string) ($r['ss_synced'] ?? ''),
+                'vaiUid'     => (string) ($r['vai_uid'] ?? ''),
                 // Side faces (lib/Faces.php). `photo` above stays the FRONT face.
                 'photoLeft'  => (string) $this->fullUrl($r['photo_left'] ?? null),
                 'photoRight' => (string) $this->fullUrl($r['photo_right'] ?? null),
@@ -1170,6 +1171,13 @@ final class EventStore
         );
         $st->execute(['uid' => $uid, 'st' => $state, 'er' => $error !== null ? substr($error, 0, 255) : null,
                       't' => date('Y-m-d H:i:s'), 'p' => $personId]);
+    }
+
+    /** Link a profile to its TM Vision AI person uid (staff pull, ?source=vai). */
+    public function setVaiUid(string $personId, string $uid): void
+    {
+        $st = $this->pdo->prepare('UPDATE person_profiles SET vai_uid = :u WHERE person_id = :p');
+        $st->execute(['u' => substr($uid, 0, 64), 'p' => $personId]);
     }
 
     /** Per-side SenseStudio face-check verdicts ({front|left|right: {state,msg,src,uri?,at}}). */

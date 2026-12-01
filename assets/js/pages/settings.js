@@ -69,7 +69,7 @@
     ai: ['settings', 'mon', 'notify', 'models', 'th'], tickets: ['sla', 'notify', 'alerts', 'settings'], rules: ['alerts', 'notify', 'settings'], roles: ['roles'],
     users: ['users', 'links', 'roles', 'types'], integrations: ['int', 'notify', 'mail'], attendance: ['settings'], custom: ['settings', 'cd', 'cdruns']
   };
-  var SECTION_NS = { general: ['reports'], cameras: ['sense', 'relay', 'live', 'pb'], ai: ['th'], tickets: ['sla', 'esc', 'merge'], integrations: ['hooks', 'tg', 'mail'], roles: ['roles'], rules: ['strg'] };
+  var SECTION_NS = { general: ['reports'], cameras: ['sense', 'vai', 'relay', 'live', 'pb'], ai: ['th'], tickets: ['sla', 'esc', 'merge'], integrations: ['hooks', 'tg', 'mail'], roles: ['roles'], rules: ['strg'] };
 
   var CRON_LINE = '* * * * * curl -s "https://kianjoo.weststar-dev.com/api/pipeline/run?token=PROVISION_TOKEN" > /dev/null 2>&1';
   var CRON_PHP = '* * * * * php ~/public_html/kianjoo.weststar-dev.com/bin/ai_worker.php > /dev/null 2>&1';
@@ -85,7 +85,7 @@
     el: null, app: null, sec: 'general', data: {}, err: {}, at: {}, drafts: {}, hookDraft: null,
     msg: {}, probe: {}, arMail: null, net: null, netBusy: false, pipe: null, escRes: null, newKey: '',
     monBusy: {}, confirms: {}, seq: 0, uFilter: 'all', uQuery: '', leaveYear: new Date().getFullYear(), handlers: null,
-    cdCase: '', cdTest: null
+    cdCase: '', cdTest: null, vaiGid: '', vaiBusy: false, vaiRes: null
   };
 
   /* ── API ─────────────────────────────────────────────────────────────── */
@@ -251,6 +251,13 @@
       var o = {};
       ['sense_api_base', 'sense_account', 'image_base'].forEach(function (k) { if (k in d) o[k] = d[k].trim(); });
       if (d.sense_password) o.sense_password = d.sense_password;
+      return post('/settings', o);
+    },
+    // Vision AI (TM SenseStudio v3) — a second connection used to pull the staff list.
+    vai: function (d) {
+      var o = {};
+      ['vai_api_base', 'vai_account'].forEach(function (k) { if (k in d) o[k] = d[k].trim(); });
+      if (d.vai_password) o.vai_password = d.vai_password;
       return post('/settings', o);
     },
 
@@ -484,6 +491,37 @@
   };
 
   /* ── Cameras & RTSP ─────────────────────────────────────────────────── */
+  // Vision AI connection + "pull staff from a person group" (/employees/pull-group?source=vai).
+  function vaiGid(st) { return S.vaiGid || String((st && st.vai_pull_group_id) || '30006'); }
+  // One line for the automatic pull / enrolment status (storage/vai_pull_status.json).
+  function vaiAutoLine(a) {
+    if (!a || (!a.pull && !a.push)) return '<div class="kjs-cell-sub">Automatic: runs from the dashboard poll — group pulled hourly, new staff enrolled for face matching (10 per run). Not run yet.</div>';
+    var p = a.pull || {}, q = a.push || {}, out = [];
+    if (a.pull) out.push('Last pull ' + esc(String(p.at || '').slice(0, 16)) + ' (' + esc(p.mode || 'auto') + ') · ' +
+      (p.error ? '✗ ' + esc(p.error) : n0(p.count) + ' members, ' + n0(p.created) + ' new, ' + n0(p.updated) + ' updated' + (n0(p.photos_saved) ? ', ' + n0(p.photos_saved) + ' photo(s) saved' : '') + (n0(p.photos_failed) ? ', ' + n0(p.photos_failed) + ' photo(s) failed' : '')));
+    if (a.push) out.push('Face enrolment ' + esc(String(q.at || '').slice(0, 16)) + ' · ' + (q.error ? '✗ ' + esc(q.error) + ' · ' : '') +
+      n0(q.pushed) + ' enrolled, ' + n0(q.failed) + ' failed' + (n0(q.pending) ? ', ' + n0(q.pending) + ' waiting' : '') + (n0(q.backoff) ? ', ' + n0(q.backoff) + ' retry tomorrow' : ''));
+    return '<div class="kjs-cell-sub">' + out.join('<br>') + '</div>';
+  }
+  function vaiCard(st) {
+    var on = !!(st.vai_api_base && st.vai_account && st.vai_password), r = S.vaiRes, busy = S.vaiBusy;
+    var people = (r && Array.isArray(r.people)) ? r.people : [];
+    var rows = people.map(function (p) {
+      var ph = p.photo, phTxt = ph === 'kept' ? chip('Own photo kept', '') : (ph === 'download' ? chip('Will download', 'primary') : (ph === 'none' ? chip('No photo', 'warn') :
+        (ph ? '<img class="kjs-snap" src="' + esc(ph) + '" alt="' + esc(p.name) + '">' : chip('Photo failed', 'danger'))));
+      return '<tr><td><span class="kjs-cell-name">' + esc(p.name) + '</span><div class="kjs-cell-sub">' + esc(p.person_id) + '</div></td>' +
+        '<td class="kjs-mono">' + esc(p.staff_id || '—') + '</td><td>' + chip(p.new ? (r.preview ? 'New' : 'Created') : (r.preview ? 'Update' : 'Updated'), p.new ? 'success' : '') + '</td><td>' + phTxt + '</td></tr>';
+    });
+    var table = rows.length ? '<div class="kj-table-wrap"><table class="kj-table kjs-table"><thead><tr><th>Name</th><th>Staff ID</th><th>Action</th><th>Photo</th></tr></thead><tbody>' + rows.join('') + '</tbody></table></div>' : '';
+    return card({ icon: 'users', tone: on ? 'success' : '', title: 'Vision AI (VAI)',
+      sub: on ? 'Account ' + st.vai_account + ' — staff list source (detections still come from SenseStudio)' : 'Not set — TM Vision AI account for pulling the staff list',
+      body: '<div class="kjs-form">' + field('Vision AI base URL', inp('vai', 'vai_api_base', st.vai_api_base, { ph: 'https://175.140.166.217:8444' }), 'The 175.140.166.217 proxy certificate is trusted automatically.', 'is-wide') +
+        field('API account', inp('vai', 'vai_account', st.vai_account)) +
+        field('API password (secret key)', inp('vai', 'vai_password', '', { secret: true, type: 'password', ph: st.vai_password || 'not set' }), 'Leave blank to keep the stored key. A rejected key is not retried for 10 minutes (lockout guard).') +
+        field('Pull staff from group', '<input class="kj-input kjs-mono" data-kjs-local="vai-gid" inputmode="numeric" value="' + esc(vaiGid(st)) + '" placeholder="30006" autocomplete="off">', 'Person group id on Vision AI (30006 = Kianjoo). Save the connection first.') +
+        '</div><div class="kjs-btns">' + btn('vai-pull', busy ? 'Working…' : 'Preview', 'eye', 'kj-btn-secondary', 'preview', busy || !on ? ' disabled' : '') +
+        btn('vai-pull', 'Import', 'download', 'kj-btn-primary', 'import', busy || !on ? ' disabled' : '') + '</div>' + msgLine('vai') + vaiAutoLine(st.vai_auto) + table });
+  }
   function bridgeState() {
     var st = S.data.settings || {}, lb = S.data.live, b = (lb && lb.bridge) || {}, c = (lb && lb.counts) || {};
     var cfg = (lb && lb.ok) ? !!lb.configured : !!st.live_stream_base;
@@ -509,6 +547,7 @@
         field('API account', inp('sense', 'sense_account', st.sense_account)) +
         field('API password', inp('sense', 'sense_password', '', { secret: true, type: 'password', ph: st.sense_password || 'not set' }), 'Leave blank to keep the stored password.') +
         field('Image host base (trigger frames)', inp('sense', 'image_base', st.image_base, { ph: 'https://…' }), '', 'is-wide') + '</div>' });
+    var vai = vaiCard(st);
     var relayOn = !!(st.relay_base && st.relay_user && st.relay_password);
     var relay = card({ icon: 'download', tone: relayOn ? 'success' : '', title: 'Detection source · Foundry relay',
       sub: relayOn ? 'Main source — the latest 50 detections are pulled from the relay; SenseStudio push is the fallback' : 'Not set — detections come from SenseStudio push only',
@@ -562,7 +601,7 @@
     var net = card({ icon: 'network', title: 'Network test', sub: nd && nd.at ? String(nd.at).replace('T', ' ').slice(0, 19) + ' · ' + (ns.pass || 0) + ' pass · ' + (ns.warn || 0) + ' warn · ' + (ns.fail || 0) + ' fail' : 'TCP latency, loss, RTSP handshake, TTFB and throughput from the server to every source (up to ~50 s).',
       actions: btn('net-run', S.netBusy ? 'Testing…' : 'Run network test', 'gauge', 'kj-btn-secondary kj-btn-sm', '', S.netBusy ? ' disabled' : ''),
       body: (netRows.length ? '<div class="kj-table-wrap"><table class="kj-table"><thead><tr><th>Target</th><th class="kj-num">TCP</th><th class="kj-num">Loss</th><th class="kj-num">TTFB</th><th class="kj-num">Throughput</th><th>Result</th><th></th></tr></thead><tbody>' + netRows.join('') + '</tbody></table></div>' : '') + msgLine('net') });
-    return sec(m, chip(bs.text.split(' · ')[0], bs.tone, true), kpis + '<div class="kjs-grid-2">' + sense + relay + '</div>' + live + sources + playbackCard(st, src) + net);
+    return sec(m, chip(bs.text.split(' · ')[0], bs.tone, true), kpis + '<div class="kjs-grid-2">' + sense + vai + relay + '</div>' + live + sources + playbackCard(st, src) + net);
   };
 
   /* ── Violation playback (agent B): NVR / camera RTSP playback, lib/Playback.php ── */
@@ -1503,6 +1542,31 @@
           var a = A(); if (a) { a._over = {}; a.camPool = []; a.setState({ events: [], trend: [], byType: {}, byCam: {}, ai: null, ppe: null, policies: [] }); a.fetchFeed(); }
         }, function (e) { toast(e.message, 'danger'); });
       });
+    },
+    'vai-pull': function (el) {
+      if (S.vaiBusy) return;
+      var write = el.getAttribute('data-arg') === 'import', gid = local('vai-gid').replace(/\D/g, '');
+      if (!gid) { toast('Enter the person group id', 'warn'); return; }
+      S.vaiGid = gid;
+      var run = function () {
+        S.vaiBusy = true; S.vaiRes = null;
+        S.msg.vai = { text: write ? 'Importing group ' + gid + ' and downloading face photos (can take a minute)…' : 'Reading group ' + gid + ' from Vision AI…', tone: '' }; paintSection();
+        var q = '/employees/pull-group?source=vai&group_id=' + encodeURIComponent(gid);
+        (write ? post('/employees/pull-group', { source: 'vai', group_id: gid }) : get(q)).then(function (d) {
+          var errs = Array.isArray(d.errors) ? d.errors : [];
+          var t = n0(d.count) + ' member' + (n0(d.count) === 1 ? '' : 's') + ' · ' + n0(d.created) + (write ? ' created' : ' new') + ' · ' + n0(d.updated) + (write ? ' updated' : ' to update') +
+            (write ? ' · ' + n0(d.photos_saved) + ' photo(s) saved' + (n0(d.photos_failed) ? ' · ' + n0(d.photos_failed) + ' failed' : '') : '') +
+            (n0(d.photos_kept) ? ' · ' + n0(d.photos_kept) + ' own photo(s) kept' : '') +
+            (errs.length ? ' — ' + errs.slice(0, 3).join('; ') : '');
+          var pu = d.push;
+          if (pu) t += ' · face enrolment: ' + n0(pu.pushed) + ' enrolled' + (n0(pu.failed) ? ', ' + n0(pu.failed) + ' failed' : '') + (n0(pu.pending) ? ', ' + n0(pu.pending) + ' more over the next minutes' : '') + (pu.error ? ' (' + pu.error + ')' : '');
+          if (d.auto && S.data.settings) S.data.settings.vai_auto = d.auto;
+          S.vaiBusy = false; S.vaiRes = d; S.msg.vai = { text: (write ? 'Imported: ' : 'Preview: ') + t, tone: n0(d.photos_failed) ? 'err' : 'ok' }; paintSection();
+          toast(write ? 'Staff imported from Vision AI' : 'Preview ready', n0(d.photos_failed) ? 'warn' : 'success');
+        }, function (e) { S.vaiBusy = false; S.msg.vai = { text: '✗ ' + e.message, tone: 'err' }; paintSection(); toast(e.message, 'danger'); });
+      };
+      if (!write) { run(); return; }
+      confirmDo({ title: 'Import staff from Vision AI?', text: 'Every member of group ' + gid + ' is added to (or updated in) the employee list and their face photo is downloaded. Employees with the same staff ID are updated, not duplicated; photos you uploaded are kept.', confirm: 'Import', icon: 'download' }, run);
     },
     'relay-test': function () {
       setMsg('relay', 'Contacting the relay…');
