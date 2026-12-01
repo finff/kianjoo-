@@ -405,6 +405,29 @@ try {
         Response::ok(['purged' => $before]);
     }
 
+    // POST /events/delete {id} → remove one stored detection (e.g. a test push).  [provision token]
+    if ($route === '/events/delete' && $method === 'POST') {
+        $requireToken($config['auth']['provision_token']);
+        $in = json_decode(file_get_contents('php://input') ?: '', true) ?: [];
+        $id = (int) ($in['id'] ?? 0);
+        if ($id <= 0) {
+            Response::error('Send {"id": <event id>}.', 400);
+        }
+        $pdo = Database::connect($config['storage']);
+        $q   = $pdo->prepare('SELECT uuid FROM events WHERE id = :id');
+        $q->execute(['id' => $id]);
+        $row = $q->fetch(PDO::FETCH_ASSOC);
+        if (!$row) {
+            Response::error('Event not found.', 404);
+        }
+        $pdo->prepare('DELETE FROM event_attributes WHERE event_id = :id')->execute(['id' => $id]);
+        if ((string) ($row['uuid'] ?? '') !== '') {
+            $pdo->prepare('DELETE FROM incident_log WHERE uuid = :u')->execute(['u' => (string) $row['uuid']]);
+        }
+        $pdo->prepare('DELETE FROM events WHERE id = :id')->execute(['id' => $id]);
+        Response::ok(['deleted' => $id]);
+    }
+
     // ── Reads ────────────────────────────────────────────────
     if (($seg[0] ?? '') === 'events') {
         $requireToken($config['auth']['read_token']);
