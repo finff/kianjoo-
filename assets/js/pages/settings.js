@@ -500,7 +500,7 @@
     if (a.pull) out.push('Last pull ' + esc(String(p.at || '').slice(0, 16)) + ' (' + esc(p.mode || 'auto') + ') · ' +
       (p.error ? '✗ ' + esc(p.error) : n0(p.count) + ' members, ' + n0(p.created) + ' new, ' + n0(p.updated) + ' updated' + (n0(p.photos_saved) ? ', ' + n0(p.photos_saved) + ' photo(s) saved' : '') + (n0(p.photos_failed) ? ', ' + n0(p.photos_failed) + ' photo(s) failed' : '')));
     if (a.push) out.push('Face enrolment ' + esc(String(q.at || '').slice(0, 16)) + ' · ' + (q.error ? '✗ ' + esc(q.error) + ' · ' : '') +
-      n0(q.pushed) + ' enrolled, ' + n0(q.failed) + ' failed' + (n0(q.pending) ? ', ' + n0(q.pending) + ' waiting' : '') + (n0(q.backoff) ? ', ' + n0(q.backoff) + ' retry tomorrow' : ''));
+      n0(q.pushed) + ' enrolled, ' + (n0(q.linked) ? n0(q.linked) + ' linked to existing, ' : '') + n0(q.failed) + ' failed' + (n0(q.pending) ? ', ' + n0(q.pending) + ' waiting' : '') + (n0(q.backoff) ? ', ' + n0(q.backoff) + ' retry tomorrow' : ''));
     return '<div class="kjs-cell-sub">' + out.join('<br>') + '</div>';
   }
   function vaiCard(st) {
@@ -1559,7 +1559,7 @@
             (n0(d.photos_kept) ? ' · ' + n0(d.photos_kept) + ' own photo(s) kept' : '') +
             (errs.length ? ' — ' + errs.slice(0, 3).join('; ') : '');
           var pu = d.push;
-          if (pu) t += ' · face enrolment: ' + n0(pu.pushed) + ' enrolled' + (n0(pu.failed) ? ', ' + n0(pu.failed) + ' failed' : '') + (n0(pu.pending) ? ', ' + n0(pu.pending) + ' more over the next minutes' : '') + (pu.error ? ' (' + pu.error + ')' : '');
+          if (pu) t += ' · face enrolment: ' + n0(pu.pushed) + ' enrolled' + (n0(pu.linked) ? ', ' + n0(pu.linked) + ' linked to existing' : '') + (n0(pu.failed) ? ', ' + n0(pu.failed) + ' failed' : '') + (n0(pu.pending) ? ', ' + n0(pu.pending) + ' more over the next minutes' : '') + (pu.error ? ' (' + pu.error + ')' : '');
           if (d.auto && S.data.settings) S.data.settings.vai_auto = d.auto;
           S.vaiBusy = false; S.vaiRes = d; S.msg.vai = { text: (write ? 'Imported: ' : 'Preview: ') + t, tone: n0(d.photos_failed) ? 'err' : 'ok' }; paintSection();
           toast(write ? 'Staff imported from Vision AI' : 'Preview ready', n0(d.photos_failed) ? 'warn' : 'success');

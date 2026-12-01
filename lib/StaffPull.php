@@ -22,7 +22,9 @@
  *
  * Face matching: detections still come from the main SenseStudio, so VAI staff
  * with no ss_uid are enrolled there through the normal employee sync
- * (Attendance::sync → group attendance.ss_group_id) by pushToSense().
+ * (Attendance::sync → group attendance.ss_group_id) by pushToSense() — or,
+ * when they already exist there (same staff id / unique name in that group),
+ * just linked to the existing person instead of created again.
  * maybeAuto() runs pull (hourly) + push (≤ 10 per run, every 5 min while some
  * are pending) piggy-backed on the feed poll; storage/vai_pull_status.json
  * records the last run for the Settings card.
@@ -41,6 +43,7 @@ final class StaffPull
     private const PUSH_EVERY   = 300;     // enrol backlog: every 5 min while pending
     private const PUSH_MAX     = 10;      // enrolments per run (keeps the poll short)
     private const FAIL_BACKOFF = 86400;   // a failed enrolment is retried after a day (or when the photo changes)
+    private const EXIST_BACKOFF = 3600;   // unresolved "already existed": create retried hourly (linking is tried every run)
 
     private string $stateDir;
 
@@ -316,43 +319,96 @@ final class StaffPull
     // ── enrol VAI staff on the main SenseStudio (face matching) ─────────
 
     /**
-     * Enrol VAI-linked employees that have no main-SenseStudio uid yet, through
-     * the normal employee sync (Attendance::sync: upload face → create person →
-     * add to attendance.ss_group_id). Failures are recorded by that sync
-     * ("Sync failed" + reason) and retried after FAIL_BACKOFF, or sooner when
-     * the pull stored a new photo ($photoChanged person ids). A login failure
-     * stops the run and leaves the profiles' sync state as it was.
+     * Enrol VAI-linked employees that have no main-SenseStudio uid yet.
      *
-     * @return array{pushed:int,failed:int,backoff:int,pending:int,errors:list<string>,error?:string}
+     * 1) Link first: many staff are already persons on the main SenseStudio
+     *    (group attendance.ss_group_id), and creating them again is refused
+     *    ("The data has already existed"). The group's members are listed once
+     *    per run; a profile whose staff id (else unique name) matches one is
+     *    simply linked (ss_uid = that uid — face detections carrying it then
+     *    fold onto the profile) and nothing is created. This runs for every
+     *    unlinked VAI profile, including ones in failure back-off.
+     * 2) Otherwise the normal employee sync (Attendance::sync: upload face →
+     *    create person → add to the group). If create still answers "already
+     *    existed", the person is looked up again (fresh member list once per
+     *    run, then a person search by idNumber) and linked + added to the group.
+     *
+     * Failures are recorded by that sync ("Sync failed" + reason) and retried
+     * after FAIL_BACKOFF (EXIST_BACKOFF for an unresolved "already existed"),
+     * or sooner when the pull stored a new photo ($photoChanged person ids). A
+     * login failure stops the run and leaves the profiles' sync state as it was.
+     *
+     * @return array{pushed:int,linked:int,failed:int,backoff:int,pending:int,errors:list<string>,error?:string}
      */
     public static function pushToSense(EventStore $store, array $config, SenseApi $sense, string $appRoot,
                                        int $max, float $deadline, array $photoChanged = []): array
     {
         require_once __DIR__ . '/Attendance.php';
-        $out = ['pushed' => 0, 'failed' => 0, 'backoff' => 0, 'pending' => 0, 'errors' => []];
+        $out = ['pushed' => 0, 'linked' => 0, 'failed' => 0, 'backoff' => 0, 'pending' => 0, 'errors' => []];
         if (!$sense->ready()) {
             $out['error'] = 'SenseStudio API not configured';
             return $out;
         }
         $changed = array_flip(array_map('strval', $photoChanged));
-        $todo = [];
-        foreach ($store->personProfiles() as $pid => $p) {
+        $prof    = $store->personProfiles();
+        $cands   = [];
+        foreach ($prof as $pid => $p) {
             if ($p['vaiUid'] === '' || $p['ssUid'] !== '' || !$p['active'] || (string) $p['photo'] === '' || trim($p['staffId']) === '') {
                 continue;
             }
+            $cands[(string) $pid] = $p;
+        }
+        if (!$cands) {
+            return $out;
+        }
+        // Main-SenseStudio uids already held by a dashboard profile (as ss_uid or
+        // as its own key): a second profile is never linked to them.
+        $claimed = [];
+        foreach ($prof as $pid => $p) {
+            if ($p['ssUid'] !== '') {
+                $claimed[$p['ssUid']] = (string) $pid;
+            }
+            $claimed[(string) $pid] ??= (string) $pid;
+        }
+
+        $gid = preg_replace('/\D/', '', (string) ($config['attendance']['ss_group_id'] ?? '')) ?? '';
+        $idx = null;   // group member index — one (paginated) list per run
+        if ($gid !== '') {
+            $idx = self::senseIndex($sense, $gid, $appRoot);
+            if ($idx === null && $sense->loginBlocked()) {
+                $out['pending'] = count($cands);
+                $out['error']   = 'SenseStudio login failed — enrolment paused';
+                return $out;
+            }
+        }
+
+        // 1) Link profiles that already exist on the main SenseStudio.
+        $todo = [];
+        foreach ($cands as $pid => $p) {
+            $m = $idx ? self::matchExisting($p, $idx) : null;
+            if ($m !== null) {
+                self::link($store, $p, $m, $claimed, $out);
+                continue;
+            }
             $failedAt = strtotime((string) $p['ssSynced']) ?: 0;
-            if ($p['ssSync'] === 'failed' && !isset($changed[(string) $pid]) && time() - $failedAt < self::FAIL_BACKOFF) {
+            $wait     = self::isExistsError($p['ssError']) ? self::EXIST_BACKOFF : self::FAIL_BACKOFF;
+            if ($p['ssSync'] === 'failed' && !isset($changed[$pid]) && time() - $failedAt < $wait) {
                 $out['backoff']++;
                 continue;
             }
             $todo[] = $p;
         }
-        $att = new Attendance($store, $config);
+
+        // 2) Enrol the rest.
+        $att       = new Attendance($store, $config);
+        $refreshed = false;
+        $tried     = 0;   // create attempts (links above cost no API call and don't count)
         foreach ($todo as $i => $p) {
-            if ($out['pushed'] + $out['failed'] >= $max || microtime(true) >= $deadline) {
+            if ($tried >= $max || microtime(true) >= $deadline) {
                 $out['pending'] = count($todo) - $i;
                 break;
             }
+            $tried++;
             $r = $att->sync($p, $sense, $appRoot, null);
             if ($sense->loginBlocked()) {
                 // Not this employee's fault — put the state back and stop.
@@ -363,13 +419,157 @@ final class StaffPull
             }
             if (!empty($r['ok'])) {
                 $out['pushed']++;
-            } else {
-                $out['failed']++;
-                $out['errors'][] = $p['name'] . ': ' . ($r['error'] ?? 'error');
+                continue;
             }
+            if (self::isExistsError((string) ($r['error'] ?? ''))) {
+                // Already a person there: find it and link instead of failing.
+                if ($gid !== '' && !$refreshed) {
+                    $refreshed = true;
+                    $idx = self::senseIndex($sense, $gid, $appRoot) ?? $idx;
+                }
+                $m       = $idx ? self::matchExisting($p, $idx) : null;
+                $inGroup = $m !== null;
+                $m     ??= self::searchByIdNumber($sense, $p);
+                if ($m !== null) {
+                    if (!$inGroup && $gid !== '') {
+                        $g = $sense->addGroupMembers($gid, [$m['uid']]);
+                        if (!$g['ok'] && !preg_match('/exist|already/i', (string) ($g['msg'] ?? ''))) {
+                            $m['warn'] = 'Linked to existing SenseStudio person ' . $m['uid'] . ', but adding to group ' . $gid
+                                . ' failed: ' . ($g['msg'] ?? $g['error'] ?? 'error');
+                        }
+                    }
+                    self::link($store, $p, $m, $claimed, $out);
+                    continue;
+                }
+                $r['error'] = 'Create person failed: The data has already existed (no valid person with staff id '
+                    . trim($p['staffId']) . ' found on SenseStudio)';
+                $store->setSyncState((string) $p['personId'], null, 'failed', $r['error']);
+            }
+            $out['failed']++;
+            $out['errors'][] = $p['name'] . ': ' . ($r['error'] ?? 'error');
         }
         $out['errors'] = array_slice($out['errors'], 0, 10);
         return $out;
+    }
+
+    /** "Create person failed: The data has already existed" (and wording variants). */
+    private static function isExistsError(string $msg): bool
+    {
+        return (bool) preg_match('/already\s+(been\s+)?exist/i', $msg);
+    }
+
+    /** Staff id key: case-insensitive, no surrounding / inner spaces. */
+    public static function normId(string $s): string
+    {
+        return strtoupper(preg_replace('/\s+/', '', $s) ?? '');
+    }
+
+    /** Name key: uppercase, collapsed spaces. */
+    public static function normName(string $s): string
+    {
+        return strtoupper(trim(preg_replace('/\s+/', ' ', $s) ?? ''));
+    }
+
+    /**
+     * Index main-SenseStudio persons (members() rows) by staff id and name.
+     * Only valid persons (sts 0 / empty) are indexed.
+     *
+     * @return array{id:array<string,list<array>>,name:array<string,list<array>>}
+     */
+    public static function indexMembers(array $members): array
+    {
+        $idx = ['id' => [], 'name' => []];
+        foreach ($members as $m) {
+            $m = (array) $m;
+            if (!in_array((string) ($m['sts'] ?? '0'), ['0', ''], true) || (string) ($m['uid'] ?? '') === '') {
+                continue;
+            }
+            $id = self::normId((string) ($m['staff_id'] ?? ''));
+            if ($id !== '') {
+                $idx['id'][$id][] = $m;
+            }
+            $nm = self::normName((string) ($m['name'] ?? ''));
+            if ($nm !== '' && !preg_match('/^PERSON \S+$/', $nm)) {   // members() placeholder name
+                $idx['name'][$nm][] = $m;
+            }
+        }
+        return $idx;
+    }
+
+    /**
+     * The main-SenseStudio person a profile already is: the one with the same
+     * staff id (several → the one that also has the same name), else the only
+     * person with the same name, provided it carries no different staff id.
+     */
+    public static function matchExisting(array $p, array $idx): ?array
+    {
+        $id   = self::normId((string) ($p['staffId'] ?? ''));
+        $nm   = self::normName((string) ($p['name'] ?? ''));
+        $byId = $id !== '' ? ($idx['id'][$id] ?? []) : [];
+        if (count($byId) === 1) {
+            return $byId[0];
+        }
+        if (count($byId) > 1) {
+            $same = array_values(array_filter($byId, static fn ($m) => self::normName((string) $m['name']) === $nm));
+            return count($same) === 1 ? $same[0] : null;
+        }
+        $byName = $nm !== '' ? ($idx['name'][$nm] ?? []) : [];
+        if (count($byName) === 1) {
+            $other = self::normId((string) ($byName[0]['staff_id'] ?? ''));
+            return ($other === '' || $other === $id) ? $byName[0] : null;
+        }
+        return null;
+    }
+
+    /** One paginated member list of the main-SenseStudio group, indexed; null when it fails. */
+    private static function senseIndex(SenseApi $sense, string $gid, string $appRoot): ?array
+    {
+        $got = (new self($sense, 'sense', $appRoot))->members($gid);
+        return $got['ok'] ? self::indexMembers($got['members']) : null;
+    }
+
+    /** Person search by idNumber anywhere on the main SenseStudio (exact staff-id match only). */
+    private static function searchByIdNumber(SenseApi $sense, array $p): ?array
+    {
+        $r = $sense->findPersonsByIdNumber(trim((string) $p['staffId']));
+        if (!$r['ok']) {
+            return null;
+        }
+        $d    = $r['data'] ?? [];
+        $list = is_array($d) && array_is_list($d) ? $d : ($d['list'] ?? $d['records'] ?? []);
+        $rows = [];
+        foreach ((array) $list as $m) {
+            $m = (array) $m;
+            $rows[] = [
+                'uid'      => (string) ($m['uid'] ?? $m['personId'] ?? ''),
+                'name'     => trim((string) (($m['cnName'] ?? '') ?: ($m['enName'] ?? ''))),
+                'staff_id' => trim((string) ($m['idNumber'] ?? '')),
+                'sts'      => (string) ($m['sts'] ?? '0'),
+            ];
+        }
+        $idx = self::indexMembers($rows);
+        $idx['name'] = [];   // the filter may be fuzzy — only an exact staff-id hit counts
+        return self::matchExisting($p, $idx);
+    }
+
+    /** Store the link, or report a uid that another profile already holds. */
+    private static function link(EventStore $store, array $p, array $m, array &$claimed, array &$out): void
+    {
+        $pid   = (string) $p['personId'];
+        $uid   = (string) $m['uid'];
+        $owner = $claimed[$uid] ?? null;
+        if ($owner !== null && $owner !== $pid) {
+            $why = 'Already on SenseStudio as ' . $m['name'] . ' (uid ' . $uid . '), which is linked to dashboard profile '
+                . $owner . ' — merge or delete the duplicate';
+            $store->setSyncState($pid, null, 'failed', $why);
+            $out['failed']++;
+            $out['errors'][] = $p['name'] . ': ' . $why;
+            return;
+        }
+        $claimed[$uid] = $pid;
+        $warn = $m['warn'] ?? null;
+        $store->setSyncState($pid, $uid, $warn ? 'partial' : 'synced', $warn);
+        $out['linked']++;
     }
 
     // ── automatic run (feed.php piggy-back) + status ────────

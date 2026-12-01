@@ -322,6 +322,18 @@ final class SenseApi
         return $this->call('POST', '/PERSON/member/list?' . $q, ['groupId' => $groupId, 'current' => $current, 'size' => $size]);
     }
 
+    /**
+     * §2.2.6 List Person (Pagination) filtered by idNumber (staff id). Like the
+     * member list, the paging fields also go in the URL query. The filter may
+     * be fuzzy on some builds — callers compare idNumber themselves.
+     * data = [{uid, cnName, enName, idNumber, sts, …}].
+     */
+    public function findPersonsByIdNumber(string $idNumber, int $size = 20): array
+    {
+        $q = http_build_query(['current' => 1, 'size' => $size]);
+        return $this->call('POST', '/PERSON/person/pageList?' . $q, ['current' => 1, 'size' => $size, 'idNumber' => $idNumber]);
+    }
+
     /** §2.4.1 Add Group Members. */
     public function addGroupMembers(string $groupId, array $uids): array
     {
