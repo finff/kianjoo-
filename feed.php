@@ -50,8 +50,9 @@ function gpuSeries(array $trend): array
  */
 function senseCameras(array $config, array $incidents): array
 {
-    $base = $config['sense_api']['base'] ?? '';
-    if ($base === '') {
+    // Camera registry: Vision AI when configured, else the detection SenseStudio.
+    [$reg, $tokenFile] = LiveBridge::registryApi($config);
+    if (($reg['base'] ?? '') === '') {
         return [];
     }
     $cache = ($config['storage']['raw_log'] ?? (APP_ROOT . '/storage/x')) . '.cams.json';
@@ -63,7 +64,7 @@ function senseCameras(array $config, array $incidents): array
     }
 
     require_once APP_ROOT . '/lib/SenseApi.php';
-    $sense = new SenseApi($config['sense_api'], dirname($config['storage']['raw_log']));
+    $sense = new SenseApi($reg, dirname($config['storage']['raw_log']), $tokenFile);
     $res = $sense->listDevices(1, 100);
     if (empty($res['ok']) || !is_array($res['data'] ?? null)) {
         // serve stale cache if available

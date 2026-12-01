@@ -647,19 +647,10 @@ class Component extends DCLogic {
         img, boxes,
       };
     });
-    // Cameras that push detections but aren't in the registry listing (e.g.
-    // tmlab1) still deserve a tile — append whatever the fleet didn't cover.
-    const covered={};
-    fleet.forEach(f=>{ if(f.stream) covered[up(f.stream)]=1; if(f.serial) covered[up(f.serial)]=1; });
-    pool.forEach(c=>{
-      if(!c.stream && !c.serial) return;           // seeded demo cams have neither
-      if(covered[up(c.stream)]||covered[up(c.serial)]||covered[up(c.id)]) return;
-      tiles.push({id:up(c.id||c.stream), stream:c.stream||'', serial:c.serial||'',
-        name:c.name, zone:c.zone, mod:c.mod, res:c.res, fps:c.fps, online:true,
-        scene:c.scene, img:c.img, boxes:c.boxes||[]});
-    });
+    // The registry is the camera list: cameras that push detections but aren't
+    // registered get no tile. Online first, then CAM01…CAM12 in order.
     this.withDirectTiles(tiles);
-    tiles.sort((a,b)=>(b.online-a.online)||((b.img?1:0)-(a.img?1:0)));
+    tiles.sort((a,b)=>(b.online-a.online)||String(a.name).localeCompare(String(b.name),undefined,{numeric:true}));
     return tiles.filter(t=>!this.isLiveHidden(t));
   }
   // Direct HLS sources (Settings › Live Video) that no camera covers → their own tiles.

@@ -201,10 +201,14 @@ final class LiveBridge
             }
             $uri    = (string) ($d['deviceUri'] ?? '');
             $serial = (string) ($d['deviceSerial'] ?? '');
+            // "CAM3" and "CAM03" are the same camera: zero-pad a single trailing
+            // digit so a registry serial matches the serial detections arrive with.
+            $serial = (string) preg_replace('/^([A-Za-z_-]+)(\d)$/', '${1}0$2', $serial);
+            $name   = trim((string) ($d['deviceEnName'] ?? '')) ?: trim((string) ($d['deviceCnName'] ?? '')) ?: $serial;
             $rows[] = [
                 'did'    => (string) ($d['did'] ?? ''),
                 // SenseStudio's *CnName / typeName fields are Chinese — English only here.
-                'name'   => Text::latin((string) ($d['deviceEnName'] ?? $d['deviceCnName'] ?? $serial), $serial),
+                'name'   => Text::latin($name, $serial),
                 'serial' => $serial,
                 'type'   => Text::latin((string) ($d['deviceTypeName'] ?? $d['deviceType'] ?? ''), 'Camera'),
                 'online' => (string) ($d['sts'] ?? '1') === '0',
@@ -212,6 +216,7 @@ final class LiveBridge
                 'stream' => self::streamFor($serial, $uri, $rtspMap),
             ];
         }
+        usort($rows, static fn ($a, $b) => strnatcasecmp($a['name'], $b['name']));   // CAM01 … CAM12
         return $rows;
     }
 
@@ -220,30 +225,44 @@ final class LiveBridge
         return (string) ($config['storage']['raw_log'] ?? (self::storageDir($config) . '/x')) . '.cams.json';
     }
 
-    /** Fleet rows from the cams cache; on a miss (and when allowed) list SenseStudio devices and write the cache. */
+    /**
+     * The device registry the dashboard's camera list comes from: Vision AI
+     * (config vai) when it is configured, else the detection SenseStudio.
+     * @return array{0:array,1:string} [connection config, token cache file name]
+     */
+    public static function registryApi(array $config): array
+    {
+        $v = $config['vai'] ?? [];
+        if (!empty($v['base']) && !empty($v['account']) && !empty($v['password'])) {
+            return [$v, 'vai_token.json'];
+        }
+        return [$config['sense_api'] ?? [], 'sense_token.json'];
+    }
+
+    /** Fleet rows from the cams cache; on a miss (and when allowed) list registry devices and write the cache. Only allowed cameras (see allowedFleet). */
     public static function fleetRows(array $config, bool $network = true): array
     {
         $cache = self::camsCacheFile($config);
         if (is_file($cache)) {
             $c = json_decode((string) file_get_contents($cache), true);
             if (is_array($c)) {
-                return array_values(array_filter($c, 'is_array'));
+                return self::allowedFleet($config, array_values(array_filter($c, 'is_array')));
             }
         }
-        $sa = $config['sense_api'] ?? [];
+        [$sa, $tokenFile] = self::registryApi($config);
         if (!$network || empty($sa['base']) || empty($sa['account']) || empty($sa['password'])) {
             return [];
         }
         try {
             require_once __DIR__ . '/SenseApi.php';
-            $sense = new SenseApi($sa, self::storageDir($config));
+            $sense = new SenseApi($sa, self::storageDir($config), $tokenFile);
             $res   = $sense->listDevices(1, 100);
             if (empty($res['ok']) || !is_array($res['data'] ?? null)) {
                 return [];
             }
             $rows = self::mapDevices($res['data'], $config['live']['rtsp'] ?? []);
             @file_put_contents($cache, json_encode($rows, JSON_UNESCAPED_SLASHES));
-            return $rows;
+            return self::allowedFleet($config, $rows);
         } catch (Throwable $e) {
             return [];
         }

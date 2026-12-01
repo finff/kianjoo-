@@ -391,8 +391,14 @@ final class Ppe
             }
             $out[] = ['value' => $value, 'label' => $label !== '' ? $label : strtoupper($value), 'alias' => $alias, 'source' => $source, 'online' => $online];
         };
-        $locs = (array) ($config['poc']['cam_locations'] ?? []);
-        foreach (LiveBridge::fleetRows($config, false) as $r) {
+        $locs  = (array) ($config['poc']['cam_locations'] ?? []);
+        $fleet = LiveBridge::fleetRows($config, false);
+        // A camera registry is the full camera list: event-only streams from
+        // devices outside it are not offered.
+        if ($fleet) {
+            $pdo = null;
+        }
+        foreach ($fleet as $r) {
             $ser = EventStore::streamLabel((string) ($r['serial'] ?? ''));
             $liv = (string) ($r['stream'] ?? '') !== '' ? EventStore::streamLabel((string) $r['stream']) : '';
             $add($ser, trim((string) ($r['name'] ?? '')), $liv !== $ser ? $liv : '', 'fleet', isset($r['online']) ? (bool) $r['online'] : null);
