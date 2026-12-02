@@ -158,7 +158,9 @@
     if (document.getElementById('kj-att-css')) return;
     var l = document.createElement('link');
     l.id = 'kj-att-css'; l.rel = 'stylesheet';
-    l.href = 'assets/css/pages/attendance.css' + (VER ? '?v=' + VER : '');
+    // The build stamp changes on any asset deploy — a CSS-only fix must not be served from cache.
+    var v = (window.TMNS && window.TMNS.build) || VER;
+    l.href = 'assets/css/pages/attendance.css' + (v ? '?v=' + encodeURIComponent(v) : '');
     (document.head || document.documentElement).appendChild(l);
   }
   var lottieP = null;
