@@ -265,6 +265,7 @@
       var o = {};
       ['relay_base', 'relay_user'].forEach(function (k) { if (k in d) o[k] = d[k].trim(); });
       if (d.relay_password) o.relay_password = d.relay_password;
+      if (d.detect_source === 'sense' || d.detect_source === 'vai') o.detect_source = d.detect_source;
       return post('/settings', o).then(function (r) { var a = A(); if (a) a.fetchFeed(); return r; });
     },
     live: function (d) {
@@ -549,10 +550,15 @@
         field('Image host base (trigger frames)', inp('sense', 'image_base', st.image_base, { ph: 'https://…' }), '', 'is-wide') + '</div>' });
     var vai = vaiCard(st);
     var relayOn = !!(st.relay_base && st.relay_user && st.relay_password);
+    var vaiOnly = st.detect_source === 'vai', ign = st.sense_ignored || {};
     var relay = card({ icon: 'download', tone: relayOn ? 'success' : '', title: 'Detection source · Foundry relay',
-      sub: relayOn ? 'Main source — the latest 50 detections are pulled from the relay; SenseStudio push is the fallback' : 'Not set — detections come from SenseStudio push only',
+      sub: vaiOnly ? 'Vision AI only — SenseStudio (ngrok) pushes are ignored' + (ign.count ? ' (' + n0(ign.count) + ' ignored, last ' + ign.last_at + ')' : '')
+        : (relayOn ? 'Main source — the latest 50 detections are pulled from the relay; SenseStudio push is the fallback' : 'Not set — detections come from SenseStudio push only'),
       actions: btn('relay-test', 'Test relay', 'activity', 'kj-btn-secondary kj-btn-sm'),
-      body: '<div class="kjs-form">' + field('Relay URL', inp('relay', 'relay_base', st.relay_base, { ph: 'https://175.140.166.217:8444' }), '', 'is-wide') +
+      body: '<div class="kjs-form">' +
+        field('Use detections from', draftOpts('relay', 'detect_source', [['sense', 'SenseStudio push (ngrok)'], ['vai', 'Vision AI only']], st.detect_source || 'sense'),
+          'Vision AI only: pushes from the ngrok SenseStudio are acknowledged but not stored (the code is kept — switch back any time). Vision AI detections arrive through this relay, or a push URL ending in &src=vai.', 'is-wide') +
+        field('Relay URL', inp('relay', 'relay_base', st.relay_base, { ph: 'https://175.140.166.217:8444' }), '', 'is-wide') +
         field('User', inp('relay', 'relay_user', st.relay_user)) +
         field('Password', inp('relay', 'relay_password', '', { secret: true, type: 'password', ph: st.relay_password || 'not set' }), 'Leave blank to keep the stored password.') + '</div>' +
         msgLine('relay') });

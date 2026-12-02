@@ -87,6 +87,25 @@ $requireToken = static function (string $expected) use ($token): void {
     }
 };
 
+// Detection source = Vision AI (Settings → Cameras & RTSP → Detection source): a push from
+// the SenseStudio box behind ngrok is acknowledged (200, so it does not retry) but not
+// stored. A Vision AI push is tagged ?src=vai and always goes through. The SenseStudio
+// path itself is untouched — switching the source back to 'sense' restores it.
+$sensePushMuted = static function () use ($config): bool {
+    return ($config['detection']['source'] ?? 'sense') === 'vai'
+        && strtolower(trim((string) ($_GET['src'] ?? ''))) !== 'vai';
+};
+$senseIgnored = static function (string $where): void {
+    $f = APP_ROOT . '/storage/sense_ignored.json';
+    $s = is_file($f) ? (json_decode((string) @file_get_contents($f), true) ?: []) : [];
+    $s['count'] = (int) ($s['count'] ?? 0) + 1;
+    $s['last_at'] = date('Y-m-d H:i:s');
+    $s['last_route'] = $where;
+    @file_put_contents($f, json_encode($s), LOCK_EX);
+    Response::ok(['ignored' => true, 'stored' => false,
+                  'reason' => 'Detection source is Vision AI — SenseStudio (ngrok) pushes are not stored.']);
+};
+
 try {
     if ($route === '/dashboard/image' && $method === 'GET') {
         require_once APP_ROOT . '/lib/Auth.php';
@@ -125,6 +144,10 @@ try {
             Response::error('Use POST (alert) or GET (recent alerts).', 405);
         }
         $requireToken($config['auth']['ingest_token']);
+        // Detection source = Vision AI: the SenseStudio (ngrok) FORKLIFT push is not reviewed or stored.
+        if ($sensePushMuted()) {
+            $senseIgnored('/alerts/forklift-ppe');
+        }
         $raw = (string) file_get_contents('php://input');
         $in  = json_decode($raw, true);
         if (!is_array($in)) {
@@ -302,6 +325,11 @@ try {
                 $logAttempt('REJECTED body-not-json len=' . strlen($raw) . ' head=' . substr(str_replace("\n", ' ', $raw), 0, 120));
                 Response::error('Body must be valid JSON.', 400);
             }
+        }
+
+        if ($sensePushMuted()) {
+            $logAttempt('IGNORED detection source = Vision AI (policy=' . (string) ($payload['policyName'] ?? '-') . ')');
+            $senseIgnored('/ingest');
         }
 
         $pdo   = Database::connect($config['storage']);
@@ -1822,6 +1850,10 @@ try {
                     $out[$k] = trim((string) $in[$k]);
                 }
             }
+            // Detection source: 'sense' (SenseStudio via ngrok pushes) | 'vai' (Vision AI only).
+            if (isset($in['detect_source']) && in_array($in['detect_source'], ['sense', 'vai'], true)) {
+                $out['detect_source'] = $in['detect_source'];
+            }
             if (array_key_exists('fk_alert_auto', $in)) {
                 $out['fk_alert_auto'] = filter_var($in['fk_alert_auto'], FILTER_VALIDATE_BOOLEAN);
             }
@@ -2108,6 +2140,8 @@ try {
                 return (object) StaffPull::status(APP_ROOT . '/storage');
             })(),
             'image_base'      => $config['images']['base'] ?? '',
+            'detect_source'   => $config['detection']['source'] ?? 'sense',
+            'sense_ignored'   => (object) (json_decode((string) @file_get_contents(APP_ROOT . '/storage/sense_ignored.json'), true) ?: []),
             'relay_base'      => $config['dashboard_relay']['base'] ?? '',
             'relay_user'      => $config['dashboard_relay']['user'] ?? '',
             'relay_password'  => $mask((string) ($config['dashboard_relay']['password'] ?? '')),

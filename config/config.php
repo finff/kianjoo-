@@ -197,6 +197,13 @@ if ($app) {
     if (!empty($app['relay_password'])) {
         $config['dashboard_relay']['password'] = (string) $app['relay_password'];
     }
+    // Detection source (Settings → Cameras & RTSP → Detection source):
+    //   'sense' — the SenseStudio box behind sensestudio.ngrok.io pushes to /api/ingest (original setup)
+    //   'vai'   — Vision AI only: pushes from that SenseStudio are acknowledged but NOT stored;
+    //             detections come from Vision AI (relay pull, or a push tagged ?src=vai).
+    // The SenseStudio code path is kept — switching back to 'sense' restores it.
+    $config['detection']['source'] = in_array($app['detect_source'] ?? Env::get('DETECT_SOURCE', 'sense'), ['sense', 'vai'], true)
+        ? (string) ($app['detect_source'] ?? Env::get('DETECT_SOURCE', 'sense')) : 'sense';
     if (isset($app['live_stream_base'])) {
         $config['live']['stream_base'] = rtrim((string) $app['live_stream_base'], '/');
     }
