@@ -47,7 +47,7 @@
     { key: 'ai', label: 'AI Engine', icon: 'sparkles',
       title: 'AI Engine', sub: 'The AI engine powers the assistant, reports, forecasts and the PPE-forklift review pipeline.' },
     { key: 'custom', label: 'Custom detection', icon: 'scan-search',
-      title: 'Custom detection', sub: 'Describe what to look for in plain words — Claude checks frames from the chosen cameras on a schedule.' },
+      title: 'Custom detection', sub: 'Describe what to look for in plain words — the AI checks frames from the chosen cameras on a schedule.' },
     { key: 'tickets', label: 'Tickets & SLA', icon: 'ticket',
       title: 'Tickets & SLA', sub: 'Set response targets and automate ticket handling.' },
     { key: 'attendance', label: 'Attendance & OT', icon: 'calendar-clock',
@@ -136,6 +136,8 @@
   function canUsers() { return P.can('users'); }
   function isAdminTier() { var r = P.role(); return r === 'admin' || r === 'superadmin' || P.can('users'); }
   function n0(x) { return Number(x) || 0; }
+  /* AI model id → a plain tier name, so no vendor model names are shown. */
+  function aiModel(m) { m = String(m || ''); if (!m) return ''; return /haiku/i.test(m) ? 'Fast AI' : /opus|fable/i.test(m) ? 'Advanced AI' : 'Standard AI'; }
   function bytes(n) { n = +n || 0; var u = ['B', 'KB', 'MB', 'GB', 'TB'], i = 0; while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; } return (i ? n.toFixed(n < 10 ? 2 : 1) : n) + ' ' + u[i]; }
   function initials(s) { return String(s || '?').trim().split(/\s+/).slice(0, 2).map(function (w) { return w.charAt(0).toUpperCase(); }).join('') || '?'; }
   function fmtMin(m) { m = n0(m); return m % 1440 === 0 ? (m / 1440) + ' d' : (m % 60 === 0 ? (m / 60) + ' h' : m + ' min'); }
@@ -820,7 +822,7 @@
   var CD_CONF = [0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95].map(function (v) { return [v, Math.round(v * 100) + '%']; });
   var CD_SEV = [['low', 'Low', ''], ['medium', 'Medium', 'info'], ['high', 'High', 'orange'], ['critical', 'Critical', 'danger']];
   var CD_ACT = [['event', 'Log an event'], ['event_ticket', 'Event + open a ticket']];
-  var CD_MODEL = [['sonnet', 'Sonnet — accurate'], ['haiku', 'Haiku — cheaper']];
+  var CD_MODEL = [['sonnet', 'Standard — accurate'], ['haiku', 'Fast — cheaper']];
   var CD_PTYPE = [['yes_no', 'Yes / no'], ['count', 'Count'], ['text', 'Text']];
   var CD_MAXP = 10;
   var CD_HOW = 'Frames are captured by an open dashboard (live wall) for WebRTC cameras, and by the server for cameras with HTTP snapshots — keep a dashboard open on a screen for WebRTC-only cameras.';
@@ -856,7 +858,7 @@
   }
   function cdUsageCard() {
     var d = cdD() || {}, u = d.usage || {}, t = u.today || {}, w = u.d7 || {}, mo = u.d30 || {};
-    return card({ icon: 'coins', tone: 'orange', title: 'API usage', sub: 'Each frame check is one Claude API call. Costs are estimated from token counts.',
+    return card({ icon: 'coins', tone: 'orange', title: 'API usage', sub: 'Each frame check is one AI API call. Costs are estimated from token counts.',
       body: '<div class="kjs-kpis">' +
         tile('scan-search', String(n0(t.calls)), 'Checks today', 'primary', null, 'noop', null, cdTok(n0(t['in']) + n0(t.out)) + ' tokens') +
         tile('coins', cdMoney(t.cost), 'Est. cost today', 'orange', null, 'noop', null, cdTok(t['in']) + ' in · ' + cdTok(t.out) + ' out') +
@@ -869,7 +871,7 @@
     var body;
     if (!cases.length) {
       body = P.h.emptyState({ icon: 'scan-search', title: 'No custom detections yet',
-        text: 'Describe in plain words what Claude should look for, pick the cameras and how often to check. ' + CD_HOW });
+        text: 'Describe in plain words what the AI should look for, pick the cameras and how often to check. ' + CD_HOW });
       body += '<div class="kjs-btns">' + btn('cd-new', 'Add detection', 'plus', 'kj-btn-primary') + '</div>';
     } else {
       body = '<div class="kj-table-wrap"><table class="kj-table kjs-table kjs-cd-table"><thead><tr><th>Detection</th><th>Cameras</th><th>Every</th><th>Action</th><th>Severity</th>' +
@@ -913,7 +915,7 @@
         (pk.length ? '<div class="kjs-cd-params-out">' + pk.map(function (k) {
           var v = pv[k]; v = v === true ? 'Yes' : (v === false ? 'No' : (v == null || v === '' ? '—' : String(v)));
           return '<span class="kjs-cd-kv"><span class="kj-label">' + esc(plab[k] || k) + '</span><span>' + esc(v) + '</span></span>'; }).join('') + '</div>' : '') +
-        '<div class="kjs-muted">' + esc([r.model || '', n0(r.in_tokens) + ' in · ' + n0(r.out_tokens) + ' out tokens', r.ms != null ? (n0(r.ms) / 1000).toFixed(1) + ' s' : ''].filter(Boolean).join(' · ')) + '</div></div>';
+        '<div class="kjs-muted">' + esc([aiModel(r.model), n0(r.in_tokens) + ' in · ' + n0(r.out_tokens) + ' out tokens', r.ms != null ? (n0(r.ms) / 1000).toFixed(1) + ' s' : ''].filter(Boolean).join(' · ')) + '</div></div>';
     }
     return card({ icon: 'flask-conical', tone: 'purple', title: 'Test · ' + (c.name || 'detection'), cls: 'kjs-cd-test',
       sub: 'Runs one check now. A live frame from this browser is used when the camera plays here; otherwise the server fetches a snapshot.',
@@ -933,7 +935,7 @@
     grab.then(function (blob) { return blob ? blobB64(blob).catch(function () { return null; }) : null; }).then(function (b64) {
       if (S.cdTest !== t) return null;
       t.src = b64 ? 'browser' : 'server';
-      t.note = b64 ? 'Frame captured — asking Claude…' : 'No live frame in this browser — asking the server to fetch a snapshot…'; paintSection();
+      t.note = b64 ? 'Frame captured — asking the AI…' : 'No live frame in this browser — asking the server to fetch a snapshot…'; paintSection();
       var body = { stream: stream, create: t.create }; if (b64) body.image_base64 = b64;
       return post('/custom-detect/cases/' + encodeURIComponent(c.id) + '/test', body);
     }).then(function (r) {
@@ -956,7 +958,7 @@
         var links = (r.event_id ? cdEventLink(r.event_id) : '') + (r.ticket_id ? '<button type="button" class="kj-link" data-kj-modal="ticket:' + esc(encodeURIComponent(String(r.ticket_id))) + '">Ticket</button>' : '');
         var note = r.error || r.reason || '';
         return '<tr><td>' + esc(monWhen(r.ran_at) || '—') + '</td><td>' + esc(names[String(r.case_id)] || ('#' + r.case_id)) + '</td><td>' + esc(cdLabel(r.stream)) + '</td>' +
-          '<td>' + esc(r.source || '—') + (r.model ? '<div class="kjs-cell-sub">' + esc(r.model) + '</div>' : '') + '</td><td><div class="kjs-mon-chips">' + res + links + '</div></td>' +
+          '<td>' + esc(r.source || '—') + (r.model ? '<div class="kjs-cell-sub">' + esc(aiModel(r.model)) + '</div>' : '') + '</td><td><div class="kjs-mon-chips">' + res + links + '</div></td>' +
           '<td class="kj-num">' + (r.error ? '—' : cdPct(r.confidence)) + '</td><td class="kj-num">' + cdTok(n0(r.in_tokens) + n0(r.out_tokens)) + (r.ms ? '<div class="kjs-cell-sub">' + (n0(r.ms) / 1000).toFixed(1) + ' s</div>' : '') + '</td>' +
           '<td class="kjs-cd-note' + (r.error ? ' is-err' : '') + '" title="' + esc(note) + '">' + esc(note.length > 120 ? note.slice(0, 118) + '…' : note) + '</td></tr>';
       }).join('') + '</tbody></table></div>';
@@ -984,15 +986,15 @@
     if (!st) return sec(m, '', S.err.settings ? errBox('settings', 'AI settings') : '<div class="kjs-card">' + skel(5) + '</div>');
     var src = st.ai_source === 'off' ? 'off' : 'claude';
     var ready = md ? !!md.ready : null;
-    var status = ready === null ? chip(S.err.models ? 'Status unavailable' : 'Checking…', '', true) : (ready ? chip('API key configured', 'success', true) : chip('CLAUDE_API_KEY missing', 'danger', true));
+    var status = ready === null ? chip(S.err.models ? 'Status unavailable' : 'Checking…', '', true) : (ready ? chip('API key configured', 'success', true) : chip('AI API key missing', 'danger', true));
     var srcCard = card({ icon: 'sparkles', tone: 'purple', title: 'AI source', sub: 'Shift review remarks, forecasts, reports and the assistant.',
       actions: status,
       body: '<div class="kjs-seg" role="radiogroup" aria-label="AI source">' +
         '<button type="button" role="radio" aria-checked="' + (src === 'claude') + '" class="kjs-seg-btn' + (src === 'claude' ? ' is-on' : '') + '" data-kjs-act="ai-src" data-arg="claude">' + ico('sparkles') + '<span>On</span></button>' +
         '<button type="button" role="radio" aria-checked="' + (src === 'off') + '" class="kjs-seg-btn' + (src === 'off' ? ' is-on is-off-on' : '') + '" data-kjs-act="ai-src" data-arg="off">' + ico('power') + '<span>Off</span></button></div>' +
-        '<div class="kjs-muted">The API key lives only in the server <span class="kjs-mono">.env</span> as <span class="kjs-mono">CLAUDE_API_KEY</span> — it is never sent to the browser or stored from this page.</div>' });
+        '<div class="kjs-muted">The AI API key lives only in the server <span class="kjs-mono">.env</span> — it is never sent to the browser or stored from this page.</div>' });
     var routes = md && md.routes ? Object.keys(md.routes).map(function (k) { var r = md.routes[k] || {};
-      return '<tr><td><span class="kjs-cell-name">' + esc(k) + '</span></td><td class="kjs-mono">' + esc(r.model || '—') + '</td><td class="kj-num">' + esc(r.max_tokens || '—') + '</td><td>' + chip(r.effort || '—', r.effort === 'high' ? 'purple' : (r.effort === 'medium' ? 'info' : '')) + '</td><td class="kj-num">' + esc(r.timeout_s ? r.timeout_s + ' s' : '—') + '</td></tr>'; }).join('') : '';
+      return '<tr><td><span class="kjs-cell-name">' + esc(k) + '</span></td><td class="kjs-mono">' + esc(aiModel(r.model) || '—') + '</td><td class="kj-num">' + esc(r.max_tokens || '—') + '</td><td>' + chip(r.effort || '—', r.effort === 'high' ? 'purple' : (r.effort === 'medium' ? 'info' : '')) + '</td><td class="kj-num">' + esc(r.timeout_s ? r.timeout_s + ' s' : '—') + '</td></tr>'; }).join('') : '';
     var routing = card({ icon: 'cpu', title: 'Model routing', sub: 'Callers name a use case, never a model.',
       body: routes ? '<div class="kj-table-wrap"><table class="kj-table"><thead><tr><th>Use case</th><th>Model</th><th class="kj-num">Max tokens</th><th>Effort</th><th class="kj-num">Timeout</th></tr></thead><tbody>' + routes + '</tbody></table></div>'
         : (S.err.models ? '<div class="kjs-msg is-err">' + esc(S.err.models) + '</div>' : skel(3)) });
@@ -1683,7 +1685,7 @@
     },
     'cd-del': function (el) {
       var c = cdCase(el.getAttribute('data-arg')); if (!c) return;
-      confirmDo({ title: 'Delete "' + (c.name || 'detection') + '"?', text: 'Claude stops checking for it. Events it already logged stay on the dashboard.', confirm: 'Delete', icon: 'trash-2' }, function () {
+      confirmDo({ title: 'Delete "' + (c.name || 'detection') + '"?', text: 'The AI stops checking for it. Events it already logged stay on the dashboard.', confirm: 'Delete', icon: 'trash-2' }, function () {
         post('/custom-detect/cases/' + encodeURIComponent(c.id) + '/delete', {}).then(function () {
           if (S.cdTest && String(S.cdTest.id) === String(c.id)) S.cdTest = null;
           if (String(S.cdCase) === String(c.id)) S.cdCase = '';
@@ -1999,12 +2001,12 @@
      auto-saves (POST /settings) and repaints only its own card; failures roll back. */
   var PPE_SHORT = { helmet: 'Helmet', vest: 'Vest', goggles: 'Goggles', gloves: 'Gloves', boots: 'Boots', hairnet: 'Hair net', ear: 'Ear protection' };
   var AICARDS = {
-    fka: { title: 'Forklift PPE check (Claude)', icon: 'forklift', on: 'fk_alert_auto', onDef: true, cams: 'fk_alert_cams', rate: 'fk_alert_rate', rateDef: 300, key: true,
-      what: 'Person detections are checked by Claude for a forklift operator without PPE; violations open a ticket.',
+    fka: { title: 'Forklift PPE check (AI)', icon: 'forklift', on: 'fk_alert_auto', onDef: true, cams: 'fk_alert_cams', rate: 'fk_alert_rate', rateDef: 300, key: true,
+      what: 'Person detections are checked by the AI for a forklift operator without PPE; violations open a ticket.',
       skip: 'Skipped when SenseStudio already confirms helmet and vest.', note: 'Alert endpoint: POST /api/alerts/forklift-ppe?token=INGEST_TOKEN' },
-    cla: { title: 'Cleaning activity (Claude)', icon: 'spray-can', on: 'cl_ai_auto', onDef: false, cams: 'cl_ai_cams', rate: 'cl_ai_rate', rateDef: 120, conf: 'cl_ai_min_conf', confDef: 0.6,
-      what: 'Person detections are checked by Claude for someone cleaning (mopping, sweeping, wiping…); results show on the Cleaning page.',
-      skip: '', note: 'Uses the same Claude key as the Forklift PPE check.' }
+    cla: { title: 'Cleaning activity (AI)', icon: 'spray-can', on: 'cl_ai_auto', onDef: false, cams: 'cl_ai_cams', rate: 'cl_ai_rate', rateDef: 120, conf: 'cl_ai_min_conf', confDef: 0.6,
+      what: 'Person detections are checked by the AI for someone cleaning (mopping, sweeping, wiping…); results show on the Cleaning page.',
+      skip: '', note: 'Uses the same AI key as the Forklift PPE check.' }
   };
   function camKey(v) { return String(v || '').toLowerCase().replace(/[^a-z0-9]+/g, ''); }
   function camChoices() { return ((S.data.settings || {}).camera_choices || []).filter(function (c) { return c && c.value; }); }
@@ -2051,10 +2053,10 @@
     var rate = n0(st[c.rate]) || c.rateDef;
     var where = list.length ? list.length + ' camera' + (list.length === 1 ? '' : 's') : 'all cameras';
     var form = field('At most one check per camera every (s)', biNum(id, c.rate, String(rate), String(c.rateDef), { min: 30, max: 86400, step: 10 }), 'Saved when you leave the field.');
-    if (c.conf) form += field('Minimum confidence', biNum(id, c.conf, String(st[c.conf] != null ? st[c.conf] : c.confDef), String(c.confDef), { min: 0.5, max: 0.95, step: 0.05 }), '0.5–0.95 — Claude verdicts below this are ignored.');
-    if (c.key) form += field('Claude key for these checks', biNum(id, 'claude_alert_key', '', st.claude_alert_key || 'main key', { type: 'password' }), 'Saved on Enter or when you leave the field; blank keeps the stored key.', 'is-wide');
+    if (c.conf) form += field('Minimum confidence', biNum(id, c.conf, String(st[c.conf] != null ? st[c.conf] : c.confDef), String(c.confDef), { min: 0.5, max: 0.95, step: 0.05 }), '0.5–0.95 — AI verdicts below this are ignored.');
+    if (c.key) form += field('AI key for these checks', biNum(id, 'claude_alert_key', '', st.claude_alert_key || 'main key', { type: 'password' }), 'Saved on Enter or when you leave the field; blank keeps the stored key.', 'is-wide');
     return card({ icon: c.icon, tone: on ? 'success' : '', title: c.title, sub: on ? 'On — ' + where : 'Off',
-      body: '<div class="kjs-rows">' + row('scan-eye', 'Check detections with Claude', c.what + (c.skip ? ' ' + c.skip : ''), sw('bi-on', on, id, c.title)) + '</div>' +
+      body: '<div class="kjs-rows">' + row('scan-eye', 'Check detections with AI', c.what + (c.skip ? ' ' + c.skip : ''), sw('bi-on', on, id, c.title)) + '</div>' +
         group('Cameras', camChips(id, list), 'Tap to add or remove a camera — saved at once.') +
         '<div class="kjs-form">' + form + '</div><div class="kjs-muted">' + esc(c.note) + '</div>' });
   }
@@ -2071,7 +2073,7 @@
       (gone ? '<div>' + chip('Camera no longer exists', 'danger') + '</div>' : '') + '</td>' +
       '<td>' + (gone ? '' : sw('ppe-on', on, key, 'PPE compliance on ' + label)) + '</td>' +
       '<td><div class="kjs-opts kjs-bi-items">' + items + '</div></td>' +
-      '<td>' + (gone ? btn('ppe-remove', 'Remove', 'trash-2', 'kj-btn-ghost kj-btn-sm', key) : sw('ppe-ai', !!r.ai, key, 'Claude check on ' + label, !on)) + '</td></tr>';
+      '<td>' + (gone ? btn('ppe-remove', 'Remove', 'trash-2', 'kj-btn-ghost kj-btn-sm', key) : sw('ppe-ai', !!r.ai, key, 'AI check on ' + label, !on)) + '</td></tr>';
   }
   function ppeCard() {
     var st = S.data.settings || {}, cams = ppeCams(), rows = [], seen = {};
@@ -2093,11 +2095,11 @@
         btn('ppe-area-remove', 'Remove', 'trash-2', 'kj-btn-ghost kj-btn-sm', L), live ? '' : chip('Camera no longer exists', 'danger'));
     }).join('');
     return card({ icon: 'hard-hat', tone: onN ? 'success' : '', title: 'PPE compliance (per camera)',
-      sub: onN ? onN + ' camera' + (onN === 1 ? '' : 's') + ' checked' + (aiN ? ' · ' + aiN + ' with Claude check' : '') : 'Off — switch a camera on to start counting PPE checks',
+      sub: onN ? onN + ' camera' + (onN === 1 ? '' : 's') + ' checked' + (aiN ? ' · ' + aiN + ' with AI check' : '') : 'Off — switch a camera on to start counting PPE checks',
       body: '<div class="kjs-muted">Each person detection from a switched-on camera is checked for the selected items from SenseStudio\'s body / face attributes (helmet, reflective vest = 1, gloves …) and counted on Detections → PPE. ' +
-          'AI check: when SenseStudio sends no PPE attribute for the required items, Claude judges the detection image instead (at most one check per camera per interval).</div>' +
+          'AI check: when SenseStudio sends no PPE attribute for the required items, the AI judges the detection image instead (at most one check per camera per interval).</div>' +
         table + (area ? '<div class="kjs-rows">' + area + '</div>' : '') +
-        '<div class="kjs-form">' + field('At most one AI check per camera every (s)', biNum('ppe', 'ppe_ai_rate', String(n0(st.ppe_ai_rate) || 300), '300', { min: 30, max: 86400, step: 10 }), 'Saved when you leave the field. Uses the Forklift PPE check\'s Claude key.') + '</div>' });
+        '<div class="kjs-form">' + field('At most one AI check per camera every (s)', biNum('ppe', 'ppe_ai_rate', String(n0(st.ppe_ai_rate) || 300), '300', { min: 30, max: 86400, step: 10 }), 'Saved when you leave the field. Uses the Forklift PPE check\'s AI key.') + '</div>' });
   }
   var BI = { fka: function () { return aiCamCard('fka'); }, cla: function () { return aiCamCard('cla'); }, ppe: ppeCard };
   function builtInChecks() {
@@ -2146,7 +2148,7 @@
   };
   ACT['ppe-ai'] = function (el) {
     var k = el.getAttribute('data-arg'), was = !!(ppeCams()[k] || {}).ai;
-    ppeSet(k, function (r) { r.ai = !was; }, 'Claude PPE check ' + (was ? 'off' : 'on') + ' for ' + camName(k));
+    ppeSet(k, function (r) { r.ai = !was; }, 'AI PPE check ' + (was ? 'off' : 'on') + ' for ' + camName(k));
   };
   ACT['ppe-remove'] = function (el) {
     var k = el.getAttribute('data-arg');
@@ -2163,7 +2165,7 @@
     if (key === 'claude_alert_key') {
       if (!v || v.indexOf('•') >= 0) return;
       t.value = '';   // never kept in page state — the server returns it masked
-      post('/settings', { claude_alert_key: v }).then(function () { toast('Claude key saved'); return load('settings'); },
+      post('/settings', { claude_alert_key: v }).then(function () { toast('AI key saved'); return load('settings'); },
         function (e) { toast('Key not saved — ' + ((e && e.message) || 'request failed'), 'danger'); }).then(function () { biPaint(id); });
       return;
     }
@@ -2486,7 +2488,7 @@
           body: '<div class="kjs-modal-form">' +
             field('Name', '<input class="kj-input" data-f="name" maxlength="80" value="' + esc(c.name || '') + '" placeholder="e.g. Blocked fire exit" autocomplete="off">') +
             field('What to detect', '<textarea class="kj-textarea" data-f="detect" maxlength="1000" rows="3" placeholder="Describe it in plain words, e.g. Boxes, pallets or a forklift parked in front of the green fire-exit door.">' + esc(c.detect || '') + '</textarea>',
-              'Be specific about what counts — Claude answers yes or no for every frame.') +
+              'Be specific about what counts — the AI answers yes or no for every frame.') +
             group('Extra details to report (optional)', '<div class="kjs-cd-params" data-cd-params>' + params.map(cdParamRow).join('') + '</div>' +
               '<div class="kjs-btns"><button type="button" class="kj-btn kj-btn-secondary kj-btn-sm" data-kj-action="padd"' + (params.length >= CD_MAXP ? ' disabled' : '') + '>' + ico('plus') + '<span>Add detail</span></button></div>',
               'Reported with each positive, e.g. "Is a person present?" (yes / no) or "Number of pallets" (count). Up to ' + CD_MAXP + '.') +
@@ -2495,7 +2497,7 @@
               field('Minimum confidence', sel('min_confidence', CD_CONF, conf, 'Minimum confidence'), 'Positives below this are ignored.') +
               field('Severity', sel('severity', CD_SEV, c.severity || 'medium', 'Severity')) +
               field('When detected', sel('action', CD_ACT, c.action || 'event', 'When detected')) +
-              field('Model', sel('model', CD_MODEL, c.model || 'sonnet', 'Model'), 'Haiku costs much less per check; Sonnet is more reliable on subtle scenes.', 'is-wide') + '</div>' +
+              field('Model', sel('model', CD_MODEL, c.model || 'sonnet', 'Model'), 'Fast costs much less per check; Standard is more reliable on subtle scenes.', 'is-wide') + '</div>' +
             '<div class="kjs-row">' + ico('power') + '<div class="kjs-row-text"><div class="kjs-row-title">Enabled</div><div class="kjs-row-sub">Off keeps the case but stops all checks (and API cost).</div></div>' +
               '<button type="button" role="switch" aria-checked="' + on + '" aria-label="Enabled" class="kjs-switch' + (on ? ' is-on' : '') + '" data-kj-action="tog" data-f="enabled"></button></div>' + '</div>',
           foot: '<button type="button" class="kj-btn kj-btn-secondary" data-kj-close>Cancel</button>' + mh.btn('save', isNew ? 'Add detection' : 'Save detection', 'check', 'kj-btn-primary'),

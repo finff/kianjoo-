@@ -222,12 +222,12 @@ final class CleaningAi
         }
         $claude = $this->claude();
         if (!$claude->ready()) {
-            return $done(['activity' => 'error', 'error' => 'Claude key missing (CLAUDE_API_KEY2 / CLAUDE_API_KEY)']);
+            return $done(['activity' => 'error', 'error' => 'AI key missing (Settings → AI alert key)']);
         }
         $res = $this->review($claude, $img, $camera, $loc);
         if (!$res['ok']) {
             return $done(['activity' => 'error', 'model' => (string) ($res['model'] ?? ''),
-                          'error' => mb_substr('Claude: ' . ($res['error'] ?? 'review failed'), 0, 500)]);
+                          'error' => mb_substr('AI: ' . ($res['error'] ?? 'review failed'), 0, 500)]);
         }
         $v        = (array) $res['data'];
         $conf     = isset($v['confidence']) ? max(0.0, min(1.0, (float) $v['confidence'])) : 0.0;

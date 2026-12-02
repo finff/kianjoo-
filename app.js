@@ -3846,7 +3846,7 @@ class Component extends DCLogic {
         const cur=spV('llm_provider')||'weststar';
         return [
           ['weststar','Weststar-AI Agent','agent_key','Bearer token — wsk_…','RAG over VisionAI docs + live detections'],
-          ['anthropic','Anthropic (Claude)','anthropic_key','sk-ant-…','Direct API · live snapshot, no document search'],
+          ['anthropic','AI (Anthropic)','anthropic_key','sk-ant-…','Direct API · live snapshot, no document search'],
           ['gemini','Google Gemini','gemini_key','AIza…','Direct API · live snapshot, no document search'],
           ['openai','ChatGPT (OpenAI)','openai_key','sk-…','Direct API · live snapshot, no document search'],
         ].map(([id,label,field,ph,note])=>{

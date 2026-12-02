@@ -472,7 +472,7 @@ final class DashboardMapper
         if (!$cd) {
             return [];
         }
-        $out = ['AI detection' => 'Claude vision (custom detection)'];
+        $out = ['AI detection' => 'AI vision (custom detection)'];
         if (isset($cd['confidence']) && is_numeric($cd['confidence'])) {
             $out['AI confidence'] = round((float) $cd['confidence'] * 100) . '%';
         }

@@ -87,7 +87,7 @@ final class AiTools
              'status' => ['type' => 'string', 'description' => 'open, ack or resolved'],
              'limit'  => ['type' => 'integer', 'description' => 'Max rows (default 15, max 50)']], []],
         'ppe_forklift_reviews' => ['admin', 'view',
-            'Claude vision reviews from the PPE-forklift pipeline: totals, confirmed violations, recent verdicts.',
+            'AI vision reviews from the PPE-forklift pipeline: totals, confirmed violations, recent verdicts.',
             ['hours' => ['type' => 'integer', 'description' => 'Window in hours (default 24, max 720)']], []],
         'cameras' => ['admin', 'view',
             'Camera fleet with recent-activity state and bound VisionAI policies.', [], []],

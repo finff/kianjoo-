@@ -152,12 +152,12 @@ final class PpeAiCheck
         }
         $claude = $this->claude();
         if (!$claude->ready()) {
-            return $done('error', ['note' => 'Claude key missing (CLAUDE_API_KEY2 / Settings → AI alert key)']);
+            return $done('error', ['note' => 'AI key missing (Settings → AI alert key)']);
         }
         $loc = Ppe::pointOf($this->config, $camera);
         $res = $this->review($claude, $img, $camera, $loc, $items);
         if (!$res['ok']) {
-            return $done('error', ['note' => mb_substr('Claude: ' . ($res['error'] ?? 'review failed'), 0, 500)]);
+            return $done('error', ['note' => mb_substr('AI: ' . ($res['error'] ?? 'review failed'), 0, 500)]);
         }
         $v       = (array) $res['data'];
         $verdict = ['verdict_json' => json_encode($v, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
@@ -204,7 +204,7 @@ final class PpeAiCheck
         $dec = json_decode((string) ($st->fetchColumn() ?: ''), true) ?: [];
         if (empty($dec['PpeMissing'])) {
             $dec['PpeMissing'] = Ppe::missingText($miss);
-            $dec['PpeSource']  = 'Claude vision check';
+            $dec['PpeSource']  = 'AI vision check';
             if ($req['schedule']) {
                 $dec['PpeCleaning'] = $req['schedule']['name'];
             }

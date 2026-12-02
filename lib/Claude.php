@@ -124,7 +124,7 @@ final class Claude
         }
         $res['text'] = self::textOf($res['json']);
         if ($res['text'] === '' && ($res['stop_reason'] ?? '') !== 'tool_use') {
-            return ['ok' => false, 'error' => 'Claude returned an empty answer (' . ($res['stop_reason'] ?? '?') . ').',
+            return ['ok' => false, 'error' => 'The AI returned an empty answer (' . ($res['stop_reason'] ?? '?') . ').',
                     'status' => $res['status'], 'model' => $res['model']];
         }
         return $res;
@@ -150,7 +150,7 @@ final class Claude
         $text = self::textOf($res['json']);
         $data = self::parseJson($text);
         if (!is_array($data)) {
-            return ['ok' => false, 'error' => 'Claude did not return valid JSON.', 'text' => mb_substr($text, 0, 400),
+            return ['ok' => false, 'error' => 'The AI did not return valid JSON.', 'text' => mb_substr($text, 0, 400),
                     'model' => $res['model'], 'usage' => $res['usage'] ?? []];
         }
         return $res + ['data' => $data, 'text' => $text];
@@ -197,7 +197,7 @@ final class Claude
     public function send(string $useCase, array $body, array $opts = []): array
     {
         if (!$this->ready()) {
-            return ['ok' => false, 'status' => 0, 'error' => 'Claude is not configured (CLAUDE_API_KEY missing in .env).'];
+            return ['ok' => false, 'status' => 0, 'error' => 'The AI is not configured (API key missing in .env).'];
         }
         if (!Upstream::allow('claude', $this->storageDir, self::PER_MINUTE)) {
             $cool = Upstream::cooldown('claude', $this->storageDir);
@@ -253,7 +253,7 @@ final class Claude
             $stop = (string) ($j['stop_reason'] ?? '');
             if ($stop === 'refusal') {
                 return ['ok' => false, 'status' => 200, 'model' => (string) ($j['model'] ?? $model), 'stop_reason' => $stop,
-                        'error' => 'Claude declined this request.'];
+                        'error' => 'The AI declined this request.'];
             }
             return ['ok' => true, 'status' => 200, 'json' => $j, 'model' => (string) ($j['model'] ?? $model),
                     'usage' => (array) ($j['usage'] ?? []), 'stop_reason' => $stop, 'content' => (array) ($j['content'] ?? [])];
@@ -365,13 +365,13 @@ final class Claude
     {
         $msg = (string) ($r['json']['error']['message'] ?? '');
         if ($r['err'] !== '') {
-            return 'Claude did not respond in time — try again in a moment.';
+            return 'The AI did not respond in time — try again in a moment.';
         }
         return match (true) {
-            $r['status'] === 401, $r['status'] === 403 => 'The Claude API key was rejected (HTTP ' . $r['status'] . '). Check CLAUDE_API_KEY in .env.',
-            $r['status'] === 429 => 'Claude is rate-limiting this key — try again shortly.',
-            $r['status'] === 529, $r['status'] >= 500 => 'Claude is temporarily unavailable (HTTP ' . $r['status'] . '). Try again shortly.',
-            default => 'Claude returned HTTP ' . $r['status'] . ($msg !== '' ? ': ' . mb_substr($msg, 0, 160) : '.'),
+            $r['status'] === 401, $r['status'] === 403 => 'The AI API key was rejected (HTTP ' . $r['status'] . '). Check the API key in .env.',
+            $r['status'] === 429 => 'The AI service is rate-limiting this key — try again shortly.',
+            $r['status'] === 529, $r['status'] >= 500 => 'The AI service is temporarily unavailable (HTTP ' . $r['status'] . '). Try again shortly.',
+            default => 'The AI service returned HTTP ' . $r['status'] . ($msg !== '' ? ': ' . mb_substr($msg, 0, 160) : '.'),
         };
     }
 }

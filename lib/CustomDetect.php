@@ -564,7 +564,7 @@ final class CustomDetect
         }
         $claude = $this->claude();
         if ($this->ai === null && !$claude->ready()) {
-            return ['ok' => false, 'results' => [], 'error' => 'Claude key missing (CLAUDE_API_KEY2 / CLAUDE_API_KEY).'];
+            return ['ok' => false, 'results' => [], 'error' => 'AI key missing (Settings → AI alert key).'];
         }
         $mime = ImageTool::mimeOf($bytes) ?? $mime;
         $img = ImageTool::forVision($bytes, $mime, 1568);
@@ -605,7 +605,7 @@ final class CustomDetect
         };
 
         if (empty($res['ok'])) {
-            $err = mb_substr((string) ($res['error'] ?? 'Claude call failed'), 0, 500);
+            $err = mb_substr((string) ($res['error'] ?? 'AI call failed'), 0, 500);
             $i = 0;
             foreach ($cases as $c) {
                 $this->record(['call_id' => $callId, 'case_id' => $c['id'], 'stream' => $stream, 'source' => $source, 'model' => $model,

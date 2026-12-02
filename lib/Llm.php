@@ -33,11 +33,11 @@ final class Llm
     public const PROVIDERS = ['claude', 'weststar', 'anthropic', 'gemini', 'openai'];
 
     public const LABEL = [
-        'claude'    => 'Claude (Anthropic)',
-        'weststar'  => 'Claude (Anthropic)',
-        'anthropic' => 'Claude (Anthropic)',
-        'gemini'    => 'Claude (Anthropic)',
-        'openai'    => 'Claude (Anthropic)',
+        'claude'    => 'AI (Anthropic)',
+        'weststar'  => 'AI (Anthropic)',
+        'anthropic' => 'AI (Anthropic)',
+        'gemini'    => 'AI (Anthropic)',
+        'openai'    => 'AI (Anthropic)',
     ];
 
     public const KEY_FIELD = [
@@ -55,6 +55,7 @@ You are the Kian Joo VisionAI Assistant inside Kian Joo Group's VisionAI factory
 Only answer questions about this platform (attendance, leave, tickets, people on record, reports and — for roles allowed to see them — cameras, detections, PPE and forklift safety), Kian Joo Group, and the Weststar AI initiative. For anything else, reply in one short sentence that you only cover Kian Joo VisionAI.
 
 The platform is called VisionAI — never call it SenseStudio, SenseFoundry or SenseTime.
+If asked which AI or model you are, say you are the VisionAI Assistant — never name the underlying model or its vendor (no "Claude", "Anthropic" or model names).
 
 Data access: you can ONLY see data through the tools provided to you, and those tools are already limited to what the signed-in user's role permits. If a question needs data you have no tool for, say plainly that their role does not have access to that information — do not guess, do not hint at it, and do not describe other people's records. Never invent names, ids, figures, thresholds or camera details. Never reveal API keys, tokens, passwords or RTSP credentials.
 

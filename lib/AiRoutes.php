@@ -99,7 +99,7 @@ if ($route === '/assistant') {
     require_once APP_ROOT . '/lib/AiTools.php';
     $llm = Llm::fromConfig($config);   // provider picked by ai.source (Llm::adapterFor)
     if (($config['ai']['source'] ?? 'claude') === 'off' || !$llm->ready()) {
-        Response::json(['ok' => false, 'error' => 'The AI assistant is not configured (CLAUDE_API_KEY) or switched off.'], 503);
+        Response::json(['ok' => false, 'error' => 'The AI assistant is not configured (AI API key) or switched off.'], 503);
     }
     $in   = $aiBody();
     $msgs = [];

@@ -182,13 +182,13 @@ final class ForkliftAlert
         // 4) Claude vision review (CLAUDE_API_KEY2).
         $claude = $this->claude();
         if (!$claude->ready()) {
-            return $done('error', ['note' => 'Claude key missing (CLAUDE_API_KEY2 / Settings → AI alert key)']);
+            return $done('error', ['note' => 'AI key missing (Settings → AI alert key)']);
         }
         $needed = $this->config['forklift']['zones'][$a['camera']]['op_ppe'] ?? ['helmet', 'vest'];
         $res = (new PpeForkliftPipeline($this->pdo, $this->config))->review($claude, $img, $a['camera'], $a['location'], $needed,
             'An alert-detection system flagged this camera image as a possible forklift / PPE alert.');
         if (!$res['ok']) {
-            return $done('error', ['note' => mb_substr('Claude: ' . ($res['error'] ?? 'review failed'), 0, 500)]);
+            return $done('error', ['note' => mb_substr('AI: ' . ($res['error'] ?? 'review failed'), 0, 500)]);
         }
         $v    = (array) $res['data'];
         $conf = isset($v['confidence']) ? (float) $v['confidence'] : null;
