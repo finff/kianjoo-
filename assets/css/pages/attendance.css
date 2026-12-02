@@ -21,6 +21,12 @@
 .att-emp { flex: 0 0 236px; scroll-snap-align: start; display: flex; flex-direction: column; gap: var(--kj-s-2); padding: var(--kj-s-3); border: 1px solid var(--kj-border); border-radius: var(--kj-r-lg); background: var(--kj-surface); transition: border-color var(--kj-dur) var(--kj-ease), box-shadow var(--kj-dur) var(--kj-ease), transform var(--kj-dur) var(--kj-ease), background var(--kj-dur) var(--kj-ease); }
 .att-emp:hover { border-color: var(--kj-primary-ring); box-shadow: var(--kj-shadow-md); transform: translateY(-1px); }
 .att-emp-hit { display: flex; align-items: center; gap: var(--kj-s-3); cursor: pointer; border-radius: var(--kj-r-md); min-width: 0; }
+/* Legacy app.css centres .att-emp's children: a long name then widened the row past
+   the card (photo spilling left, name clipped right). Keep the row inside the card. */
+.att-strip .att-emp { align-items: stretch; min-width: 0; overflow: hidden; }
+.att-strip .att-emp-hit { width: 100%; }
+.att-strip .att-emp-photo { flex-shrink: 0; }
+.att-strip .att-emp-name { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.25; overflow-wrap: anywhere; }
 .att-emp-hit:focus-visible { outline: none; box-shadow: var(--kj-shadow-focus); }
 .att-emp-photo.kj-avatar-xl { width: 72px; height: 72px; font-size: var(--kj-fs-xl); box-shadow: 0 0 0 3px var(--kj-surface), var(--kj-shadow-sm); }
 .att-emp-main { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; flex: 1; }
