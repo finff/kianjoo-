@@ -1623,8 +1623,7 @@
   function reviewCount(force) {
     if (RC.denied || RC.busy || (!force && Date.now() - RC.at < 30000)) return;
     RC.busy = true; RC.at = Date.now();
-    // AI detection checks off → the queue only stays visible while it still has items.
-    get('/review/count').then(function (d) { var n = Number(d.pending) || 0; setReviewCount(n, d.ai_detection !== false || n > 0); })
+    get('/review/count').then(function (d) { setReviewCount(Number(d.pending) || 0, true); })
       .catch(function (e) { if (e && (e.status === 403 || e.status === 401)) { RC.denied = true; setReviewCount(0, false); } })
       .then(function () { RC.busy = false; });
   }
