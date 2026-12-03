@@ -258,6 +258,9 @@ try {
         $host = static fn ($u) => is_string($u) && $u !== '' ? (parse_url($u, PHP_URL_HOST) ?: 'relative path') : null;
         Response::ok(['vai' => [
             'login'   => $api->loginBlocked() ? 'failed' : 'ok',
+            // Why the last login failed (from the token cache — no extra request).
+            'loginError' => $api->loginBlocked()
+                ? (string) ((json_decode((string) @file_get_contents(APP_ROOT . '/storage/' . $vtok), true) ?: [])['failed_msg'] ?? '') : '',
             'ok'      => !empty($res['ok']), 'code' => $res['code'] ?? null, 'msg' => $res['msg'] ?? ($res['error'] ?? null),
             'ms'      => (int) round((microtime(true) - $t0) * 1000), 'minutes' => $mins,
             'dept'    => $dept, 'devices' => array_slice($devs, 0, 14), 'deviceListCode' => $dl['code'] ?? null,
