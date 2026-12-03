@@ -370,10 +370,19 @@ final class SenseApi
      * Vision AI (Studio v3) event history — EVENTHANDLER /triggerEventHistory/eventRecordQuery.
      * $body: current, size, startDate/endDate ('Ymd_H:i:s'), deviceId[], policyId[], eventType, policyType.
      */
-    public function eventHistory(array $body): array
+    public function eventHistory(array $body, string $deptId = ''): array
     {
-        return $this->call('POST', '/EVENTHANDLER/triggerEventHistory/eventRecordQuery', $body + ['current' => 1, 'size' => 20]);
+        // v3 scopes event history by department: Baggage-deptId (+ sub-departments).
+        $this->extraHeaders = $deptId !== '' ? ['Baggage-deptId: ' . $deptId, 'Baggage-SubDeptIds: ' . $deptId] : [];
+        try {
+            return $this->call('POST', '/EVENTHANDLER/triggerEventHistory/eventRecordQuery', $body + ['current' => 1, 'size' => 20]);
+        } finally {
+            $this->extraHeaders = [];
+        }
     }
+
+    /** Extra request headers for the next call() only (eventHistory department scope). */
+    private array $extraHeaders = [];
 
     /** Last call() failed because a recent login failure is being held (no request was sent). */
     public function loginHeld(): bool
@@ -472,6 +481,9 @@ final class SenseApi
         $headers = [$form ? 'Content-Type: application/x-www-form-urlencoded' : 'Content-Type: application/json'];
         if ($token !== null) {
             $headers[] = 'Authorization: Basic ' . $token;
+        }
+        foreach ($this->extraHeaders as $h) {
+            $headers[] = $h;
         }
         curl_setopt_array($ch, [
             CURLOPT_CUSTOMREQUEST  => $method,

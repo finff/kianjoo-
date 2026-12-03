@@ -218,8 +218,32 @@ try {
             Response::error('Vision AI API account is not configured (Settings → Cameras & RTSP → Vision AI).', 422);
         }
         $t0  = microtime(true);
-        $res = $api->eventHistory(['current' => 1, 'size' => max(1, min(50, (int) ($vin['size'] ?? 10))),
-                                   'startDate' => date('Ymd_H:i:s', time() - $mins * 60), 'endDate' => date('Ymd_H:i:s')]);
+        // Department scope: the cameras' deptId from the VAI device list (or {dept} in the body).
+        $devs = [];
+        $dl = $api->listDevices(1, 100);
+        $dlData = $dl['data'] ?? null;
+        $dlList = is_array($dlData) ? (array_is_list($dlData) ? $dlData : ($dlData['list'] ?? $dlData['records'] ?? [])) : [];
+        foreach ((array) $dlList as $d) {
+            if (is_array($d)) {
+                $devs[] = ['did' => (string) ($d['did'] ?? $d['deviceId'] ?? ''), 'name' => (string) ($d['deviceName'] ?? $d['name'] ?? ''),
+                           'dept' => (string) ($d['deptId'] ?? $d['privilege'] ?? '')];
+            }
+        }
+        $dept = (string) ($vin['dept'] ?? '');
+        if ($dept === '') {
+            foreach ($devs as $d) {
+                if ($d['dept'] !== '') {
+                    $dept = $d['dept'];
+                    break;
+                }
+            }
+        }
+        $q = ['current' => 1, 'size' => max(1, min(50, (int) ($vin['size'] ?? 10))),
+              'startDate' => date('Ymd_H:i:s', time() - $mins * 60), 'endDate' => date('Ymd_H:i:s')];
+        if (!empty($vin['by_device'])) {
+            $q['deviceId'] = array_values(array_filter(array_column($devs, 'did')));
+        }
+        $res = $api->eventHistory($q, $dept);
         $data = $res['data'] ?? null;
         $list = is_array($data) ? (array_is_list($data) ? $data : ($data['list'] ?? $data['records'] ?? $data['data'] ?? [])) : [];
         $host = static fn ($u) => is_string($u) && $u !== '' ? (parse_url($u, PHP_URL_HOST) ?: 'relative path') : null;
@@ -227,6 +251,7 @@ try {
             'login'   => $api->loginBlocked() ? 'failed' : 'ok',
             'ok'      => !empty($res['ok']), 'code' => $res['code'] ?? null, 'msg' => $res['msg'] ?? ($res['error'] ?? null),
             'ms'      => (int) round((microtime(true) - $t0) * 1000), 'minutes' => $mins,
+            'dept'    => $dept, 'devices' => array_slice($devs, 0, 14), 'deviceListCode' => $dl['code'] ?? null,
             'total'   => is_array($data) ? ($data['total'] ?? null) : null,
             'count'   => is_array($list) ? count($list) : 0,
             'dataKeys'=> is_array($data) && !array_is_list($data) ? array_slice(array_keys($data), 0, 20) : null,
