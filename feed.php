@@ -437,6 +437,29 @@ try {
     }
     $attrDict = senseAttrDict($config);
 
+    // Detection source = Vision AI: camera views use only the Vision AI live stream — no
+    // snapshot from the SenseStudio box behind ngrok as tile picture, poster or fallback.
+    if (($config['detection']['source'] ?? 'sense') === 'vai') {
+        $senseHost = strtolower((string) parse_url((string) ($config['images']['base'] ?? ''), PHP_URL_HOST));
+        $fromSense = static function ($u) use ($senseHost): bool {
+            return $senseHost !== '' && is_string($u) && strtolower((string) parse_url($u, PHP_URL_HOST)) === $senseHost;
+        };
+        foreach ($cams as &$c) {
+            if ($fromSense($c['img'] ?? null)) {
+                $c['img'] = null;
+                $c['boxes'] = [];
+                $c['scene'] = 'linear-gradient(160deg,#0e1119,#151824 55%,#0a0d14)';
+            }
+        }
+        unset($c);
+        foreach ($fleet as &$f) {
+            if ($fromSense($f['image'] ?? null)) {
+                $f['image'] = null;
+            }
+        }
+        unset($f);
+    }
+
     // Per-module dashboard report (fire/ppe/intr) — only when the dashboard
     // is on that detection page (?report=fire|ppe|intr), to keep polls cheap.
     $reportMod = in_array($_GET['report'] ?? '', ['fire', 'ppe', 'intr'], true) ? $_GET['report'] : null;
