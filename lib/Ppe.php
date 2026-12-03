@@ -474,11 +474,16 @@ final class Ppe
         $st = $this->pdo->prepare('SELECT id, stream, device_name, received_at, trigger_img_url, person_id, decoded_json,
                                           trigger_image_type, event_type, policy_name, policy_desc, msg_source
                                      FROM events WHERE id > :c ORDER BY id ASC LIMIT ' . self::CATCHUP_BATCH);
-        $st->execute(['c' => $cur]);
         $done = 0;
         $upd  = $this->pdo->prepare('UPDATE events SET decoded_json = :j WHERE id = :id');
         $seen = $this->pdo->prepare('SELECT COUNT(*) FROM ppe_checks WHERE event_id = :id');
-        foreach ($st->fetchAll() as $r) {
+        // Several batches per call (≤ ~6 s): after a rule change the 30-day re-check reaches
+        // today in one or two page loads instead of one 3000-row batch per load.
+        $t0 = microtime(true);
+        do {
+        $st->execute(['c' => $cur]);
+        $batch = $st->fetchAll();
+        foreach ($batch as $r) {
             $cur = (int) $r['id'];
             // Custom detections (lib/CustomDetect.php) carry their own verdict.
             if (!$rules || ($r['msg_source'] ?? '') === 'customDetect') {
@@ -507,6 +512,7 @@ final class Ppe
             }
             $done++;
         }
+        } while (count($batch) === self::CATCHUP_BATCH && microtime(true) - $t0 < 6);
         @file_put_contents($file, json_encode(['v' => 2, 'last' => $cur, 'at' => date('c')]), LOCK_EX);
         return $done;
     }
