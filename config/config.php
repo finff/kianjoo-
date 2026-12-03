@@ -97,6 +97,12 @@ $config = [
         'password' => Env::get('VAI_API_PASSWORD', ''),
         'ca_file'  => Env::get('VAI_API_CA_FILE', ''),
     ],
+    'vai_tmone' => [
+        // TM One Vision AI — detections (KianJooForklist etc.) are read from its event history.
+        'base'     => rtrim(Env::get('VAI_TMONE_BASE', 'https://vai.tmone.com.my'), '/'),
+        'account'  => Env::get('VAI_TMONE_ACCOUNT', ''),
+        'password' => Env::get('VAI_TMONE_SECRET', ''),
+    ],
     'live' => [
         // Monitored RTSP sources keyed by stream label + optional go2rtc base.
         'rtsp'         => LiveBridge::envSources(),
@@ -183,6 +189,13 @@ if ($app) {
     }
     if (!empty($app['vai_password'])) {
         $config['vai']['password'] = (string) $app['vai_password'];
+    }
+    // TM One Vision AI (vai.tmone.com.my): where the detection policies run. Separate
+    // connection (own token cache) for the event-history pull — the staff pull keeps using 'vai'.
+    foreach (['vai_tm_base' => 'base', 'vai_tm_account' => 'account', 'vai_tm_password' => 'password'] as $k => $f) {
+        if (!empty($app[$k])) {
+            $config['vai_tmone'][$f] = $f === 'base' ? rtrim((string) $app[$k], '/') : (string) $app[$k];
+        }
     }
     if (!empty($app['image_base'])) {
         $config['images']['base'] = rtrim((string) $app['image_base'], '/');
