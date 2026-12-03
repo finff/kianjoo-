@@ -213,7 +213,16 @@ try {
         @set_time_limit(40);
         $vin  = json_decode(file_get_contents('php://input') ?: '', true) ?: [];
         $mins = max(5, min(1440, (int) ($vin['minutes'] ?? 60)));
-        $api  = new SenseApi($config['vai'] ?? [], APP_ROOT . '/storage', 'vai_token.json');
+        // Optional: try the same VAI account on another Vision AI host (allow-listed), with its
+        // own token cache so the configured connection and the staff pull are untouched.
+        $vcfg = $config['vai'] ?? [];
+        $vtok = 'vai_token.json';
+        if (($vin['host'] ?? '') === 'vai.tmone.com.my') {
+            $vcfg['base'] = 'https://vai.tmone.com.my';
+            unset($vcfg['ca_file']);
+            $vtok = 'vai_tmone_token.json';
+        }
+        $api  = new SenseApi($vcfg, APP_ROOT . '/storage', $vtok);
         if (!$api->ready()) {
             Response::error('Vision AI API account is not configured (Settings → Cameras & RTSP → Vision AI).', 422);
         }
