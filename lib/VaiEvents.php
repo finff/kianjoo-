@@ -247,6 +247,11 @@ final class VaiEvents
             'bkImageUrl'       => $bk !== '' ? self::imageUrl($this->config, $bk) : '',
             'triggerImgUrl'    => $trg !== '' ? self::imageUrl($this->config, $trg) : ($bk !== '' ? self::imageUrl($this->config, $bk) : ''),
             'detect'           => is_array($r['detect'] ?? null) ? $r['detect'] : null,
+            // Body attributes in SenseStudio's own {key, value, conf} form (e.g. key 62 = reflective
+            // vest): decoded by Attributes, so PPE checks / the PPE page work on VAI detections.
+            'attributes'       => array_values(array_filter(array_map(static fn ($a) => is_array($a) && isset($a['key'])
+                ? ['key' => (string) $a['key'], 'value' => (string) ($a['value'] ?? ''), 'conf' => (string) ($a['conf'] ?? '')] : null,
+                (array) ($r['attributes'] ?? [])))),
             'vai'              => ['sceneTemplateId' => (string) ($r['sceneTemplateId'] ?? ''), 'confidence' => $conf, 'vaiPersonId' => $vaiPid,
                                    'pushResult' => (string) ($r['pushResult'] ?? '')],
         ];
