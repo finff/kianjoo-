@@ -196,6 +196,10 @@ div.kjc-hchip, span.kjc-hchip { cursor: default; height: 28px; padding: 0 10px; 
 .kjc-fp-side .kj-skel { display: block; }
 .kjc-fp-stats { display: flex; gap: var(--kj-s-2); flex-wrap: wrap; }
 .kjc-fp-list, .kjc-fp-pal { max-height: 420px; overflow: auto; border-radius: var(--kj-r-sm); }
+/* .kj-list (kj-components.css) sets overflow:hidden at the same specificity — win explicitly,
+   and keep rows full height so the list scrolls instead of squeezing them. */
+.kj-list.kjc-fp-pal, .kj-list.kjc-fp-list { overflow-y: auto; overscroll-behavior: contain; }
+.kjc-fp-pal > .kj-list-item, .kjc-fp-list > .kj-list-item { flex-shrink: 0; }
 .kjc-fp-row { cursor: pointer; }
 .kjc-fp-row:hover, .kjc-fp-cam:hover { background: var(--kj-bg-subtle); }
 .kjc-fp-cam { cursor: grab; }
