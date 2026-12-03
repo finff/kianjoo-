@@ -297,8 +297,9 @@ final class Attendance
                 $plants[] = $p;
             }
             $role = $this->roleOf($s);
-            // First face detection of the day clocks the person in — early or late (even after shift end).
-            if ($in === null && ($role === 'clock_in' || $role === 'both')) {
+            // First face detection of the day clocks the person in — however early, or late up to
+            // shift end. First seen only after shift end = absent (time after hours is OT only).
+            if ($in === null && ($role === 'clock_in' || $role === 'both') && $t <= $se) {
                 $in = $s;
             } elseif ($in !== null && ($role === 'clock_out' || $role === 'both')
                 && $t - (strtotime($in['time']) ?: 0) >= self::MIN_SHIFT_S) {
