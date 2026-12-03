@@ -241,6 +241,10 @@ try {
                 Response::error('Vision AI pull is off: set Detection source = Vision AI and the TM One account (vai_tm_*).', 422);
             }
             $ve = new VaiEvents(Database::connect($config['storage']), $config, APP_ROOT . '/storage');
+            if (!empty($pin['link_hours'])) {
+                // Identify people on recent detections from face matches on the same camera.
+                Response::ok(['link' => $ve->linkPeople((int) $pin['link_hours'] * 3600, isset($pin['window']) ? (int) $pin['window'] : null)]);
+            }
             if (!empty($pin['backfill_hours'])) {
                 // Add VAI body attributes to events stored before they were kept (PPE checks).
                 Response::ok(['backfill' => $ve->backfillAttributes((int) $pin['backfill_hours'])]);

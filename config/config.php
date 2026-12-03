@@ -194,6 +194,9 @@ if ($app) {
     // connection (own token cache) for the event-history pull — the staff pull keeps using 'vai'.
     // Optional: which VAI scene templates to pull (ids, comma-separated); blank = every "KianJoo…" template.
     $config['vai_events']['templates'] = (string) ($app['vai_scene_templates'] ?? '');
+    // Seconds either side within which a face match on the same camera names the person on a
+    // PPE / forklift detection (lib/VaiEvents.php linkPeople).
+    $config['vai_events']['person_window'] = max(5, min(300, (int) ($app['vai_person_window'] ?? 30)));
     foreach (['vai_tm_base' => 'base', 'vai_tm_account' => 'account', 'vai_tm_password' => 'password'] as $k => $f) {
         if (!empty($app[$k])) {
             $config['vai_tmone'][$f] = $f === 'base' ? rtrim((string) $app[$k], '/') : (string) $app[$k];

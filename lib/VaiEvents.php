@@ -193,12 +193,95 @@ final class VaiEvents
             if (!$dry) {
                 self::saveState($this->storageDir, $st);
             }
+            // Name the person on PPE / forklift detections from a face match on the same camera.
+            if (!$dry) {
+                try {
+                    $out['linked'] = $this->linkPeople()['linked'];
+                } catch (Throwable $e) {
+                    error_log('[vai events] link people: ' . $e->getMessage());
+                }
+            }
             self::sweepImages($this->storageDir);
             return $out;
         } finally {
             flock($lock, LOCK_UN);
             fclose($lock);
         }
+    }
+
+    /**
+     * Identify the person on detections that carry no identity (PPE, forklift, …): the
+     * employee recognised by Face Recognition on the SAME camera within ±window seconds
+     * (nearest match). Ambiguous moments (two different people within 5 s of the nearest)
+     * stay unidentified. Sets person_id / person_name, tags decoded PersonLinkedBy, and
+     * updates the PPE check row. Only touches VAI events from the last $sinceSec.
+     * @return array{linked:int, candidates:int}
+     */
+    public function linkPeople(int $sinceSec = 7200, ?int $window = null): array
+    {
+        $window = max(5, min(300, $window ?? (int) ($this->config['vai_events']['person_window'] ?? 30)));
+        $since  = date('Y-m-d H:i:s', time() - max(600, $sinceSec));
+        $out    = ['linked' => 0, 'candidates' => 0];
+        $q = $this->pdo->prepare("SELECT id, stream, trigger_time, decoded_json FROM events
+                                   WHERE msg_source = 'vai' AND received_at >= :s
+                                     AND (person_id IS NULL OR person_id = '') AND (feed_kind IS NULL OR feed_kind <> 'face')
+                                   ORDER BY id DESC LIMIT 2000");
+        $q->execute(['s' => $since]);
+        $todo = $q->fetchAll();
+        if (!$todo) {
+            return $out;
+        }
+        $out['candidates'] = count($todo);
+        $profiles = (new EventStore($this->pdo, $this->config))->personProfiles();
+        $f = $this->pdo->prepare("SELECT stream, trigger_time, person_id, person_name FROM events
+                                   WHERE msg_source = 'vai' AND feed_kind = 'face' AND received_at >= :s
+                                     AND person_id IS NOT NULL AND person_id <> ''");
+        $f->execute(['s' => date('Y-m-d H:i:s', strtotime($since) - 3600)]);
+        $faces = [];   // stream → list of [ts, pid, name]
+        foreach ($f->fetchAll() as $r) {
+            $pid = (string) $r['person_id'];
+            if (!isset($profiles[$pid])) {
+                continue;   // only enrolled employees (not strangers)
+            }
+            $faces[(string) $r['stream']][] = [strtotime((string) $r['trigger_time']) ?: 0, $pid,
+                (string) (($r['person_name'] ?? '') ?: ($profiles[$pid]['name'] ?? ''))];
+        }
+        $upd  = $this->pdo->prepare('UPDATE events SET person_id = :p, person_name = :n, decoded_json = :j WHERE id = :id AND (person_id IS NULL OR person_id = \'\')');
+        $updC = $this->pdo->prepare('UPDATE ppe_checks SET person_id = :p WHERE event_id = :id AND (person_id IS NULL OR person_id = \'\')');
+        foreach ($todo as $e) {
+            $list = $faces[(string) $e['stream']] ?? [];
+            $ts   = strtotime((string) $e['trigger_time']) ?: 0;
+            if (!$list || !$ts) {
+                continue;
+            }
+            $best = null;
+            foreach ($list as $c) {
+                $d = abs($c[0] - $ts);
+                if ($d <= $window && ($best === null || $d < $best[0])) {
+                    $best = [$d, $c[1], $c[2]];
+                }
+            }
+            if ($best === null) {
+                continue;
+            }
+            foreach ($list as $c) {   // another person almost as close → ambiguous
+                if ($c[1] !== $best[1] && abs($c[0] - $ts) <= $best[0] + 5) {
+                    continue 2;
+                }
+            }
+            $dec = json_decode((string) ($e['decoded_json'] ?? ''), true) ?: [];
+            $dec['PersonLinkedBy'] = 'Face match on the same camera, ' . $best[0] . ' s apart';
+            $upd->execute(['p' => $best[1], 'n' => $best[2], 'j' => json_encode($dec, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), 'id' => $e['id']]);
+            if ($upd->rowCount() > 0) {
+                try {
+                    $updC->execute(['p' => $best[1], 'id' => $e['id']]);
+                } catch (Throwable $x) {
+                    // ppe_checks may not exist yet — never break the pull
+                }
+                $out['linked']++;
+            }
+        }
+        return $out;
     }
 
     /**
