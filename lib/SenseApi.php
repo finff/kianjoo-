@@ -366,6 +366,15 @@ final class SenseApi
         return $raw === false || $raw === '' ? null : $raw;
     }
 
+    /**
+     * Vision AI (Studio v3) event history — EVENTHANDLER /triggerEventHistory/eventRecordQuery.
+     * $body: current, size, startDate/endDate ('Ymd_H:i:s'), deviceId[], policyId[], eventType, policyType.
+     */
+    public function eventHistory(array $body): array
+    {
+        return $this->call('POST', '/EVENTHANDLER/triggerEventHistory/eventRecordQuery', $body + ['current' => 1, 'size' => 20]);
+    }
+
     /** Last call() failed because a recent login failure is being held (no request was sent). */
     public function loginHeld(): bool
     {

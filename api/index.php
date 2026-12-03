@@ -200,6 +200,47 @@ try {
         exit;
     }
 
+    // POST /vai/event-test {minutes?, size?} → one event-history pull from Vision AI (Studio v3
+    // EVENTHANDLER), through the same VAI connection + token cache as the staff pull. Read-only.
+    // [signed in + settings, or provision token]
+    if ($route === '/vai/event-test' && $method === 'POST') {
+        require_once APP_ROOT . '/lib/Auth.php';
+        require_once APP_ROOT . '/lib/SenseApi.php';
+        if ($provisionAdmin() === null && !Auth::can('settings')) {
+            Response::error('Settings permission required.', 403);
+        }
+        session_write_close();
+        @set_time_limit(40);
+        $vin  = json_decode(file_get_contents('php://input') ?: '', true) ?: [];
+        $mins = max(5, min(1440, (int) ($vin['minutes'] ?? 60)));
+        $api  = new SenseApi($config['vai'] ?? [], APP_ROOT . '/storage', 'vai_token.json');
+        if (!$api->ready()) {
+            Response::error('Vision AI API account is not configured (Settings → Cameras & RTSP → Vision AI).', 422);
+        }
+        $t0  = microtime(true);
+        $res = $api->eventHistory(['current' => 1, 'size' => max(1, min(50, (int) ($vin['size'] ?? 10))),
+                                   'startDate' => date('Ymd_H:i:s', time() - $mins * 60), 'endDate' => date('Ymd_H:i:s')]);
+        $data = $res['data'] ?? null;
+        $list = is_array($data) ? (array_is_list($data) ? $data : ($data['list'] ?? $data['records'] ?? $data['data'] ?? [])) : [];
+        $host = static fn ($u) => is_string($u) && $u !== '' ? (parse_url($u, PHP_URL_HOST) ?: 'relative path') : null;
+        Response::ok(['vai' => [
+            'login'   => $api->loginBlocked() ? 'failed' : 'ok',
+            'ok'      => !empty($res['ok']), 'code' => $res['code'] ?? null, 'msg' => $res['msg'] ?? ($res['error'] ?? null),
+            'ms'      => (int) round((microtime(true) - $t0) * 1000), 'minutes' => $mins,
+            'total'   => is_array($data) ? ($data['total'] ?? null) : null,
+            'count'   => is_array($list) ? count($list) : 0,
+            'dataKeys'=> is_array($data) && !array_is_list($data) ? array_slice(array_keys($data), 0, 20) : null,
+            'sample'  => array_map(static fn ($e) => is_array($e) ? [
+                'uuid' => $e['uuid'] ?? null, 'policyName' => $e['policyName'] ?? null, 'eventType' => $e['eventType'] ?? null,
+                'camera' => $e['triggerDeviceName'] ?? ($e['triggerDeviceSerial'] ?? null), 'triggerTime' => $e['triggerTime'] ?? null,
+                'person' => $e['triggerPersonCnName'] ?? ($e['triggerPersonEnName'] ?? null),
+                'imageHost' => $host($e['bkImageUrl'] ?? ($e['triggerImgUrl'] ?? null)),
+                'imagePath' => is_string($e['bkImageUrl'] ?? null) ? substr((string) $e['bkImageUrl'], 0, 60) : null,
+                'fields' => array_slice(array_keys($e), 0, 60),
+            ] : $e, array_slice(is_array($list) ? $list : [], 0, 3)),
+        ]]);
+    }
+
     // POST /dashboard/relay-test → one uncached pull from the Foundry relay  [signed in + settings, or provision token]
     if ($route === '/dashboard/relay-test' && $method === 'POST') {
         require_once APP_ROOT . '/lib/Auth.php';
