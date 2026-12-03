@@ -107,7 +107,18 @@ final class Attendance
         $rule  = $this->otRule($shift);   // loads lib/Overtime.php
         $after = max($end + self::WINDOW_AFTER_S,
             min($end + Overtime::windowAfterS($rule), $start + 86400 - self::WINDOW_BEFORE_S));
-        return [$start - self::WINDOW_BEFORE_S, $start, $end, $after];
+        // Clock-in = the first face detection of the work day, however early: a day shift's
+        // window opens at midnight (or where yesterday's clock-out / OT window ends, so a
+        // late-night sighting is not counted twice). Overnight shifts keep start − 2 h.
+        $open = $start - self::WINDOW_BEFORE_S;
+        if (date('Y-m-d', $end) === $date) {
+            $midnight = strtotime($date . ' 00:00:00');
+            $prevEnd  = $end - 86400;
+            $prevAfter = max($prevEnd + self::WINDOW_AFTER_S,
+                min($prevEnd + Overtime::windowAfterS($rule), $start - self::WINDOW_BEFORE_S));
+            $open = min($open, max($midnight, $prevAfter));
+        }
+        return [$open, $start, $end, $after];
     }
 
     // ── Overtime (lib/Overtime.php) ──────────────────────────
@@ -286,7 +297,8 @@ final class Attendance
                 $plants[] = $p;
             }
             $role = $this->roleOf($s);
-            if ($in === null && ($role === 'clock_in' || $role === 'both') && $t <= $se) {
+            // First face detection of the day clocks the person in — early or late (even after shift end).
+            if ($in === null && ($role === 'clock_in' || $role === 'both')) {
                 $in = $s;
             } elseif ($in !== null && ($role === 'clock_out' || $role === 'both')
                 && $t - (strtotime($in['time']) ?: 0) >= self::MIN_SHIFT_S) {
