@@ -86,7 +86,17 @@ if ($route === '/pipeline/run') {
         $o['max_reviews'] = max(1, min(30, (int) $_GET['max']));
     }
     $stats = (new PpeForkliftPipeline($aiPdo, $config))->run($o);
-    Response::ok(['ran_at' => date('c'), 'stats' => $stats]);
+    // Vision AI detections ride on the same per-minute cron, so they keep flowing with no dashboard open.
+    $vaiRun = null;
+    if (empty($o['dry_run'])) {
+        try {
+            require_once APP_ROOT . '/lib/VaiEvents.php';
+            $vaiRun = VaiEvents::maybePull($aiPdo, $config, APP_ROOT . '/storage');
+        } catch (Throwable $e) {
+            error_log('[pipeline] vai events: ' . $e->getMessage());
+        }
+    }
+    Response::ok(['ran_at' => date('c'), 'stats' => $stats, 'vai_events' => $vaiRun]);
 }
 
 // ── Assistant chat ──────────────────────────────────────────
