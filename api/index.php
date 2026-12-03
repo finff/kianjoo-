@@ -240,7 +240,12 @@ try {
             if (!VaiEvents::enabled($config)) {
                 Response::error('Vision AI pull is off: set Detection source = Vision AI and the TM One account (vai_tm_*).', 422);
             }
-            $res = (new VaiEvents(Database::connect($config['storage']), $config, APP_ROOT . '/storage'))->pull(!empty($pin['dry']), !empty($pin['refresh']));
+            $ve = new VaiEvents(Database::connect($config['storage']), $config, APP_ROOT . '/storage');
+            if (!empty($pin['backfill_hours'])) {
+                // Add VAI body attributes to events stored before they were kept (PPE checks).
+                Response::ok(['backfill' => $ve->backfillAttributes((int) $pin['backfill_hours'])]);
+            }
+            $res = $ve->pull(!empty($pin['dry']), !empty($pin['refresh']));
             Response::ok(['pull' => $res]);
         }
         $st = VaiEvents::state(APP_ROOT . '/storage');
