@@ -1971,7 +1971,7 @@ try {
             $cur = is_file($file) ? (json_decode((string) file_get_contents($file), true) ?: []) : [];
             $out = [];
 
-            foreach (['sense_api_base' => 512, 'sense_account' => 128, 'vai_api_base' => 512, 'vai_account' => 128, 'vai_tm_base' => 512, 'vai_tm_account' => 128, 'image_base' => 512, 'relay_base' => 512, 'relay_user' => 128, 'live_webrtc_base' => 512, 'fk_alert_cams' => 400, 'live_stream_base' => 512, 'live_bridge_api' => 512, 'live_api_user' => 128, 'anthropic_model' => 128, 'gemini_model' => 128, 'openai_model' => 128,
+            foreach (['sense_api_base' => 512, 'sense_account' => 128, 'vai_api_base' => 512, 'vai_account' => 128, 'vai_tm_base' => 512, 'vai_tm_account' => 128, 'vai_scene_templates' => 400, 'image_base' => 512, 'relay_base' => 512, 'relay_user' => 128, 'live_webrtc_base' => 512, 'fk_alert_cams' => 400, 'live_stream_base' => 512, 'live_bridge_api' => 512, 'live_api_user' => 128, 'anthropic_model' => 128, 'gemini_model' => 128, 'openai_model' => 128,
                       'email_tmforce' => 400, 'email_soc' => 400, 'email_supervisor' => 400, 'email_admin' => 400] as $k => $len) {
                 if (array_key_exists($k, $in)) {
                     $out[$k] = substr(trim((string) $in[$k]), 0, $len);

@@ -39,6 +39,9 @@ final class VaiEvents
     public const  IMG_DIR    = 'vai_img';
     public const  IMG_KEEP   = 3 * 86400;
 
+    /** @var array<string, array{id:string, name:string}> VAI person uid → employee */
+    private array $vaiPeople = [];
+
     public function __construct(private PDO $pdo, private array $config, private string $storageDir)
     {
     }
@@ -107,6 +110,14 @@ final class VaiEvents
                 return $out;
             }
             $store = new EventStore($this->pdo, $this->config);
+            // VAI person uid → dashboard employee (profiles carry vaiUid from the staff pull),
+            // so a VAI face recognition counts for that employee's attendance.
+            $this->vaiPeople = [];
+            foreach ($store->personProfiles() as $pid => $prof) {
+                if (!empty($prof['vaiUid'])) {
+                    $this->vaiPeople[(string) $prof['vaiUid']] = ['id' => (string) $pid, 'name' => (string) ($prof['name'] ?? '')];
+                }
+            }
             $now   = time();
             $budget = self::MAX_RUN;
             foreach ($templates as $tid => $tpl) {
@@ -199,6 +210,17 @@ final class VaiEvents
         }
         $bk  = (string) ($r['bkImageUrl'] ?? '');
         $trg = (string) (($r['triggerImageUrl'] ?? '') ?: ($r['targetImageUrl'] ?? ''));
+        // A recognised VAI person becomes the linked employee (attendance); an unknown
+        // VAI uid stays as-is (stranger / not yet imported).
+        $vaiPid  = (string) ($r['personId'] ?? '');
+        $emp     = $vaiPid !== '' ? ($this->vaiPeople[$vaiPid] ?? null) : null;
+        $r['personId'] = $emp['id'] ?? $vaiPid;
+        if ($emp && ($r['personEnName'] ?? '') === '' && ($r['personCnName'] ?? '') === '') {
+            $r['personEnName'] = $emp['name'];
+        }
+        if ($r['personId'] !== '' && is_numeric($r['similarity'] ?? null) && (float) $r['similarity'] > 0) {
+            $conf = null;   // face events: similarity is the recognition score, not the detector confidence
+        }
         return [
             'uuid'             => (string) $r['eventId'],
             'triggerEventId'   => (string) $r['eventId'],
@@ -222,7 +244,7 @@ final class VaiEvents
             'bkImageUrl'       => $bk !== '' ? self::imageUrl($this->config, $bk) : '',
             'triggerImgUrl'    => $trg !== '' ? self::imageUrl($this->config, $trg) : ($bk !== '' ? self::imageUrl($this->config, $bk) : ''),
             'detect'           => is_array($r['detect'] ?? null) ? $r['detect'] : null,
-            'vai'              => ['sceneTemplateId' => (string) ($r['sceneTemplateId'] ?? ''), 'confidence' => $conf,
+            'vai'              => ['sceneTemplateId' => (string) ($r['sceneTemplateId'] ?? ''), 'confidence' => $conf, 'vaiPersonId' => $vaiPid,
                                    'pushResult' => (string) ($r['pushResult'] ?? '')],
         ];
     }
@@ -247,7 +269,9 @@ final class VaiEvents
             }
             $id = (string) $t['sceneTemplateId'];
             $nm = (string) (($t['sceneTemplateNameEn'] ?? '') ?: ($t['sceneTemplateName'] ?? $id));
-            if ($want ? in_array($id, $want, true) : (stripos($nm, 'kianjoo') !== false || stripos($nm, 'kian joo') !== false)) {
+            // Default: Kian Joo's own templates plus the stock "Face Recognition" one (attendance).
+            if ($want ? in_array($id, $want, true)
+                : (stripos($nm, 'kianjoo') !== false || stripos($nm, 'kian joo') !== false || strcasecmp(trim($nm), 'Face Recognition') === 0)) {
                 $tpls[$id] = ['name' => $nm, 'algo' => (string) ($t['algoId'] ?? '')];
             }
         }
