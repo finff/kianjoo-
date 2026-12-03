@@ -34,6 +34,9 @@ require_once __DIR__ . '/Cleaning.php';
 
 final class Ppe
 {
+    /** @var array<string,string>|null person_id → employee name (violation rows) */
+    private ?array $profileNames = null;
+
     public const ITEMS = [
         'helmet'  => 'Safety helmet',
         'vest'    => 'Safety vest',
@@ -619,10 +622,19 @@ final class Ppe
     private function violationRow(array $r): array
     {
         $ev = null;
-        $q  = $this->pdo->prepare('SELECT uuid FROM events WHERE id = :id');
+        $q  = $this->pdo->prepare('SELECT uuid, person_name FROM events WHERE id = :id');
         $q->execute(['id' => $r['event_id']]);
-        $ev = $q->fetchColumn() ?: null;
+        $row = $q->fetch() ?: [];
+        $ev  = ($row['uuid'] ?? null) ?: null;
+        // Name for the person (identified by face recognition, or linked from a face match).
+        $pid  = (string) ($r['person_id'] ?? '');
+        $name = (string) ($row['person_name'] ?? '');
+        if ($name === '' && $pid !== '') {
+            $this->profileNames ??= array_map(static fn ($p) => (string) ($p['name'] ?? ''), $this->store->personProfiles());
+            $name = $this->profileNames[$pid] ?? '';
+        }
         return [
+            'person' => $name,
             'id' => (int) $r['id'], 'eventId' => (int) $r['event_id'], 'uuid' => $ev,
             'time' => (string) $r['checked_at'], 'camera' => strtoupper((string) $r['stream']),
             'device' => (string) $r['device_name'], 'location' => (string) $r['location'],
