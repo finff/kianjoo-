@@ -33,7 +33,7 @@
     if (document.getElementById('kj-an-css')) return;
     var l = document.createElement('link');
     l.id = 'kj-an-css'; l.rel = 'stylesheet';
-    l.href = 'assets/css/pages/analytics.css' + (VER ? '?v=' + VER : '');
+    l.href = 'assets/css/pages/analytics.css' + '?' + [VER ? 'v=' + VER : '', ((window.TMNS && window.TMNS.build) ? 'b=' + encodeURIComponent(String(window.TMNS.build).slice(0, 12)) : '')].filter(Boolean).join('&');   // build stamp: CSS-only deploys load
     (document.head || document.documentElement).appendChild(l);
   }
   ensureCss();
