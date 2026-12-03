@@ -75,7 +75,10 @@
   function assetVer() {
     var s = document.querySelector('script[src*="pages/staff-app.js"]');
     var m = s && /\?v=([^&"]+)/.exec(s.getAttribute('src') || '');
-    return m ? '?v=' + m[1] : '';
+    // Build stamp too, so a CSS-only deploy reaches browsers.
+    var b = (window.TMNS && window.TMNS.build) ? 'b=' + encodeURIComponent(String(window.TMNS.build).slice(0, 12)) : '';
+    var q = [m ? 'v=' + m[1] : '', b].filter(Boolean).join('&');
+    return q ? '?' + q : '';
   }
   (function ensureCss() {
     if (document.querySelector('link[data-kj-sa-css]')) return;

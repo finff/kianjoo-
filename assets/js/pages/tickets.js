@@ -139,7 +139,10 @@
   function verOf() {
     var s = document.querySelector('script[src*="pages/tickets.js"]');
     var m = s && /\?(.*)$/.exec(s.getAttribute('src') || '');
-    return m ? '?' + m[1] : '';
+    // Build stamp too, so a CSS-only deploy reaches browsers.
+    var b = (window.TMNS && window.TMNS.build) ? 'b=' + encodeURIComponent(String(window.TMNS.build).slice(0, 12)) : '';
+    var q = [m ? m[1] : '', b].filter(Boolean).join('&');
+    return q ? '?' + q : '';
   }
   function ensureCss() {
     if (document.getElementById('kj-tickets-css')) return;
