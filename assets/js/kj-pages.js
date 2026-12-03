@@ -20,7 +20,7 @@
   var methodOwner = {};
   var listeners = { route: [], feed: [] };
   var S = { app: null, active: null, mounted: null, mountedEl: null, listening: false };
-  var STAFF_ROLES = ['operator', 'viewer'];
+  var STAFF_ROLES = ['operator', 'viewer', 'user'];
 
   function warn() { try { console.warn.apply(console, ['[KJPages]'].concat([].slice.call(arguments))); } catch (e) { /* ignore */ } }
   function safe(fn, self, args) {

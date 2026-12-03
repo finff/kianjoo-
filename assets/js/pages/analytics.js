@@ -101,7 +101,7 @@
     var r = P.role();
     if (r === 'admin' || r === 'superadmin') return 'admin';
     if (r === 'supervisor') return 'supervisor';
-    if (r === 'operator' || r === 'viewer') return 'staff';
+    if (r === 'operator' || r === 'viewer' || r === 'user') return 'staff';
     return P.can('users') ? 'admin' : (P.can('settings') ? 'supervisor' : 'staff');
   }
   function isAdmin() { return tier() === 'admin'; }

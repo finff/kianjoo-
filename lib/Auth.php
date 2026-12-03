@@ -32,6 +32,10 @@ final class Auth
                          'perms' => ['view' => true, 'triage' => true, 'tickets' => true, 'reports' => false, 'settings' => false, 'users' => false]],
         'viewer'     => ['desc' => 'Read-only dashboard access',
                          'perms' => ['view' => true, 'triage' => false, 'tickets' => false, 'reports' => false, 'settings' => false, 'users' => false]],
+        // Ordinary employee login: opens the staff app (own attendance, leave, OT, profile, tickets) —
+        // never the camera dashboard (kj-pages.js STAFF_ROLES, AiGuard tier 'staff').
+        'user'       => ['desc' => 'Employee — staff app only (own attendance, leave, OT and profile)',
+                         'perms' => ['view' => true, 'triage' => false, 'tickets' => false, 'reports' => false, 'settings' => false, 'users' => false]],
     ];
 
     private static function rolesFile(): string
@@ -145,9 +149,21 @@ final class Auth
     public static function attempt(PDO $pdo, string $username, string $password): ?array
     {
         self::ensureSeedAdmin($pdo);
-        $stmt = $pdo->prepare('SELECT * FROM users WHERE username = :u LIMIT 1');
-        $stmt->execute(['u' => trim($username)]);
+        // Sign in with the username or the account's e-mail address, case-insensitive.
+        $login = strtolower(trim($username));
+        if ($login === '') {
+            return null;
+        }
+        $stmt = $pdo->prepare('SELECT * FROM users WHERE LOWER(username) = :u LIMIT 1');
+        $stmt->execute(['u' => $login]);
         $row = $stmt->fetch();
+        if (!$row && str_contains($login, '@')) {
+            // E-mail fallback: only when exactly one account carries that address.
+            $stmt = $pdo->prepare('SELECT * FROM users WHERE LOWER(email) = :e LIMIT 2');
+            $stmt->execute(['e' => $login]);
+            $rows = $stmt->fetchAll();
+            $row = count($rows) === 1 ? $rows[0] : false;
+        }
         if (!$row || (int) $row['active'] !== 1 || !password_verify($password, (string) $row['password_hash'])) {
             return null;
         }

@@ -1273,7 +1273,7 @@
   };
   function accessFor(name, perms) {
     var nav = ((window.KJShell && window.KJShell.NAV) || []).filter(function (n) { var mod = P.get(n.hub); return mod && (!mod.perm || perms[mod.perm]); }).map(function (n) { return n.label; });
-    var land = (name === 'operator' || name === 'viewer') ? 'My attendance app' : (name === 'supervisor' ? 'Attendance' : 'Dashboard');
+    var land = (name === 'operator' || name === 'viewer' || name === 'user') ? 'My attendance app' : (name === 'supervisor' ? 'Attendance' : 'Dashboard');
     var W = window.KJWidgets, cat = null;
     try { cat = W ? (typeof W.catalog === 'function' ? W.catalog() : (W.catalog || (typeof W.list === 'function' ? W.list() : null))) : null; } catch (e) { cat = null; }
     var widgets = Array.isArray(cat) && cat.length
@@ -1334,7 +1334,7 @@
     var users = S.data.users;
     if (!users) return sec(m, '', S.err.users ? errBox('users', 'users') : '<div class="kjs-card">' + skel(6) + '</div>');
     var roles = ((S.data.roles && S.data.roles.roles) || []).map(function (r) { return r.name; });
-    if (!roles.length) roles = ['admin', 'supervisor', 'operator', 'viewer'];
+    if (!roles.length) roles = ['admin', 'supervisor', 'operator', 'viewer', 'user'];
     var linked = users.filter(function (u) { var L = linkOf(u.id); return L && (L.person_id || L.implicit_person_id); }).length;
     var kpis = '<div class="kjs-kpis">' + tile('users', String(users.length), 'All users', S.uFilter === 'all' ? 'success' : '', null, 'u-filter', 'all') +
       tile('user-check', String(users.filter(function (u) { return u.active; }).length), 'Active', S.uFilter === 'active' ? 'success' : '', null, 'u-filter', 'active') +
@@ -2278,7 +2278,7 @@
       } });
     M.register('kjs-user-new', { kicker: 'Users', icon: 'user-plus', size: 'md', deepLink: false,
       render: function () {
-        var roles = ((S.data.roles && S.data.roles.roles) || []).map(function (r) { return r.name; }); if (!roles.length) roles = ['admin', 'supervisor', 'operator', 'viewer'];
+        var roles = ((S.data.roles && S.data.roles.roles) || []).map(function (r) { return r.name; }); if (!roles.length) roles = ['admin', 'supervisor', 'operator', 'viewer', 'user'];
         return { title: 'Add user', icon: 'user-plus',
           body: '<div class="kjs-modal-form">' + field('Username', '<input class="kj-input" data-f="username" autocomplete="off" placeholder="staff number or name">', 'Use the staff ID to auto-link the employee record.') +
             field('Display name', '<input class="kj-input" data-f="display_name" autocomplete="off">') + field('E-mail', '<input class="kj-input" type="email" data-f="email" autocomplete="off">') +

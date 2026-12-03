@@ -90,7 +90,7 @@
     if (!p) return 'admin';                                   // preview / editor: show everything
     if (r === 'admin' || r === 'superadmin') return 'admin';
     if (r === 'supervisor') return 'supervisor';
-    if (r === 'operator' || r === 'viewer') return 'staff';
+    if (r === 'operator' || r === 'viewer' || r === 'user') return 'staff';
     return p.users ? 'admin' : (p.settings ? 'supervisor' : 'staff');
   }
   function allowedWidget(w) { return !!w && can(w.perm || '') && TIER_RANK[tier()] >= TIER_RANK[w.tier || 'staff']; }

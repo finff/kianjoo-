@@ -1774,7 +1774,7 @@ class Component extends DCLogic {
       onClick:()=>this.setState({tktHistSort:{k, d:(hSort.k===k? -hSort.d : 1)}, tktHistPage:0})}));
     // ===== USERS & ROLES =====
     const umU=st.umUsers||[], umR=st.umRoles||[], umD=st.umDraft||{};
-    const umRoleNames=umR.length?umR.map(r=>r.name):['admin','supervisor','operator','viewer'];
+    const umRoleNames=umR.length?umR.map(r=>r.name):['admin','supervisor','operator','viewer','user'];
     const umRoleChips=umRoleNames.map(n=>{ const a=(umD.role||'operator')===n;
       return {label:n, onClick:()=>this.umSet('role',n), cls:a?'chip on':'chip'}; });
     const umRows=umU.map(u=>({

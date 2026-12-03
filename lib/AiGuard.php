@@ -33,7 +33,7 @@ final class AiGuard
         if ($r === 'supervisor') {
             return 'supervisor';
         }
-        if (in_array($r, ['operator', 'viewer', 'staff'], true)) {
+        if (in_array($r, ['operator', 'viewer', 'staff', 'user'], true)) {
             return 'staff';
         }
         if (!empty($perms['users'])) {
