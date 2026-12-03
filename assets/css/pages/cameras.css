@@ -159,24 +159,24 @@ div.kjc-hchip, span.kjc-hchip { cursor: default; height: 28px; padding: 0 10px; 
 .kjc-fp-stage.is-drop { outline-color: var(--kj-primary); background: var(--kj-primary-soft); }
 .kjc-fp-stage.is-busy { opacity: .7; pointer-events: none; }
 
-.kjc-pin { position: absolute; left: var(--x, 50%); top: var(--y, 50%); transform: translate(-50%, -50%); display: flex; flex-direction: column; align-items: center; gap: 3px; z-index: 2; touch-action: none; }
-.kjc-pin-dot { position: relative; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; border: 3px solid #fff; background: var(--kj-text-3); color: #fff; box-shadow: var(--kj-shadow-md); cursor: pointer; padding: 0; transition: transform var(--kj-dur-fast) var(--kj-ease); }
-.kjc-pin-dot .kj-ico { width: 16px; height: 16px; }
+.kjc-pin { position: absolute; left: var(--x, 50%); top: var(--y, 50%); transform: translate(-50%, -50%); display: flex; flex-direction: column; align-items: center; gap: 2px; z-index: 2; touch-action: none; }
+.kjc-pin-dot { position: relative; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; border: 2px solid #fff; background: var(--kj-text-3); color: #fff; box-shadow: var(--kj-shadow-md); cursor: pointer; padding: 0; transition: transform var(--kj-dur-fast) var(--kj-ease); }
+.kjc-pin-dot .kj-ico { width: 12px; height: 12px; }
 .kjc-pin-dot:hover { transform: scale(1.12); }
 .kjc-pin.is-on .kjc-pin-dot { background: var(--kj-success); }
 .kjc-pin.is-alert .kjc-pin-dot { background: var(--kj-danger); --kjc-ring: var(--kj-danger); }
-.kjc-pin.is-alert .kjc-pin-dot::after, .kjc-pin.is-on .kjc-pin-dot::after { content: ""; position: absolute; inset: -3px; border-radius: 50%; border: 2px solid var(--kjc-ring, var(--kj-success)); opacity: 0; animation: kjc-ping 2.4s var(--kj-ease) infinite; pointer-events: none; }
+.kjc-pin.is-alert .kjc-pin-dot::after, .kjc-pin.is-on .kjc-pin-dot::after { content: ""; position: absolute; inset: -2px; border-radius: 50%; border: 2px solid var(--kjc-ring, var(--kj-success)); opacity: 0; animation: kjc-ping 2.4s var(--kj-ease) infinite; pointer-events: none; }
 .kjc-pin.is-off .kjc-pin-dot { background: #64748B; }
 .kjc-pin.is-missing .kjc-pin-dot { background: var(--kj-warn); }
 @keyframes kjc-ping { 0% { transform: scale(1); opacity: .6; } 100% { transform: scale(1.9); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .kjc-pin-dot::after { animation: none !important; } }
-.kjc-pin-lbl { padding: 2px 8px; border-radius: var(--kj-r-full); background: rgba(11, 31, 58, .82); color: #fff; font-size: 10.5px; font-weight: var(--kj-fw-semi); white-space: nowrap; max-width: 160px; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+.kjc-pin-lbl { padding: 1px 6px; border-radius: var(--kj-r-full); background: rgba(11, 31, 58, .82); color: #fff; font-size: 9.5px; font-weight: var(--kj-fw-semi); white-space: nowrap; max-width: 160px; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
 .kjc-pin.is-edit { cursor: grab; }
 .kjc-pin.is-edit .kjc-pin-dot { cursor: grab; }
 .kjc-pin.is-dragging { z-index: 5; }
 .kjc-pin.is-dragging .kjc-pin-dot { cursor: grabbing; transform: scale(1.15); box-shadow: var(--kj-shadow-lg); }
-.kjc-pin-x { position: absolute; top: -8px; right: -10px; width: 20px; height: 20px; border-radius: 50%; border: 0; display: grid; place-items: center; padding: 0; background: var(--kj-danger); color: #fff; cursor: pointer; box-shadow: var(--kj-shadow-sm); }
-.kjc-pin-x .kj-ico { width: 12px; height: 12px; }
+.kjc-pin-x { position: absolute; top: -7px; right: -8px; width: 15px; height: 15px; border-radius: 50%; border: 0; display: grid; place-items: center; padding: 0; background: var(--kj-danger); color: #fff; cursor: pointer; box-shadow: var(--kj-shadow-sm); }
+.kjc-pin-x .kj-ico { width: 9px; height: 9px; }
 
 .kjc-fp-banner { display: flex; align-items: center; gap: var(--kj-s-2); padding: 8px 12px; border-radius: var(--kj-r-sm); background: var(--kj-primary-soft); color: var(--kj-primary); font-size: var(--kj-fs-sm); }
 .kjc-fp-banner .kj-ico { width: 16px; height: 16px; }
