@@ -1048,7 +1048,7 @@
     },
     forklift: {
       loader: 'loadFk', below: 'Zone review queue, operator PPE and exports',
-      head: function () { return headHtml('forklift', 'orange', 'Forklift safety', 'Forklift and pedestrian detections judged against each zone’s rule; operator PPE checked by the AI pipeline.', tabActions('forklift')); },
+      head: function () { return headHtml('forklift', 'orange', 'Forklift safety', 'Forklift and pedestrian detections from Vision AI, judged against each zone’s rule.', tabActions('forklift')); },
       refs: function (s) { return [s.fkD, s.fkF, s.events]; },
       body: function (s) {
         var d = s.fkD, k = (d && d.kpi) || {}, busy = !!(s.fkF && s.fkF.busy);

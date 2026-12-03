@@ -280,7 +280,9 @@ $config['ai']['source'] = (($app['ai_source'] ?? Env::get('AI_SOURCE', 'claude')
 // AI detection checks (Settings → AI): master switch for every detection feature that sends
 // frames / detections to the AI (forklift PPE, cleaning, PPE per camera, custom detection,
 // camera monitors, PPE-forklift pipeline). Enforced in Claude::send(). Assistant/reports unaffected.
-$config['ai']['detection'] = !in_array($app['ai_detection'] ?? Env::get('AI_DETECTION', '1'), [false, 0, '0', 'false', 'off'], true);
+// AI detection is removed from the product: OFF unless the server .env explicitly sets
+// AI_DETECTION=1 (the old Settings switch no longer turns it on). Code is kept.
+$config['ai']['detection'] = in_array(Env::get('AI_DETECTION', '0'), ['1', 'true', 'on'], true);
 if (!defined('KJ_AI_DETECTION')) {
     define('KJ_AI_DETECTION', $config['ai']['detection']);
 }

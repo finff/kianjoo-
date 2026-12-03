@@ -45,7 +45,7 @@
     { key: 'floorplans', label: 'Floor Plans', icon: 'layers',
       title: 'Floor Plans', sub: 'Factory floor plans with camera pins for movement playback.' },
     { key: 'ai', label: 'AI Engine', icon: 'sparkles',
-      title: 'AI Engine', sub: 'The AI engine powers the assistant, reports, forecasts and the PPE-forklift review pipeline.' },
+      title: 'AI Engine', sub: 'The AI engine powers the assistant, reports and forecasts. Detections come from Vision AI.' },
     { key: 'custom', label: 'Custom detection', icon: 'scan-search',
       title: 'Custom detection', sub: 'Describe what to look for in plain words — the AI checks frames from the chosen cameras on a schedule.' },
     { key: 'tickets', label: 'Tickets & SLA', icon: 'ticket',
@@ -1006,15 +1006,7 @@
         '<button type="button" role="radio" aria-checked="' + (src === 'claude') + '" class="kjs-seg-btn' + (src === 'claude' ? ' is-on' : '') + '" data-kjs-act="ai-src" data-arg="claude">' + ico('sparkles') + '<span>On</span></button>' +
         '<button type="button" role="radio" aria-checked="' + (src === 'off') + '" class="kjs-seg-btn' + (src === 'off' ? ' is-on is-off-on' : '') + '" data-kjs-act="ai-src" data-arg="off">' + ico('power') + '<span>Off</span></button></div>' +
         '<div class="kjs-muted">The AI API key lives only in the server <span class="kjs-mono">.env</span> — it is never sent to the browser or stored from this page.</div>' +
-        (function () {
-          var det = st.ai_detection !== false;
-          return '<div class="kjs-rows">' + row('scan-eye', 'AI detection checks',
-            det ? 'On — detections and camera frames can be checked by the AI (forklift PPE, cleaning, PPE per camera, custom detection, camera monitors).'
-                : 'Off — no detection is sent to the AI; detections come from Vision AI only. The assistant and reports still work.',
-            '<div class="kjs-seg" role="radiogroup" aria-label="AI detection checks">' +
-              '<button type="button" role="radio" aria-checked="' + det + '" class="kjs-seg-btn' + (det ? ' is-on' : '') + '" data-kjs-act="ai-det" data-arg="on">' + ico('scan-eye') + '<span>On</span></button>' +
-              '<button type="button" role="radio" aria-checked="' + !det + '" class="kjs-seg-btn' + (!det ? ' is-on is-off-on' : '') + '" data-kjs-act="ai-det" data-arg="off">' + ico('power') + '<span>Off</span></button></div>') + '</div>';
-        })() });
+        '<div class="kjs-muted">Detections come from Vision AI only — the AI here is not used for detection.</div>' });
     var routes = md && md.routes ? Object.keys(md.routes).map(function (k) { var r = md.routes[k] || {};
       return '<tr><td><span class="kjs-cell-name">' + esc(k) + '</span></td><td class="kjs-mono">' + esc(aiModel(r.model) || '—') + '</td><td class="kj-num">' + esc(r.max_tokens || '—') + '</td><td>' + chip(r.effort || '—', r.effort === 'high' ? 'purple' : (r.effort === 'medium' ? 'info' : '')) + '</td><td class="kj-num">' + esc(r.timeout_s ? r.timeout_s + ' s' : '—') + '</td></tr>'; }).join('') : '';
     var routing = card({ icon: 'cpu', title: 'Model routing', sub: 'Callers name a use case, never a model.',
@@ -1030,15 +1022,16 @@
           [['scanned', 'scanned'], ['reviewed', 'reviewed'], ['violations', 'violations'], ['tickets_opened', 'tickets opened'], ['tickets_extended', 'extended'], ['rate_limited', 'rate-limited'], ['errors', 'errors']]
             .map(function (k) { return chip(n0(stats[k[0]]) + ' ' + k[1], k[0] === 'errors' && n0(stats.errors) ? 'danger' : (k[0] === 'violations' && n0(stats.violations) ? 'orange' : '')); }).join('') +
           (stats.locked ? chip('another run is in progress', 'warn') : '') + '</div>' : '') + msgLine('pipe') });
-    var cron = card({ icon: 'timer', tone: 'warn', cls: 'is-notice', title: 'Cron required', sub: 'The pipeline (and ticket SLA breach sweep) only runs when called. Add this cPanel cron job — every minute — replacing PROVISION_TOKEN with the provision token from the server .env.',
+    var cron = card({ icon: 'timer', tone: 'warn', cls: 'is-notice', title: 'Cron required', sub: 'The Vision AI detection pull and the ticket SLA breach sweep run every minute from this job (also while no dashboard is open). Add this cPanel cron job, replacing PROVISION_TOKEN with the provision token from the server .env.',
       body: copyLine('cPanel → Cron Jobs → Once per minute', CRON_LINE) + copyLine('Alternative (PHP CLI)', CRON_PHP) +
-        '<div class="kjs-muted">Both are safe together — a run holds a lock and the per-person rate gate is shared.</div>' });
+        '<div class="kjs-muted">Both are safe together — a run holds a lock.</div>' });
     var t = th || {};
     var thCard = card({ icon: 'sliders-horizontal', title: 'Detection thresholds', sub: 'Applied when a SenseStudio push arrives; training itself happens in SenseStudio.',
       body: th ? '<div class="kjs-form">' + field('Face match — minimum similarity %', inp('th', 'face', String(t.face_min_similarity), { type: 'number', min: 0, max: 100, step: 0.5 }), 'Below this the match is stored as an unknown person. 0 = SenseStudio decides.') +
           field('PPE attribute — minimum confidence %', inp('th', 'ppe', String(t.ppe_min_conf), { type: 'number', min: 0, max: 100, step: 0.5 }), 'Lower-confidence helmet / vest / glove attributes count as "not reported". 0 = off.') + '</div>'
         : (S.err.th ? '<div class="kjs-msg is-err">' + esc(S.err.th) + '</div>' : skel(2)) });
-    return sec(m, src === 'off' ? chip('AI off', 'danger', true) : chip('AI active', 'success', true), monCard() + srcCard + cron + pipe + '<div class="kjs-grid-2">' + routing + thCard + '</div>');
+    // Camera monitors and the PPE-forklift review pipeline (AI detection) are removed from the UI.
+    return sec(m, src === 'off' ? chip('AI off', 'danger', true) : chip('AI active', 'success', true), srcCard + cron + '<div class="kjs-grid-2">' + routing + thCard + '</div>');
   };
 
   /* ── Tickets & SLA ───────────────────────────────────────────────────── */
@@ -1143,7 +1136,8 @@
           field('Merge repeats within (minutes)', inp('merge', 'incident_merge_gap_min', st.incident_merge_gap_min != null ? st.incident_merge_gap_min : 10, { type: 'number', min: 1, max: 120, step: 1, disabled: !admin }),
             'The same violation (type + camera + person, or camera + type when the person is unknown) seen again within this gap joins the open incident: one row, one alert. 1–120, default 10.') +
         '</div>' +
-        '<div class="kjs-rows">' + row('user-check', 'Human review of low-confidence detections',
+        // Human review of AI (low-confidence) verdicts is removed with the AI detection features.
+        ('' && '<div class="kjs-rows">' + row('user-check', 'Human review of low-confidence detections',
           'When the AI says "violation" but is less sure than the auto-ticket level (' + Math.round(minc * 100) + '%), a supervisor confirms or rejects it under Tickets → Needs review instead of it being dropped.',
           draftSw('merge', 'review_enabled', on, 'Human review of low-confidence detections', !admin)) + '</div>' +
         '<div class="kjs-form">' +
@@ -1152,10 +1146,10 @@
           field('Also review detection scores below (0–1)', inp('merge', 'review_score_below', st.review_score_below != null ? st.review_score_below : 0, { type: 'number', min: 0, max: 1, step: 0.05, disabled: !admin }),
             'A new incident whose own SenseStudio score (target confidence or face similarity) is below this waits for review too. 0 = off (default).') +
         '</div>' +
-        '<div class="kjs-btns">' + navBtn('tickets/review', 'Open the review queue', 'user-check', 'kj-btn-ghost kj-btn-sm') + '</div>' +
+        '<div class="kjs-btns">' + navBtn('tickets/review', 'Open the review queue', 'user-check', 'kj-btn-ghost kj-btn-sm') + '</div>') +
         (admin ? '' : '<div class="kjs-muted">Read-only — changing these needs an admin role with the settings permission.</div>');
     }
-    return card({ icon: 'layers', title: 'Incident merging & human review', sub: 'Collapse repeated detections into one incident, and let people decide the uncertain ones.', body: body });
+    return card({ icon: 'layers', title: 'Incident merging', sub: 'Collapse repeated detections into one incident.', body: body });
   }
   function escResHtml() {
     var er = S.escRes; if (!er) return '';
@@ -2103,7 +2097,7 @@
       (gone ? '<div>' + chip('Camera no longer exists', 'danger') + '</div>' : '') + '</td>' +
       '<td>' + (gone ? '' : sw('ppe-on', on, key, 'PPE compliance on ' + label)) + '</td>' +
       '<td><div class="kjs-opts kjs-bi-items">' + items + '</div></td>' +
-      '<td>' + (gone ? btn('ppe-remove', 'Remove', 'trash-2', 'kj-btn-ghost kj-btn-sm', key) : sw('ppe-ai', !!r.ai, key, 'AI check on ' + label, !on)) + '</td></tr>';
+      '<td>' + (gone ? btn('ppe-remove', 'Remove', 'trash-2', 'kj-btn-ghost kj-btn-sm', key) : '') + '</td></tr>';   // per-camera AI check removed
   }
   function ppeCard() {
     var st = S.data.settings || {}, cams = ppeCams(), rows = [], seen = {};
@@ -2115,7 +2109,7 @@
     Object.keys(cams).forEach(function (k) { if (!seen[k]) rows.push(ppeRow(k, k.toUpperCase(), '', cams[k], true)); });
     var onN = Object.keys(cams).filter(function (k) { return seen[k] && cams[k] && cams[k].on && (cams[k].items || []).length; }).length;
     var aiN = Object.keys(cams).filter(function (k) { return seen[k] && cams[k] && cams[k].on && cams[k].ai; }).length;
-    var table = rows.length ? '<div class="kj-table-wrap"><table class="kj-table kjs-table kjs-bi-table"><thead><tr><th>Camera</th><th>On</th><th>Required PPE</th><th>AI check</th></tr></thead><tbody>' + rows.join('') + '</tbody></table></div>'
+    var table = rows.length ? '<div class="kj-table-wrap"><table class="kj-table kjs-table kjs-bi-table"><thead><tr><th>Camera</th><th>On</th><th>Required PPE</th><th></th></tr></thead><tbody>' + rows.join('') + '</tbody></table></div>'
       : P.h.emptyState({ icon: 'video-off', title: 'No cameras yet', text: 'Cameras appear here once the SenseStudio fleet, a live source or a detection push names them.' });
     // Older rules keyed by location (Detections → PPE area rules). A location no camera maps to any more is stale.
     var rules = st.ppe_rules || {}, locs = st.poc_locations || [];
@@ -2125,11 +2119,11 @@
         btn('ppe-area-remove', 'Remove', 'trash-2', 'kj-btn-ghost kj-btn-sm', L), live ? '' : chip('Camera no longer exists', 'danger'));
     }).join('');
     return card({ icon: 'hard-hat', tone: onN ? 'success' : '', title: 'PPE compliance (per camera)',
-      sub: onN ? onN + ' camera' + (onN === 1 ? '' : 's') + ' checked' + (aiN ? ' · ' + aiN + ' with AI check' : '') : 'Off — switch a camera on to start counting PPE checks',
+      sub: onN ? onN + ' camera' + (onN === 1 ? '' : 's') + ' checked' : 'Off — switch a camera on to start counting PPE checks',
       body: '<div class="kjs-muted">Each person detection from a switched-on camera is checked for the selected items from SenseStudio\'s body / face attributes (helmet, reflective vest = 1, gloves …) and counted on Detections → PPE. ' +
-          'AI check: when SenseStudio sends no PPE attribute for the required items, the AI judges the detection image instead (at most one check per camera per interval).</div>' +
+          '</div>' +
         table + (area ? '<div class="kjs-rows">' + area + '</div>' : '') +
-        '<div class="kjs-form">' + field('At most one AI check per camera every (s)', biNum('ppe', 'ppe_ai_rate', String(n0(st.ppe_ai_rate) || 300), '300', { min: 30, max: 86400, step: 10 }), 'Saved when you leave the field. Uses the Forklift PPE check\'s AI key.') + '</div>' });
+        '' });
   }
   var BI = { fka: function () { return aiCamCard('fka'); }, cla: function () { return aiCamCard('cla'); }, ppe: ppeCard };
   function builtInChecks() {

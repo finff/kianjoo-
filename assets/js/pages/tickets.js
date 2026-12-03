@@ -320,7 +320,7 @@
       board: { label: 'Tickets' },
       // Human review of low-confidence detections (lib/ReviewQueue.php). Shown once the
       // count call proves the user is a reviewer; the label carries the pending count.
-      review: { label: 'Needs review', perm: 'tickets', hidden: true }
+      review: { label: 'Needs review', perm: 'tickets', hidden: true, removed: true }   // AI review queue removed
     },
 
     _el: null, _tickets: null, _worker: null, _err: null, _loading: false, _fetchedAt: 0,
@@ -1621,6 +1621,7 @@
   var RC = { n: null, at: 0, busy: false, denied: false };
   /** Pending count → sub-tab label "Needs review (N)" + the banner on the Tickets view. */
   function reviewCount(force) {
+    if (M.subs.review && M.subs.review.removed) return;   // AI review queue removed: tab + banner stay hidden
     if (RC.denied || RC.busy || (!force && Date.now() - RC.at < 30000)) return;
     RC.busy = true; RC.at = Date.now();
     get('/review/count').then(function (d) { setReviewCount(Number(d.pending) || 0, true); })
