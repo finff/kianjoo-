@@ -240,7 +240,7 @@ try {
             if (!VaiEvents::enabled($config)) {
                 Response::error('Vision AI pull is off: set Detection source = Vision AI and the TM One account (vai_tm_*).', 422);
             }
-            $res = (new VaiEvents(Database::connect($config['storage']), $config, APP_ROOT . '/storage'))->pull(!empty($pin['dry']));
+            $res = (new VaiEvents(Database::connect($config['storage']), $config, APP_ROOT . '/storage'))->pull(!empty($pin['dry']), !empty($pin['refresh']));
             Response::ok(['pull' => $res]);
         }
         $st = VaiEvents::state(APP_ROOT . '/storage');

@@ -88,7 +88,7 @@ final class VaiEvents
      * One pull run.
      * @return array{ok:bool, stored:int, seen:int, templates:array, error:string}
      */
-    public function pull(bool $dry = false): array
+    public function pull(bool $dry = false, bool $refresh = false): array
     {
         $out = ['ok' => false, 'stored' => 0, 'seen' => 0, 'skipped' => 0, 'templates' => [], 'error' => ''];
         $lock = @fopen($this->storageDir . '/' . self::LOCK, 'c');
@@ -101,6 +101,9 @@ final class VaiEvents
             $st['last_run'] = time();
             self::saveState($this->storageDir, $st);   // claim the slot before network calls
 
+            if ($refresh) {
+                unset($st['meta']);   // re-read scene templates + devices now
+            }
             $api = self::api($this->config, $this->storageDir);
             [$templates, $devices] = $this->meta($api, $st);
             if ($api->loginBlocked()) {
