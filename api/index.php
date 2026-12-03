@@ -220,10 +220,16 @@ try {
         if (($vin['host'] ?? '') === 'vai.tmone.com.my') {
             // Its own external account when configured (Settings vai_tm_* / .env VAI_TMONE_*).
             $tm = $config['vai_tmone'] ?? [];
+            $tmBase = rtrim((string) (($tm['base'] ?? '') ?: 'https://vai.tmone.com.my'), '/');
+            $vaiCa  = (string) ($vcfg['ca_file'] ?? '');
             $vcfg = !empty($tm['account']) && !empty($tm['password'])
-                ? ['base' => ($tm['base'] ?? '') ?: 'https://vai.tmone.com.my', 'account' => $tm['account'], 'password' => $tm['password']]
-                : ['base' => 'https://vai.tmone.com.my'] + $vcfg;
+                ? ['base' => $tmBase, 'account' => $tm['account'], 'password' => $tm['password']]
+                : ['base' => $tmBase] + $vcfg;
+            // The internet proxy (same host as the 'vai' connection) keeps its pinned CA file.
             unset($vcfg['ca_file']);
+            if ($vaiCa !== '' && parse_url($tmBase, PHP_URL_HOST) === parse_url((string) ($config['vai']['base'] ?? ''), PHP_URL_HOST)) {
+                $vcfg['ca_file'] = $vaiCa;
+            }
             $vtok = 'vai_tmone_token.json';
         }
         $api  = new SenseApi($vcfg, APP_ROOT . '/storage', $vtok);
@@ -256,7 +262,9 @@ try {
         if (!empty($vin['by_device'])) {
             $q['deviceId'] = array_values(array_filter(array_column($devs, 'did')));
         }
-        $res = $api->eventHistory($q, $dept);
+        $res = ($vin['store'] ?? '') === 'realtime'
+            ? $api->realTimeEvents(['startDate' => $q['startDate'], 'endDate' => $q['endDate'], 'size' => $q['size'], 'queryType' => 0], $dept !== '' ? $dept : '0')
+            : $api->eventHistory($q, $dept);
         $data = $res['data'] ?? null;
         $list = is_array($data) ? (array_is_list($data) ? $data : ($data['list'] ?? $data['records'] ?? $data['data'] ?? [])) : [];
         $host = static fn ($u) => is_string($u) && $u !== '' ? (parse_url($u, PHP_URL_HOST) ?: 'relative path') : null;

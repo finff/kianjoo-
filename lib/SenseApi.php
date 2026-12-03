@@ -381,6 +381,20 @@ final class SenseApi
         }
     }
 
+    /**
+     * Vision AI real-time alarm store — EVENTHANDLER /realTime/eventRecordQuery (queryType 0 = alarm DB,
+     * 1 = snapshot DB). Needs the Baggage-deptId header; paged with preRecordUuid / nextEndTime.
+     */
+    public function realTimeEvents(array $body, string $deptId = '0'): array
+    {
+        $this->extraHeaders = ['Baggage-deptId: ' . $deptId];
+        try {
+            return $this->call('POST', '/EVENTHANDLER/realTime/eventRecordQuery', $body + ['size' => 20, 'queryType' => 0]);
+        } finally {
+            $this->extraHeaders = [];
+        }
+    }
+
     /** Extra request headers for the next call() only (eventHistory department scope). */
     private array $extraHeaders = [];
 
