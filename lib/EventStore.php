@@ -45,6 +45,10 @@ final class EventStore
         if (preg_match('#^/?uploads/#i', $path)) {
             return '/' . ltrim($path, '/');
         }
+        // Site routes (Vision AI images: /api/vai/image?k=…&s=…, lib/VaiEvents.php).
+        if (str_starts_with($path, '/api/')) {
+            return $path;
+        }
         if ($this->imageBase === '') {
             return $path;
         }

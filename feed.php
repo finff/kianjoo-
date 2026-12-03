@@ -317,6 +317,14 @@ try {
     } catch (Throwable $e) {
         error_log('[feed] vai staff pull: ' . $e->getMessage());
     }
+    // Vision AI detections (detection source = Vision AI): pull new events from VAI's
+    // eventSearch at most once a minute (flock + storage/vai_events_state.json); never breaks the feed.
+    try {
+        require_once APP_ROOT . '/lib/VaiEvents.php';
+        VaiEvents::maybePull($pdo, $config, APP_ROOT . '/storage');
+    } catch (Throwable $e) {
+        error_log('[feed] vai events: ' . $e->getMessage());
+    }
 
     // The recent window, PLUS every detection that is still open or acknowledged
     // however old it is — nothing disappears from the incident list until it is

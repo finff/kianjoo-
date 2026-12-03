@@ -200,6 +200,54 @@ try {
         exit;
     }
 
+    // GET /vai/image?k=<VAI image key>&s=<signature> → the Vision AI event image (signed link
+    // stored on VAI events; fetched from VAI on first view, cached a few days). No token: the
+    // signature (HMAC with the server's ingest token) is the authorisation, as for <img> tags.
+    if ($route === '/vai/image' && $method === 'GET') {
+        require_once APP_ROOT . '/lib/VaiEvents.php';
+        $k = (string) ($_GET['k'] ?? '');
+        $s = (string) ($_GET['s'] ?? '');
+        if ($k === '' || strlen($k) > 400 || !hash_equals(VaiEvents::sign($config, $k), $s)) {
+            Response::error('Invalid image link.', 403);
+        }
+        session_write_close();
+        @set_time_limit(40);
+        $img = VaiEvents::image($config, APP_ROOT . '/storage', $k);
+        if ($img === null) {
+            Response::error('Image unavailable from Vision AI.', 404);
+        }
+        header('Content-Type: image/jpeg');
+        header('Cache-Control: private, max-age=86400');
+        header('X-Content-Type-Options: nosniff');
+        header('Content-Length: ' . strlen($img));
+        echo $img;
+        exit;
+    }
+
+    // GET  /vai/pull            → Vision AI detection pull status (last run, cursors, errors)
+    // POST /vai/pull {dry?}     → run one pull now (dry: count only, store nothing)
+    // [signed in + settings, or provision token]
+    if ($route === '/vai/pull') {
+        require_once APP_ROOT . '/lib/Auth.php';
+        require_once APP_ROOT . '/lib/VaiEvents.php';
+        if ($provisionAdmin() === null && !Auth::can('settings')) {
+            Response::error('Settings permission required.', 403);
+        }
+        session_write_close();
+        if ($method === 'POST') {
+            @set_time_limit(120);
+            $pin = json_decode(file_get_contents('php://input') ?: '', true) ?: [];
+            if (!VaiEvents::enabled($config)) {
+                Response::error('Vision AI pull is off: set Detection source = Vision AI and the TM One account (vai_tm_*).', 422);
+            }
+            $res = (new VaiEvents(Database::connect($config['storage']), $config, APP_ROOT . '/storage'))->pull(!empty($pin['dry']));
+            Response::ok(['pull' => $res]);
+        }
+        $st = VaiEvents::state(APP_ROOT . '/storage');
+        unset($st['meta']['devices']);
+        Response::ok(['enabled' => VaiEvents::enabled($config), 'state' => $st]);
+    }
+
     // POST /vai/event-test {minutes?, size?} → one event-history pull from Vision AI (Studio v3
     // EVENTHANDLER), through the same VAI connection + token cache as the staff pull. Read-only.
     // [signed in + settings, or provision token]

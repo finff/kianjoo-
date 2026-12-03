@@ -1,0 +1,331 @@
+<?php
+/**
+ * Vision AI (TM One VAI, Studio v3) detections → the dashboard's event store.
+ *
+ * VAI runs the detection policies (e.g. scene template "KianJooForklist" on CAM05) but
+ * its push is not configured, so the site PULLS: EVENTHANDLER /realTime/eventSearch per
+ * scene template (page size ≥ 10), newest first, until it reaches events it already has.
+ * Each record is stored through EventStore::store() with a SenseStudio-shaped payload
+ * (msgSource 'vai'), so every page, incident grouping and alert treats it like a pushed
+ * detection.
+ *
+ * Images: VAI returns an object key (bkImageUrl) that only its API can serve
+ * (/UTILITY/files/downloadImage). Events store a signed site URL
+ * /api/vai/image?k=<key>&s=<hmac>; the image is fetched from VAI when first viewed and
+ * cached under storage/vai_img/ for a few days — thousands of ~1 MB frames a day are
+ * never bulk-copied.
+ *
+ * Connection: $config['vai_tmone'] (external account KIANJOO-WEB) through its own token
+ * cache; the lockout guard in SenseApi applies. Runs only while the detection source is
+ * Vision AI (Settings → Detection source), at most once a minute, under a file lock.
+ */
+
+declare(strict_types=1);
+
+require_once __DIR__ . '/SenseApi.php';
+require_once __DIR__ . '/EventStore.php';
+
+final class VaiEvents
+{
+    private const STATE      = 'vai_events_state.json';
+    private const LOCK       = 'vai_events.lock';
+    private const TOKEN      = 'vai_tmone_token.json';
+    private const EVERY      = 60;      // s between automatic pulls
+    private const PAGE       = 50;      // eventSearch page size (VAI requires ≥ 10)
+    private const MAX_RUN    = 300;     // events stored per run at most
+    private const OVERLAP    = 120;     // s re-read before the cursor (late-arriving records)
+    private const FIRST_BACK = 3600;    // first run: look back this far
+    private const META_TTL   = 3600;    // template / device list cache
+    public const  IMG_DIR    = 'vai_img';
+    public const  IMG_KEEP   = 3 * 86400;
+
+    public function __construct(private PDO $pdo, private array $config, private string $storageDir)
+    {
+    }
+
+    /** Detection source is Vision AI and the TM One account is configured. */
+    public static function enabled(array $config): bool
+    {
+        $t = $config['vai_tmone'] ?? [];
+        return ($config['detection']['source'] ?? 'sense') === 'vai'
+            && !empty($t['base']) && !empty($t['account']) && !empty($t['password']);
+    }
+
+    /** SenseApi on the TM One connection (the proxy host keeps the pinned CA of 'vai'). */
+    public static function api(array $config, string $storageDir): SenseApi
+    {
+        $t   = $config['vai_tmone'] ?? [];
+        $cfg = ['base' => rtrim((string) ($t['base'] ?? ''), '/'), 'account' => (string) ($t['account'] ?? ''), 'password' => (string) ($t['password'] ?? '')];
+        $vai = $config['vai'] ?? [];
+        if (!empty($vai['ca_file']) && parse_url($cfg['base'], PHP_URL_HOST) === parse_url((string) ($vai['base'] ?? ''), PHP_URL_HOST)) {
+            $cfg['ca_file'] = $vai['ca_file'];
+        }
+        return new SenseApi($cfg, $storageDir, self::TOKEN);
+    }
+
+    /** Piggy-backed on the feed poll: pull when due. Never throws. */
+    public static function maybePull(PDO $pdo, array $config, string $storageDir): ?array
+    {
+        if (!self::enabled($config)) {
+            return null;
+        }
+        $st = self::state($storageDir);
+        if (time() - (int) ($st['last_run'] ?? 0) < self::EVERY) {
+            return null;
+        }
+        try {
+            return (new self($pdo, $config, $storageDir))->pull();
+        } catch (Throwable $e) {
+            error_log('[vai events] ' . $e->getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * One pull run.
+     * @return array{ok:bool, stored:int, seen:int, templates:array, error:string}
+     */
+    public function pull(bool $dry = false): array
+    {
+        $out = ['ok' => false, 'stored' => 0, 'seen' => 0, 'skipped' => 0, 'templates' => [], 'error' => ''];
+        $lock = @fopen($this->storageDir . '/' . self::LOCK, 'c');
+        if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) {
+            $out['error'] = 'another pull is running';
+            return $out;
+        }
+        try {
+            $st = self::state($this->storageDir);
+            $st['last_run'] = time();
+            self::saveState($this->storageDir, $st);   // claim the slot before network calls
+
+            $api = self::api($this->config, $this->storageDir);
+            [$templates, $devices] = $this->meta($api, $st);
+            if ($api->loginBlocked()) {
+                $out['error'] = 'Vision AI login failed (' . (string) ((json_decode((string) @file_get_contents($this->storageDir . '/' . self::TOKEN), true) ?: [])['failed_msg'] ?? '?') . ')';
+                $st['last_error'] = $out['error'];
+                self::saveState($this->storageDir, $st);
+                return $out;
+            }
+            $store = new EventStore($this->pdo, $this->config);
+            $now   = time();
+            $budget = self::MAX_RUN;
+            foreach ($templates as $tid => $tpl) {
+                $cur   = (int) ($st['cursor'][$tid] ?? 0);
+                $from  = $cur > 0 ? $cur - self::OVERLAP : $now - self::FIRST_BACK;
+                $row   = ['name' => $tpl['name'], 'from' => date('Y-m-d H:i:s', $from), 'found' => 0, 'stored' => 0, 'total' => null];
+                $maxTs = $cur;
+                for ($page = 1; $page <= 20 && $budget > 0; $page++) {
+                    $res = $api->eventSearch([
+                        'current' => $page, 'size' => self::PAGE, 'sceneTemplateId' => (string) $tid,
+                        'startDate' => date('Ymd_H:i:s', $from), 'endDate' => date('Ymd_H:i:s', $now),
+                        'cameraIds' => array_keys($devices), 'exportNum' => 0, 'marker' => '',
+                    ]);
+                    if (empty($res['ok'])) {
+                        $row['error'] = (string) ($res['msg'] ?? ($res['error'] ?? 'eventSearch failed'));
+                        break;
+                    }
+                    $data = is_array($res['data'] ?? null) ? $res['data'] : [];
+                    $recs = is_array($data['eventRecords'] ?? null) ? $data['eventRecords'] : [];
+                    $row['total'] = $data['total'] ?? $row['total'];
+                    if (!$recs) {
+                        break;
+                    }
+                    $ids  = array_values(array_filter(array_map(static fn ($r) => is_array($r) ? (string) ($r['eventId'] ?? '') : '', $recs)));
+                    $have = $ids ? $store->findByUuids($ids) : [];
+                    $new  = 0;
+                    foreach ($recs as $r) {
+                        if (!is_array($r) || ($r['eventId'] ?? '') === '') {
+                            continue;
+                        }
+                        $out['seen']++;
+                        $row['found']++;
+                        $ts = strtotime((string) ($r['triggerTime'] ?? '')) ?: 0;
+                        $maxTs = max($maxTs, $ts);
+                        if (isset($have[(string) $r['eventId']])) {
+                            $out['skipped']++;
+                            continue;
+                        }
+                        $new++;
+                        if ($dry) {
+                            continue;
+                        }
+                        try {
+                            $p = $this->payload($r, $tpl, $devices);
+                            $store->store($p, null, 'vai', $p['personId'] !== '' ? 'face' : 'body');
+                            $row['stored']++;
+                            $out['stored']++;
+                            $budget--;
+                        } catch (Throwable $e) {
+                            error_log('[vai events] store ' . $r['eventId'] . ': ' . $e->getMessage());
+                        }
+                        if ($budget <= 0) {
+                            break;
+                        }
+                    }
+                    // Newest first: a page with nothing new means the rest is known.
+                    if ($new === 0 || count($recs) < self::PAGE) {
+                        break;
+                    }
+                }
+                if (!$dry && $maxTs > 0 && empty($row['error'])) {
+                    $st['cursor'][$tid] = min($maxTs, $now);
+                }
+                $out['templates'][] = $row;
+            }
+            $out['ok'] = !array_filter($out['templates'], static fn ($r) => !empty($r['error']));
+            $st['last_ok']    = $out['ok'] ? $now : ($st['last_ok'] ?? 0);
+            $st['last_error'] = $out['ok'] ? '' : implode('; ', array_map(static fn ($r) => $r['name'] . ': ' . ($r['error'] ?? ''), array_filter($out['templates'], static fn ($r) => !empty($r['error']))));
+            $st['last_stats'] = ['stored' => $out['stored'], 'seen' => $out['seen'], 'at' => date('Y-m-d H:i:s', $now)];
+            if (!$dry) {
+                self::saveState($this->storageDir, $st);
+            }
+            self::sweepImages($this->storageDir);
+            return $out;
+        } finally {
+            flock($lock, LOCK_UN);
+            fclose($lock);
+        }
+    }
+
+    /** SenseStudio-shaped payload for EventStore::store(). */
+    private function payload(array $r, array $tpl, array $devices): array
+    {
+        $did  = (string) ($r['deviceId'] ?? '');
+        $cam  = (string) (($r['deviceName'] ?? '') ?: ($devices[$did] ?? '') ?: $did);
+        $conf = null;
+        $mo = json_decode((string) ($r['modelOriginalOutput'] ?? ''), true);
+        if (is_array($mo) && isset($mo['confidence'])) {
+            $conf = round((float) $mo['confidence'], 4);
+        }
+        $bk  = (string) ($r['bkImageUrl'] ?? '');
+        $trg = (string) (($r['triggerImageUrl'] ?? '') ?: ($r['targetImageUrl'] ?? ''));
+        return [
+            'uuid'             => (string) $r['eventId'],
+            'triggerEventId'   => (string) $r['eventId'],
+            'msgSource'        => 'vai',
+            'eventType'        => ($r['personId'] ?? '') !== '' ? 'faceMonitorTriggerEvent' : 'imageMonitorTriggerEvent',
+            'policyId'         => (string) ($r['policyId'] ?? ''),
+            'policyName'       => (string) (($r['sceneTemplateName'] ?? '') ?: $tpl['name']),
+            'policyType'       => 'sceneTemplate',
+            // The algorithm id names the use case (e.g. spiralEssosKianJooForkliftAlgo) — lets the
+            // module classifier see "forklift" even though the template is called "KianJooForklist".
+            'policyDesc'       => trim($tpl['algo'] . ' ' . (string) ($r['description'] ?? '')),
+            'triggerImageType' => 'vai',
+            'deviceId'         => $did,
+            'deviceSerial'     => $cam,
+            'deviceName'       => $cam,
+            'alertLevel'       => (string) ($r['alertLevel'] ?? ''),
+            'personId'         => (string) ($r['personId'] ?? ''),
+            'personName'       => (string) (($r['personEnName'] ?? '') ?: ($r['personCnName'] ?? '')),
+            'similarity'       => $conf !== null ? (string) $conf : (string) ($r['similarity'] ?? ''),
+            'triggerTime'      => (string) ($r['triggerTime'] ?? date('Y-m-d H:i:s')),
+            'bkImageUrl'       => $bk !== '' ? self::imageUrl($this->config, $bk) : '',
+            'triggerImgUrl'    => $trg !== '' ? self::imageUrl($this->config, $trg) : ($bk !== '' ? self::imageUrl($this->config, $bk) : ''),
+            'detect'           => is_array($r['detect'] ?? null) ? $r['detect'] : null,
+            'vai'              => ['sceneTemplateId' => (string) ($r['sceneTemplateId'] ?? ''), 'confidence' => $conf,
+                                   'pushResult' => (string) ($r['pushResult'] ?? '')],
+        ];
+    }
+
+    /**
+     * Kian Joo scene templates (cached): Settings vai_scene_templates (ids, comma-separated)
+     * or every template whose name contains "kianjoo"; plus the VAI device list (did → name).
+     * @return array{0: array<string, array{name:string, algo:string}>, 1: array<string,string>}
+     */
+    private function meta(SenseApi $api, array &$st): array
+    {
+        $m = $st['meta'] ?? [];
+        if (!empty($m['at']) && time() - (int) $m['at'] < self::META_TTL && !empty($m['templates'])) {
+            return [$m['templates'], $m['devices'] ?? []];
+        }
+        $want = array_filter(array_map('trim', explode(',', (string) ($this->config['vai_events']['templates'] ?? ''))));
+        $tpls = [];
+        $r = $api->sceneTemplates();
+        foreach ((array) ($r['data']['list'] ?? $r['data']['records'] ?? (is_array($r['data'] ?? null) && array_is_list($r['data']) ? $r['data'] : [])) as $t) {
+            if (!is_array($t) || empty($t['sceneTemplateId'])) {
+                continue;
+            }
+            $id = (string) $t['sceneTemplateId'];
+            $nm = (string) (($t['sceneTemplateNameEn'] ?? '') ?: ($t['sceneTemplateName'] ?? $id));
+            if ($want ? in_array($id, $want, true) : (stripos($nm, 'kianjoo') !== false || stripos($nm, 'kian joo') !== false)) {
+                $tpls[$id] = ['name' => $nm, 'algo' => (string) ($t['algoId'] ?? '')];
+            }
+        }
+        $devs = [];
+        $d = $api->listDevices(1, 100);
+        foreach ((array) ($d['data']['list'] ?? $d['data']['records'] ?? (is_array($d['data'] ?? null) && array_is_list($d['data']) ? $d['data'] : [])) as $x) {
+            if (is_array($x) && !empty($x['did'])) {
+                $devs[(string) $x['did']] = (string) (($x['deviceName'] ?? '') ?: ($x['name'] ?? '') ?: ($x['deviceSerial'] ?? ''));
+            }
+        }
+        if ($tpls) {
+            $st['meta'] = ['at' => time(), 'templates' => $tpls, 'devices' => $devs];
+        }
+        return [$tpls, $devs];
+    }
+
+    // ── images ───────────────────────────────────────────────
+
+    public static function sign(array $config, string $key): string
+    {
+        return substr(hash_hmac('sha256', 'vai-img:' . $key, (string) ($config['auth']['ingest_token'] ?? 'kj')), 0, 32);
+    }
+
+    /** Site-relative signed URL for a VAI image key. */
+    public static function imageUrl(array $config, string $key): string
+    {
+        return '/api/vai/image?k=' . rawurlencode($key) . '&s=' . self::sign($config, $key);
+    }
+
+    /** JPEG bytes for a key (cache, else download from VAI). Null when unavailable. */
+    public static function image(array $config, string $storageDir, string $key): ?string
+    {
+        $dir = rtrim($storageDir, '/') . '/' . self::IMG_DIR;
+        $f   = $dir . '/' . sha1($key) . '.jpg';
+        if (is_file($f) && filesize($f) > 0) {
+            return (string) file_get_contents($f);
+        }
+        if (!self::enabled($config) && empty($config['vai_tmone']['password'])) {
+            return null;
+        }
+        $bytes = self::api($config, $storageDir)->downloadImage($key);
+        if ($bytes === null || $bytes === '') {
+            return null;
+        }
+        if (!is_dir($dir)) {
+            @mkdir($dir, 0775, true);
+        }
+        @file_put_contents($f . '.tmp', $bytes);
+        @rename($f . '.tmp', $f);
+        return $bytes;
+    }
+
+    /** Drop cached images older than IMG_KEEP (cheap; at most every hour). */
+    private static function sweepImages(string $storageDir): void
+    {
+        $dir = rtrim($storageDir, '/') . '/' . self::IMG_DIR;
+        $mark = $dir . '/.swept';
+        if (!is_dir($dir) || (is_file($mark) && time() - (int) filemtime($mark) < 3600)) {
+            return;
+        }
+        @touch($mark);
+        foreach ((array) glob($dir . '/*.jpg') as $f) {
+            if (is_string($f) && time() - (int) @filemtime($f) > self::IMG_KEEP) {
+                @unlink($f);
+            }
+        }
+    }
+
+    // ── state ────────────────────────────────────────────────
+
+    public static function state(string $storageDir): array
+    {
+        $f = rtrim($storageDir, '/') . '/' . self::STATE;
+        return is_file($f) ? (json_decode((string) file_get_contents($f), true) ?: []) : [];
+    }
+
+    private static function saveState(string $storageDir, array $st): void
+    {
+        @file_put_contents(rtrim($storageDir, '/') . '/' . self::STATE, json_encode($st, JSON_UNESCAPED_SLASHES), LOCK_EX);
+    }
+}

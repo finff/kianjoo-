@@ -395,6 +395,29 @@ final class SenseApi
         }
     }
 
+    /**
+     * Vision AI (Studio v3) event search — what VAI's own Search Center → Event Search uses:
+     * EVENTHANDLER /realTime/eventSearch {current, size (≥ 10), sceneTemplateId, startDate,
+     * endDate ('Ymd_H:i:s'), cameraIds[], exportNum, marker} → data {eventRecords[], total,
+     * page_limit, page_offset, marker}. Newest first.
+     */
+    public function eventSearch(array $body, string $deptId = '0'): array
+    {
+        $body['size'] = max(10, (int) ($body['size'] ?? 10));
+        $this->extraHeaders = ['Baggage-deptId: ' . $deptId];
+        try {
+            return $this->call('POST', '/EVENTHANDLER/realTime/eventSearch', $body);
+        } finally {
+            $this->extraHeaders = [];
+        }
+    }
+
+    /** Vision AI scene templates (Deployment): SCENETEMPLATE /template/pageList. */
+    public function sceneTemplates(int $current = 1, int $size = 100): array
+    {
+        return $this->call('POST', '/SCENETEMPLATE/template/pageList', ['current' => $current, 'size' => $size]);
+    }
+
     /** Extra request headers for the next call() only (eventHistory department scope). */
     private array $extraHeaders = [];
 
