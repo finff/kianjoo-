@@ -70,6 +70,10 @@
     if (typeof document === 'undefined' || document.querySelector('link[data-kjc-css]')) return;
     var s = document.querySelector('script[src*="pages/cameras.js"]');
     var q = s ? (String(s.getAttribute('src')).split('?')[1] || '') : '';
+    // The script's ?v= only changes with cameras.js — add the build stamp so a CSS-only
+    // deploy also reaches browsers (same fix as the Attendance page).
+    var b = (window.TMNS && window.TMNS.build) ? 'b=' + encodeURIComponent(String(window.TMNS.build).slice(0, 12)) : '';
+    q = [q, b].filter(Boolean).join('&');
     var l = document.createElement('link');
     l.rel = 'stylesheet';
     l.href = 'assets/css/pages/cameras.css' + (q ? '?' + q : '');
