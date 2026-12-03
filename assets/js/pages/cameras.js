@@ -297,6 +297,13 @@
     if (a && a.state && !a.state.demo) pool = pool.filter(function (c) { return c.stream || c.serial; });
     return pool;
   }
+  // A face match of an enrolled employee is attendance, not an alert: it never turns a
+  // camera "Open alert" red. Strangers / blacklist and every other module still do.
+  function routineFace(st, e) {
+    if (!e || e.mod !== 'face' || !e.personId) return false;
+    var prof = (st.people && st.people.profiles) || {};
+    return Object.prototype.hasOwnProperty.call(prof, e.personId);
+  }
   function camModel(a, c) {
     var st = (a && a.state) || {};
     var stream = c.stream || '';
@@ -316,7 +323,7 @@
     try { nob = online && !!stream && a.notOnBridge(stream); } catch (e) { nob = false; }
     return {
       key: key, stream: stream, id: c.id || u, name: c.name || u, zone: zone, online: online, vsrc: vsrc, still: still,
-      img: c.still ? null : (c.img || null), rtsp: low(c.rtsp), count: count, open: evs.filter(function (e) { return e.status === 'open'; }).length,
+      img: c.still ? null : (c.img || null), rtsp: low(c.rtsp), count: count, open: evs.filter(function (e) { return e.status === 'open' && !routineFace(st, e); }).length,
       last: last, notOnBridge: nob, serial: c.serial || '', direct: !!c.direct
     };
   }
