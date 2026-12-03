@@ -232,7 +232,12 @@
 .att-ot-none { display: inline-flex; align-items: center; gap: 4px; font-size: var(--kj-fs-2xs); color: var(--kj-warn); cursor: help; }
 .att-ot-none .kj-ico { width: 13px; height: 13px; }
 .att-ot-list .kj-list-item { width: 100%; text-align: left; }
-.att-ot-sum { margin-left: auto; color: var(--kj-orange); font-weight: var(--kj-fw-bold); white-space: nowrap; }
+/* The row's name / details are <span>s inside a <button>: stack them as two lines and let
+   long names truncate, so they never run into each other or under the hours. */
+.att-ot-list .kj-list-item > :first-child { flex: none; }
+.att-ot-list .kj-list-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow: hidden; }
+.att-ot-list .kj-list-title, .att-ot-list .kj-list-sub { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.att-ot-sum { flex: none; margin-left: auto; padding-left: var(--kj-s-2); color: var(--kj-orange); font-weight: var(--kj-fw-bold); font-size: var(--kj-fs-sm); white-space: nowrap; }
 .att-ot-empty { display: flex; align-items: center; gap: 6px; }
 .att-ot-page { display: flex; flex-direction: column; gap: var(--kj-s-4); }
 .att-ot-rule { padding: var(--kj-s-4); border-left: 4px solid var(--kj-orange); }
