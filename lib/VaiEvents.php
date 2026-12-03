@@ -269,9 +269,11 @@ final class VaiEvents
             }
             $id = (string) $t['sceneTemplateId'];
             $nm = (string) (($t['sceneTemplateNameEn'] ?? '') ?: ($t['sceneTemplateName'] ?? $id));
-            // Default: Kian Joo's own templates plus the stock "Face Recognition" one (attendance).
+            // Default: Kian Joo's own templates plus the stock ones deployed on its cameras
+            // (Face Recognition → attendance, PPE Compliance, Smoke/Fire Detection).
             if ($want ? in_array($id, $want, true)
-                : (stripos($nm, 'kianjoo') !== false || stripos($nm, 'kian joo') !== false || strcasecmp(trim($nm), 'Face Recognition') === 0)) {
+                : (stripos($nm, 'kianjoo') !== false || stripos($nm, 'kian joo') !== false
+                   || in_array(strtolower(trim($nm)), ['face recognition', 'ppe compliance', 'smoke/fire detection'], true))) {
                 $tpls[$id] = ['name' => $nm, 'algo' => (string) ($t['algoId'] ?? '')];
             }
         }
