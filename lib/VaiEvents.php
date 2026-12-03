@@ -201,6 +201,71 @@ final class VaiEvents
         }
     }
 
+    /**
+     * Add VAI body attributes to VAI events stored before attributes were kept (decoded_json
+     * empty): re-read eventSearch over the last $hours, write decoded_json + event_attributes
+     * like an ingest, then let the PPE check re-run (ppe_cursor reset). Read-only on VAI.
+     * @return array{updated:int, seen:int, error:string}
+     */
+    public function backfillAttributes(int $hours = 24): array
+    {
+        require_once __DIR__ . '/Attributes.php';
+        $out = ['updated' => 0, 'seen' => 0, 'error' => ''];
+        $st  = self::state($this->storageDir);
+        $api = self::api($this->config, $this->storageDir);
+        [$templates, $devices] = $this->meta($api, $st);
+        if ($api->loginBlocked()) {
+            $out['error'] = 'Vision AI login failed';
+            return $out;
+        }
+        $now  = time();
+        $from = $now - max(1, min(168, $hours)) * 3600;
+        $find = $this->pdo->prepare("SELECT id, decoded_json FROM events WHERE uuid = :u AND msg_source = 'vai' LIMIT 1");
+        $upd  = $this->pdo->prepare('UPDATE events SET decoded_json = :j WHERE id = :id');
+        $ins  = $this->pdo->prepare('INSERT INTO event_attributes (event_id, attr_key, feature_name, category, value, value_name, conf)
+                                     VALUES (:event_id, :attr_key, :feature_name, :category, :value, :value_name, :conf)');
+        foreach ($templates as $tid => $tpl) {
+            for ($page = 1; $page <= 40; $page++) {
+                $res = $api->eventSearch(['current' => $page, 'size' => self::PAGE, 'sceneTemplateId' => (string) $tid,
+                    'startDate' => date('Ymd_H:i:s', $from), 'endDate' => date('Ymd_H:i:s', $now),
+                    'cameraIds' => array_keys($devices), 'exportNum' => 0, 'marker' => '']);
+                $recs = (array) (($res['data'] ?? [])['eventRecords'] ?? []);
+                if (empty($res['ok']) || !$recs) {
+                    break;
+                }
+                foreach ($recs as $r) {
+                    if (!is_array($r) || empty($r['attributes']) || ($r['eventId'] ?? '') === '') {
+                        continue;
+                    }
+                    $out['seen']++;
+                    $find->execute(['u' => (string) $r['eventId']]);
+                    $ev = $find->fetch();
+                    if (!$ev || (json_decode((string) ($ev['decoded_json'] ?? ''), true) ?: [])) {
+                        continue;   // not stored, or already has attributes
+                    }
+                    $dec = Attributes::decodeAll(array_map(static fn ($a) => ['key' => (string) ($a['key'] ?? ''), 'value' => (string) ($a['value'] ?? ''),
+                        'conf' => (string) ($a['conf'] ?? '')], array_filter((array) $r['attributes'], 'is_array')));
+                    if (!$dec['map']) {
+                        continue;
+                    }
+                    $upd->execute(['j' => json_encode($dec['map'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), 'id' => $ev['id']]);
+                    foreach ($dec['list'] as $a) {
+                        $ins->execute(['event_id' => $ev['id'], 'attr_key' => $a['key'], 'feature_name' => $a['feature'], 'category' => $a['category'],
+                                       'value' => $a['value'], 'value_name' => $a['value_name'], 'conf' => $a['conf']]);
+                    }
+                    $out['updated']++;
+                }
+                if (count($recs) < self::PAGE) {
+                    break;
+                }
+            }
+        }
+        if ($out['updated'] > 0) {
+            @unlink($this->storageDir . '/ppe_cursor.json');   // PPE checks re-run over the recent window
+        }
+        return $out;
+    }
+
     /** SenseStudio-shaped payload for EventStore::store(). */
     private function payload(array $r, array $tpl, array $devices): array
     {
