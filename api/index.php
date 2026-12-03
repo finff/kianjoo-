@@ -1988,6 +1988,10 @@ try {
                     $out[$k] = trim((string) $in[$k]);
                 }
             }
+            // AI detection checks master switch (Claude::send gate).
+            if (array_key_exists('ai_detection', $in)) {
+                $out['ai_detection'] = filter_var($in['ai_detection'], FILTER_VALIDATE_BOOLEAN);
+            }
             // Detection source: 'sense' (SenseStudio via ngrok pushes) | 'vai' (Vision AI only).
             if (isset($in['detect_source']) && in_array($in['detect_source'], ['sense', 'vai'], true)) {
                 $out['detect_source'] = $in['detect_source'];
@@ -2282,6 +2286,7 @@ try {
             })(),
             'image_base'      => $config['images']['base'] ?? '',
             'detect_source'   => $config['detection']['source'] ?? 'sense',
+            'ai_detection'    => (bool) ($config['ai']['detection'] ?? true),
             'sense_ignored'   => (object) (json_decode((string) @file_get_contents(APP_ROOT . '/storage/sense_ignored.json'), true) ?: []),
             'relay_base'      => $config['dashboard_relay']['base'] ?? '',
             'relay_user'      => $config['dashboard_relay']['user'] ?? '',

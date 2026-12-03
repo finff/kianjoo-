@@ -992,7 +992,16 @@
       body: '<div class="kjs-seg" role="radiogroup" aria-label="AI source">' +
         '<button type="button" role="radio" aria-checked="' + (src === 'claude') + '" class="kjs-seg-btn' + (src === 'claude' ? ' is-on' : '') + '" data-kjs-act="ai-src" data-arg="claude">' + ico('sparkles') + '<span>On</span></button>' +
         '<button type="button" role="radio" aria-checked="' + (src === 'off') + '" class="kjs-seg-btn' + (src === 'off' ? ' is-on is-off-on' : '') + '" data-kjs-act="ai-src" data-arg="off">' + ico('power') + '<span>Off</span></button></div>' +
-        '<div class="kjs-muted">The AI API key lives only in the server <span class="kjs-mono">.env</span> — it is never sent to the browser or stored from this page.</div>' });
+        '<div class="kjs-muted">The AI API key lives only in the server <span class="kjs-mono">.env</span> — it is never sent to the browser or stored from this page.</div>' +
+        (function () {
+          var det = st.ai_detection !== false;
+          return '<div class="kjs-rows">' + row('scan-eye', 'AI detection checks',
+            det ? 'On — detections and camera frames can be checked by the AI (forklift PPE, cleaning, PPE per camera, custom detection, camera monitors).'
+                : 'Off — no detection is sent to the AI; detections come from Vision AI only. The assistant and reports still work.',
+            '<div class="kjs-seg" role="radiogroup" aria-label="AI detection checks">' +
+              '<button type="button" role="radio" aria-checked="' + det + '" class="kjs-seg-btn' + (det ? ' is-on' : '') + '" data-kjs-act="ai-det" data-arg="on">' + ico('scan-eye') + '<span>On</span></button>' +
+              '<button type="button" role="radio" aria-checked="' + !det + '" class="kjs-seg-btn' + (!det ? ' is-on is-off-on' : '') + '" data-kjs-act="ai-det" data-arg="off">' + ico('power') + '<span>Off</span></button></div>') + '</div>';
+        })() });
     var routes = md && md.routes ? Object.keys(md.routes).map(function (k) { var r = md.routes[k] || {};
       return '<tr><td><span class="kjs-cell-name">' + esc(k) + '</span></td><td class="kjs-mono">' + esc(aiModel(r.model) || '—') + '</td><td class="kj-num">' + esc(r.max_tokens || '—') + '</td><td>' + chip(r.effort || '—', r.effort === 'high' ? 'purple' : (r.effort === 'medium' ? 'info' : '')) + '</td><td class="kj-num">' + esc(r.timeout_s ? r.timeout_s + ' s' : '—') + '</td></tr>'; }).join('') : '';
     var routing = card({ icon: 'cpu', title: 'Model routing', sub: 'Callers name a use case, never a model.',
@@ -1629,6 +1638,14 @@
       if (v === cur) return;
       var go = function () { post('/settings', { ai_source: v }).then(function () { toast(v === 'off' ? 'AI switched off' : 'AI switched on'); if (S.data.settings) S.data.settings.ai_source = v; paintSection(); var a = A(); if (a) a.loadApp(); }, function (e) { toast(e.message, 'danger'); }); };
       if (v === 'off') confirmDo({ title: 'Switch AI off?', text: 'The assistant, AI reports, forecast narration and review remarks stop. The PPE-forklift pipeline keeps its own .env switch.', confirm: 'Switch off', tone: 'warn', icon: 'power' }, go); else go();
+    },
+    'ai-det': function (el) {
+      var on = el.getAttribute('data-arg') === 'on', cur = !(S.data.settings && S.data.settings.ai_detection === false);
+      if (on === cur) return;
+      post('/settings', { ai_detection: on }).then(function () {
+        toast(on ? 'AI detection checks on' : 'AI detection checks off');
+        if (S.data.settings) S.data.settings.ai_detection = on; paintSection();
+      }, function (e) { toast(e.message, 'danger'); });
     },
     pipe: function (el) {
       var dry = el.getAttribute('data-arg') === 'dry';

@@ -274,6 +274,13 @@ if (($config['vai']['ca_file'] ?? '') === ''
 // source: 'claude' (default) or 'off'. Legacy values 'weststar' / 'anthropic'
 // saved by the old Settings page resolve to 'claude'.
 $config['ai']['source'] = (($app['ai_source'] ?? Env::get('AI_SOURCE', 'claude')) === 'off') ? 'off' : 'claude';
+// AI detection checks (Settings → AI): master switch for every detection feature that sends
+// frames / detections to the AI (forklift PPE, cleaning, PPE per camera, custom detection,
+// camera monitors, PPE-forklift pipeline). Enforced in Claude::send(). Assistant/reports unaffected.
+$config['ai']['detection'] = !in_array($app['ai_detection'] ?? Env::get('AI_DETECTION', '1'), [false, 0, '0', 'false', 'off'], true);
+if (!defined('KJ_AI_DETECTION')) {
+    define('KJ_AI_DETECTION', $config['ai']['detection']);
+}
 // Server-side only — never exposed to the browser.
 $config['ai']['claude_key'] = (string) (Env::get('CLAUDE_API_KEY', '') ?: Env::get('ANTHROPIC_API_KEY', '') ?: ($app['anthropic_key'] ?? ''));
 // Second key for the alert-detection review (lib/ForkliftAlert.php); falls back to the main key.

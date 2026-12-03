@@ -194,8 +194,23 @@ final class Claude
      *
      * @return array{ok:bool, status:int, json?:array, model?:string, usage?:array, stop_reason?:string, content?:array, error?:string}
      */
+    /** Use cases that are detection checks (vision on camera frames / detections). */
+    public const DETECTION_USES = ['vision_review', 'monitor_gate', 'monitor_fitness', 'custom_detect', 'custom_detect_fast'];
+
+    /** Settings → AI: "AI detection checks" (config.php defines KJ_AI_DETECTION). Off = no detection call reaches the AI. */
+    public static function detectionEnabled(): bool
+    {
+        return !defined('KJ_AI_DETECTION') || KJ_AI_DETECTION;
+    }
+
     public function send(string $useCase, array $body, array $opts = []): array
     {
+        // Master switch: every detection feature (forklift PPE, cleaning, PPE per camera,
+        // custom detection, camera monitors, the PPE-forklift pipeline) calls through here.
+        if (in_array($useCase, self::DETECTION_USES, true) && !self::detectionEnabled()) {
+            return ['ok' => false, 'status' => 0, 'disabled' => true,
+                    'error' => 'AI detection checks are switched off (Settings → AI).'];
+        }
         if (!$this->ready()) {
             return ['ok' => false, 'status' => 0, 'error' => 'The AI is not configured (API key missing in .env).'];
         }

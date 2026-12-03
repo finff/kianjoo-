@@ -81,7 +81,7 @@ final class PpeForkliftPipeline
         $stats = ['scanned' => 0, 'reviewed' => 0, 'violations' => 0, 'tickets_opened' => 0, 'tickets_extended' => 0,
                   'skipped_confirmed' => 0, 'rate_limited' => 0, 'skipped_zone' => 0, 'skipped_stale' => 0,
                   'no_image' => 0, 'errors' => 0, 'queued_review' => 0, 'cursor' => null, 'locked' => false, 'breaches_updated' => 0];
-        if (!$this->opt['enabled']) {
+        if (!$this->opt['enabled'] || !Claude::detectionEnabled()) {
             // The SLA breach sweep (+ breach e-mails) still runs from this cron path.
             if (empty($o['dry_run'])) {
                 try {
