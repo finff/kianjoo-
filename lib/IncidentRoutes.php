@@ -78,7 +78,9 @@ if (!AiSchema::$groupsReady) {
 }
 $sub = (string) ($seg[1] ?? '');
 if ($sub === 'count') {
-    Response::ok(['pending' => $rq->pendingCount(), 'enabled' => $rq->enabled()]);
+    Response::ok(['pending' => $rq->pendingCount(), 'enabled' => $rq->enabled(),
+                  // Settings → AI detection checks: off → the UI hides an empty review queue.
+                  'ai_detection' => !defined('KJ_AI_DETECTION') || KJ_AI_DETECTION]);
 }
 if ($sub === 'queue') {
     $status = ($_GET['status'] ?? 'pending') === 'decided' ? 'decided' : 'pending';

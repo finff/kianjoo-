@@ -408,8 +408,13 @@
   }
 
   /* ── frame + section render ─────────────────────────────────────────── */
+  /** Settings → AI → "AI detection checks" (master switch). Unknown until settings load → on. */
+  function aiDetOn() { return !(S.data && S.data.settings && S.data.settings.ai_detection === false); }
   function railHtml() {
     var vis = P.visibleSubs('settings').map(function (s) { return s.key; });
+    // AI detection checks off (Settings → AI): hide the AI detection features (custom detection
+    // + its built-in AI checks). Switching AI detection back on brings them back.
+    if (!aiDetOn()) vis = vis.filter(function (k) { return k !== 'custom'; });
     return '<nav class="kj-card kjs-rail" aria-label="Settings sections">' + SECTIONS.filter(function (s) { return vis.indexOf(s.key) >= 0; }).map(function (s) {
       var on = s.key === S.sec;
       return '<button type="button" class="kjs-rail-item' + (on ? ' is-active' : '') + '" data-kj-nav="settings/' + s.key + '"' + (on ? ' aria-current="page"' : '') + '>' +
@@ -431,6 +436,13 @@
     try { html = r(m); } catch (e) { html = '<div class="kjs-sec">' + P.h.emptyState({ icon: 'bug', title: 'This section failed to render', text: String(e && e.message || e) }) + '</div>'; }
     main.innerHTML = html + (SECTION_NS[S.sec] ? savebar(S.sec) : '');
     updateSavebar();
+    // The rail can change once settings load (AI detection off hides "Custom detection").
+    var rail = S.el.querySelector('.kjs-rail');
+    if (rail) {
+      var tmp = document.createElement('div');
+      tmp.innerHTML = railHtml();
+      if (tmp.firstChild && rail.outerHTML !== tmp.firstChild.outerHTML) rail.parentNode.replaceChild(tmp.firstChild, rail);
+    }
   }
   function refresh(force) {
     var sec = S.sec;
@@ -966,6 +978,7 @@
       actions: filt + btn('cd-runs-refresh', 'Refresh', 'refresh-cw', 'kj-btn-secondary kj-btn-sm'), body: body });
   }
   RENDER.custom = function (m) {
+    if (!aiDetOn()) return sec(m, '', '<div class="kjs-card"><div class="kjs-muted">AI detection checks are switched off, so custom detection and the built-in AI checks are hidden. Turn them back on in Settings → AI → AI detection checks.</div></div>');
     var d = cdD(), bi = builtInChecks();
     if (!d) return sec(m, '', bi + (S.err.cd ? errBox('cd', 'custom detections') : '<div class="kjs-card">' + skel(5) + '</div>'));
     return sec(m, btn('cd-new', 'Add detection', 'plus', 'kj-btn-primary'), bi + cdUsageCard() + cdTestCard() + cdCasesCard() + cdRunsCard());
@@ -1025,7 +1038,7 @@
       body: th ? '<div class="kjs-form">' + field('Face match — minimum similarity %', inp('th', 'face', String(t.face_min_similarity), { type: 'number', min: 0, max: 100, step: 0.5 }), 'Below this the match is stored as an unknown person. 0 = SenseStudio decides.') +
           field('PPE attribute — minimum confidence %', inp('th', 'ppe', String(t.ppe_min_conf), { type: 'number', min: 0, max: 100, step: 0.5 }), 'Lower-confidence helmet / vest / glove attributes count as "not reported". 0 = off.') + '</div>'
         : (S.err.th ? '<div class="kjs-msg is-err">' + esc(S.err.th) + '</div>' : skel(2)) });
-    return sec(m, src === 'off' ? chip('AI off', 'danger', true) : chip('AI active', 'success', true), monCard() + srcCard + cron + pipe + '<div class="kjs-grid-2">' + routing + thCard + '</div>');
+    return sec(m, src === 'off' ? chip('AI off', 'danger', true) : chip('AI active', 'success', true), (aiDetOn() ? monCard() : '') + srcCard + cron + pipe + '<div class="kjs-grid-2">' + routing + thCard + '</div>');
   };
 
   /* ── Tickets & SLA ───────────────────────────────────────────────────── */
@@ -2090,7 +2103,7 @@
       (gone ? '<div>' + chip('Camera no longer exists', 'danger') + '</div>' : '') + '</td>' +
       '<td>' + (gone ? '' : sw('ppe-on', on, key, 'PPE compliance on ' + label)) + '</td>' +
       '<td><div class="kjs-opts kjs-bi-items">' + items + '</div></td>' +
-      '<td>' + (gone ? btn('ppe-remove', 'Remove', 'trash-2', 'kj-btn-ghost kj-btn-sm', key) : sw('ppe-ai', !!r.ai, key, 'AI check on ' + label, !on)) + '</td></tr>';
+      '<td>' + (gone ? btn('ppe-remove', 'Remove', 'trash-2', 'kj-btn-ghost kj-btn-sm', key) : (aiDetOn() ? sw('ppe-ai', !!r.ai, key, 'AI check on ' + label, !on) : '')) + '</td></tr>';
   }
   function ppeCard() {
     var st = S.data.settings || {}, cams = ppeCams(), rows = [], seen = {};
@@ -2102,7 +2115,7 @@
     Object.keys(cams).forEach(function (k) { if (!seen[k]) rows.push(ppeRow(k, k.toUpperCase(), '', cams[k], true)); });
     var onN = Object.keys(cams).filter(function (k) { return seen[k] && cams[k] && cams[k].on && (cams[k].items || []).length; }).length;
     var aiN = Object.keys(cams).filter(function (k) { return seen[k] && cams[k] && cams[k].on && cams[k].ai; }).length;
-    var table = rows.length ? '<div class="kj-table-wrap"><table class="kj-table kjs-table kjs-bi-table"><thead><tr><th>Camera</th><th>On</th><th>Required PPE</th><th>AI check</th></tr></thead><tbody>' + rows.join('') + '</tbody></table></div>'
+    var table = rows.length ? '<div class="kj-table-wrap"><table class="kj-table kjs-table kjs-bi-table"><thead><tr><th>Camera</th><th>On</th><th>Required PPE</th><th>' + (aiDetOn() ? 'AI check' : '') + '</th></tr></thead><tbody>' + rows.join('') + '</tbody></table></div>'
       : P.h.emptyState({ icon: 'video-off', title: 'No cameras yet', text: 'Cameras appear here once the SenseStudio fleet, a live source or a detection push names them.' });
     // Older rules keyed by location (Detections → PPE area rules). A location no camera maps to any more is stale.
     var rules = st.ppe_rules || {}, locs = st.poc_locations || [];
@@ -2114,9 +2127,9 @@
     return card({ icon: 'hard-hat', tone: onN ? 'success' : '', title: 'PPE compliance (per camera)',
       sub: onN ? onN + ' camera' + (onN === 1 ? '' : 's') + ' checked' + (aiN ? ' · ' + aiN + ' with AI check' : '') : 'Off — switch a camera on to start counting PPE checks',
       body: '<div class="kjs-muted">Each person detection from a switched-on camera is checked for the selected items from SenseStudio\'s body / face attributes (helmet, reflective vest = 1, gloves …) and counted on Detections → PPE. ' +
-          'AI check: when SenseStudio sends no PPE attribute for the required items, the AI judges the detection image instead (at most one check per camera per interval).</div>' +
+          (aiDetOn() ? 'AI check: when SenseStudio sends no PPE attribute for the required items, the AI judges the detection image instead (at most one check per camera per interval).' : '') + '</div>' +
         table + (area ? '<div class="kjs-rows">' + area + '</div>' : '') +
-        '<div class="kjs-form">' + field('At most one AI check per camera every (s)', biNum('ppe', 'ppe_ai_rate', String(n0(st.ppe_ai_rate) || 300), '300', { min: 30, max: 86400, step: 10 }), 'Saved when you leave the field. Uses the Forklift PPE check\'s AI key.') + '</div>' });
+        (aiDetOn() ? '<div class="kjs-form">' + field('At most one AI check per camera every (s)', biNum('ppe', 'ppe_ai_rate', String(n0(st.ppe_ai_rate) || 300), '300', { min: 30, max: 86400, step: 10 }), 'Saved when you leave the field. Uses the Forklift PPE check\'s AI key.') + '</div>' : '') });
   }
   var BI = { fka: function () { return aiCamCard('fka'); }, cla: function () { return aiCamCard('cla'); }, ppe: ppeCard };
   function builtInChecks() {
