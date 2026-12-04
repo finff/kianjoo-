@@ -36,11 +36,74 @@ final class VaiEvents
     private const OVERLAP    = 120;     // s re-read before the cursor (late-arriving records)
     private const FIRST_BACK = 3600;    // first run: look back this far
     private const META_TTL   = 3600;    // template / device list cache
+    private const VERIFY_MAX  = 20;     // forklift AI checks per run (cost / time guard)
+    private const VERIFY_WAIT = 1200;   // s: a forklift detection not checkable for this long is stored unverified
     public const  IMG_DIR    = 'vai_img';
     public const  IMG_KEEP   = 3 * 86400;
 
     /** @var array<string, array{id:string, name:string}> VAI person uid → employee */
     private array $vaiPeople = [];
+    /** Forklift AI checks left in this run. */
+    private int $verifyLeft = 0;
+
+    /** A VAI scene template whose detections are forklift use cases (KianJooForklist / forklift algo). */
+    public static function isForkliftTpl(array $tpl): bool
+    {
+        return (bool) preg_match('/fork.?li(ft|st)/i', ($tpl['name'] ?? '') . ' ' . ($tpl['algo'] ?? ''));
+    }
+
+    /**
+     * Ask the AI whether the detected person is on / operating a forklift.
+     * Crops around VAI's detection box (wide enough to show the vehicle) and sends that.
+     * @return array{ok:bool, confidence:?float, reason:string, model?:string}|null  null = not checked now (retry)
+     */
+    private function verifyForklift(SenseApi $api, array $r): ?array
+    {
+        if ($this->verifyLeft <= 0) {
+            return null;
+        }
+        require_once __DIR__ . '/Claude.php';
+        require_once __DIR__ . '/ImageTool.php';
+        $claude = Claude::fromConfig($this->config);
+        if (!$claude->ready()) {
+            return null;
+        }
+        $key = (string) ($r['bkImageUrl'] ?? '');
+        $raw = $key !== '' ? self::image($this->config, $this->storageDir, $key) : null;
+        if ($raw === null) {
+            return null;
+        }
+        $this->verifyLeft--;
+        $img = is_array($r['detect'] ?? null) ? ImageTool::cropBox($raw, $r['detect']) : null;
+        $img ??= ImageTool::forVision($raw, 'image/jpeg', 1024);
+        $schema = ['type' => 'object', 'additionalProperties' => false,
+            'required' => ['person_on_forklift', 'forklift_visible', 'confidence', 'reason'],
+            'properties' => [
+                'person_on_forklift' => ['type' => 'boolean'],
+                'forklift_visible'   => ['type' => 'boolean'],
+                'confidence'         => ['type' => 'number'],
+                'reason'             => ['type' => 'string'],
+            ]];
+        $system = 'You verify forklift safety detections from factory CCTV. A camera rule flagged the person near the '
+            . 'centre of this image. Answer only from what is visible. person_on_forklift = true only when that person '
+            . 'is riding, seated on, standing on, or driving/operating a forklift (counterbalance, reach truck, '
+            . 'pallet stacker with operator platform). Someone walking past, standing beside, pushing a hand pallet '
+            . 'jack, or carrying goods is false. confidence 0-1. reason: one short sentence.';
+        $res = $claude->json('forklift_verify', $system, [['role' => 'user', 'content' => [
+            Claude::imageBlock($img['bytes'], $img['mime']),
+            ['type' => 'text', 'text' => 'Is the flagged person on or operating a forklift?'],
+        ]]], $schema);
+        if (empty($res['ok']) || !is_array($res['data'] ?? null)) {
+            error_log('[vai events] forklift verify ' . ($r['eventId'] ?? '') . ': ' . ($res['error'] ?? 'no verdict'));
+            return null;   // transient (busy / timeout): retried next run, stored unverified after VERIFY_WAIT
+        }
+        $d    = $res['data'];
+        $conf = isset($d['confidence']) ? (float) $d['confidence'] : null;
+        $min  = (float) ($this->config['vai_events']['forklift_min_conf'] ?? 0.6);
+        return ['ok' => !empty($d['person_on_forklift']) && ($conf === null || $conf >= $min),
+                'confidence' => $conf, 'forklift_visible' => !empty($d['forklift_visible']),
+                'reason' => mb_substr((string) ($d['reason'] ?? ''), 0, 200), 'model' => (string) ($res['model'] ?? '')];
+    }
 
     public function __construct(private PDO $pdo, private array $config, private string $storageDir)
     {
@@ -123,6 +186,16 @@ final class VaiEvents
             }
             $now   = time();
             $budget = self::MAX_RUN;
+            // Forklift AI filter: on unless switched off (vai_forklift_ai), and the AI is usable.
+            $fkFilter = !empty($this->config['vai_events']['forklift_ai'])
+                && ($this->config['ai']['source'] ?? 'claude') !== 'off';
+            $this->verifyLeft = self::VERIFY_MAX;
+            $pendTs = null;
+            foreach ((array) ($st['fk_rejected'] ?? []) as $id => $at) {   // forget rejections after 3 days
+                if ($now - (int) $at > 3 * 86400) {
+                    unset($st['fk_rejected'][$id]);
+                }
+            }
             foreach ($templates as $tid => $tpl) {
                 $cur   = (int) ($st['cursor'][$tid] ?? 0);
                 $from  = $cur > 0 ? $cur - self::OVERLAP : $now - self::FIRST_BACK;
@@ -155,16 +228,39 @@ final class VaiEvents
                         $row['found']++;
                         $ts = strtotime((string) ($r['triggerTime'] ?? '')) ?: 0;
                         $maxTs = max($maxTs, $ts);
-                        if (isset($have[(string) $r['eventId']])) {
-                            $out['skipped']++;
+                        if (isset($have[(string) $r['eventId']]) || isset($st['fk_rejected'][(string) $r['eventId']])) {
+                            $out['skipped']++;   // stored already, or rejected by the forklift filter
                             continue;
                         }
                         $new++;
                         if ($dry) {
                             continue;
                         }
+                        // Forklift filter (AI): VAI's forklift rule flags anyone in the zone — keep
+                        // only people actually on / operating a forklift.
+                        $aiFk = null;
+                        if ($fkFilter && self::isForkliftTpl($tpl)) {
+                            $aiFk = $this->verifyForklift($api, $r);
+                            if ($aiFk === null) {
+                                if ($now - $ts < self::VERIFY_WAIT) {
+                                    $pendTs = $pendTs === null ? $ts : min($pendTs, $ts);   // retry next run
+                                    $out['ai_pending'] = ($out['ai_pending'] ?? 0) + 1;
+                                    continue;
+                                }
+                                $aiFk = ['ok' => true, 'unverified' => true, 'reason' => 'AI check unavailable — stored unverified'];
+                            } elseif (empty($aiFk['ok'])) {
+                                $st['fk_rejected'][(string) $r['eventId']] = $now;
+                                $out['ai_rejected'] = ($out['ai_rejected'] ?? 0) + 1;
+                                continue;
+                            } else {
+                                $out['ai_confirmed'] = ($out['ai_confirmed'] ?? 0) + 1;
+                            }
+                        }
                         try {
                             $p = $this->payload($r, $tpl, $devices);
+                            if ($aiFk !== null) {
+                                $p['vai']['aiForklift'] = $aiFk;   // kept in the raw payload (incident modal)
+                            }
                             $store->store($p, null, 'vai', $p['personId'] !== '' ? 'face' : 'body');
                             $row['stored']++;
                             $out['stored']++;
@@ -182,14 +278,22 @@ final class VaiEvents
                     }
                 }
                 if (!$dry && $maxTs > 0 && empty($row['error'])) {
-                    $st['cursor'][$tid] = min($maxTs, $now);
+                    // Never move past a forklift detection still waiting for its AI check.
+                    $st['cursor'][$tid] = $pendTs !== null ? min($maxTs, $now, $pendTs) : min($maxTs, $now);
                 }
+                $pendTs = null;
                 $out['templates'][] = $row;
             }
             $out['ok'] = !array_filter($out['templates'], static fn ($r) => !empty($r['error']));
             $st['last_ok']    = $out['ok'] ? $now : ($st['last_ok'] ?? 0);
             $st['last_error'] = $out['ok'] ? '' : implode('; ', array_map(static fn ($r) => $r['name'] . ': ' . ($r['error'] ?? ''), array_filter($out['templates'], static fn ($r) => !empty($r['error']))));
-            $st['last_stats'] = ['stored' => $out['stored'], 'seen' => $out['seen'], 'at' => date('Y-m-d H:i:s', $now)];
+            $st['last_stats'] = ['stored' => $out['stored'], 'seen' => $out['seen'], 'at' => date('Y-m-d H:i:s', $now),
+                                 'ai_confirmed' => $out['ai_confirmed'] ?? 0, 'ai_rejected' => $out['ai_rejected'] ?? 0, 'ai_pending' => $out['ai_pending'] ?? 0];
+            $st['fk_totals'] = [
+                'confirmed' => (int) (($st['fk_totals']['confirmed'] ?? 0) + ($out['ai_confirmed'] ?? 0)),
+                'rejected'  => (int) (($st['fk_totals']['rejected'] ?? 0) + ($out['ai_rejected'] ?? 0)),
+                'since'     => $st['fk_totals']['since'] ?? date('Y-m-d H:i:s', $now),
+            ];
             if (!$dry) {
                 self::saveState($this->storageDir, $st);
             }

@@ -197,6 +197,10 @@ if ($app) {
     // Seconds either side within which a face match on the same camera names the person on a
     // PPE / forklift detection (lib/VaiEvents.php linkPeople).
     $config['vai_events']['person_window'] = max(5, min(300, (int) ($app['vai_person_window'] ?? 30)));
+    // Forklift AI filter: keep a VAI forklift detection only when the AI confirms the person is on /
+    // operating a forklift (lib/VaiEvents.php). On by default; vai_forklift_ai = false turns it off.
+    $config['vai_events']['forklift_ai'] = !in_array($app['vai_forklift_ai'] ?? true, [false, 0, '0', 'false', 'off'], true);
+    $config['vai_events']['forklift_min_conf'] = max(0.3, min(0.95, (float) ($app['vai_forklift_min_conf'] ?? 0.6)));
     foreach (['vai_tm_base' => 'base', 'vai_tm_account' => 'account', 'vai_tm_password' => 'password'] as $k => $f) {
         if (!empty($app[$k])) {
             $config['vai_tmone'][$f] = $f === 'base' ? rtrim((string) $app[$k], '/') : (string) $app[$k];

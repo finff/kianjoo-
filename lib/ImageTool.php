@@ -84,6 +84,50 @@ final class ImageTool
      *
      * @return array{bytes:string, mime:string}
      */
+    /**
+     * JPEG crop around a detection box {left, top, width, height} (pixels of the source image),
+     * widened so the surroundings (e.g. the forklift under the person) stay in view; null when
+     * GD is missing or the box is unusable.
+     * @return array{bytes:string, mime:string}|null
+     */
+    public static function cropBox(string $bytes, array $box, float $grow = 2.2, int $maxEdge = 1024): ?array
+    {
+        if (!function_exists('imagecreatefromstring')) {
+            return null;
+        }
+        $im = @imagecreatefromstring($bytes);
+        if (!$im) {
+            return null;
+        }
+        $W = imagesx($im);
+        $H = imagesy($im);
+        $bw = (float) ($box['width'] ?? 0);
+        $bh = (float) ($box['height'] ?? 0);
+        if ($bw <= 0 || $bh <= 0) {
+            imagedestroy($im);
+            return null;
+        }
+        $cx = (float) ($box['left'] ?? 0) + $bw / 2;
+        $cy = (float) ($box['top'] ?? 0) + $bh / 2;
+        $cw = max(320, $bw * $grow);
+        $ch = max(320, $bh * ($grow * 0.8));
+        $x  = (int) max(0, min($W - 1, $cx - $cw / 2));
+        $y  = (int) max(0, min($H - 1, $cy - $ch / 2));
+        $w  = (int) max(1, min($W - $x, $cw));
+        $h  = (int) max(1, min($H - $y, $ch));
+        $crop = imagecrop($im, ['x' => $x, 'y' => $y, 'width' => $w, 'height' => $h]);
+        imagedestroy($im);
+        if (!$crop) {
+            return null;
+        }
+        $crop = self::fit($crop, $maxEdge);
+        ob_start();
+        imagejpeg($crop, null, 85);
+        $out = (string) ob_get_clean();
+        imagedestroy($crop);
+        return $out !== '' ? ['bytes' => $out, 'mime' => 'image/jpeg'] : null;
+    }
+
     public static function forVision(string $bytes, string $mime, int $maxEdge = 1568): array
     {
         if (!function_exists('imagecreatefromstring')) {
