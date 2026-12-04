@@ -46,6 +46,8 @@
       title: 'Floor Plans', sub: 'Factory floor plans with camera pins for movement playback.' },
     { key: 'ai', label: 'AI Engine', icon: 'sparkles',
       title: 'AI Engine', sub: 'The AI engine powers the assistant, reports and forecasts. Detections come from Vision AI.' },
+    { key: 'detect', label: 'Customise detection', icon: 'filter',
+      title: 'Customise detection', sub: 'Filter Vision AI detections per use case — forklift, PPE items — and set the confidence cut-offs.' },
     { key: 'custom', label: 'Custom detection', icon: 'scan-search',
       title: 'Custom detection', sub: 'Describe what to look for in plain words — the AI checks frames from the chosen cameras on a schedule.' },
     { key: 'tickets', label: 'Tickets & SLA', icon: 'ticket',
@@ -66,10 +68,10 @@
   /* data each section needs (loader keys below) and its draft namespaces (save bar) */
   var NEEDS = {
     general: ['settings', 'retention', 'users?'], cameras: ['settings', 'live'], floorplans: ['plans'],
-    ai: ['settings', 'mon', 'notify', 'models', 'th'], tickets: ['sla', 'notify', 'alerts', 'settings'], rules: ['alerts', 'notify', 'settings'], roles: ['roles'],
+    ai: ['settings', 'mon', 'notify', 'models'], detect: ['settings', 'th'], tickets: ['sla', 'notify', 'alerts', 'settings'], rules: ['alerts', 'notify', 'settings'], roles: ['roles'],
     users: ['users', 'links', 'roles', 'types'], integrations: ['int', 'notify', 'mail'], attendance: ['settings'], custom: ['settings', 'cd', 'cdruns']
   };
-  var SECTION_NS = { general: ['reports'], cameras: ['sense', 'vai', 'relay', 'live', 'pb'], ai: ['th'], tickets: ['sla', 'esc', 'merge'], integrations: ['hooks', 'tg', 'mail'], roles: ['roles'], rules: ['strg'] };
+  var SECTION_NS = { general: ['reports'], cameras: ['sense', 'vai', 'relay', 'live', 'pb'], detect: ['th'], tickets: ['sla', 'esc', 'merge'], integrations: ['hooks', 'tg', 'mail'], roles: ['roles'], rules: ['strg'] };
 
   var CRON_LINE = '* * * * * curl -s "https://kianjoo.weststar-dev.com/api/pipeline/run?token=PROVISION_TOKEN" > /dev/null 2>&1';
   var CRON_PHP = '* * * * * php ~/public_html/kianjoo.weststar-dev.com/bin/ai_worker.php > /dev/null 2>&1';
@@ -1006,7 +1008,7 @@
         '<button type="button" role="radio" aria-checked="' + (src === 'claude') + '" class="kjs-seg-btn' + (src === 'claude' ? ' is-on' : '') + '" data-kjs-act="ai-src" data-arg="claude">' + ico('sparkles') + '<span>On</span></button>' +
         '<button type="button" role="radio" aria-checked="' + (src === 'off') + '" class="kjs-seg-btn' + (src === 'off' ? ' is-on is-off-on' : '') + '" data-kjs-act="ai-src" data-arg="off">' + ico('power') + '<span>Off</span></button></div>' +
         '<div class="kjs-muted">The AI API key lives only in the server <span class="kjs-mono">.env</span> — it is never sent to the browser or stored from this page.</div>' +
-        '<div class="kjs-muted">Detections come from Vision AI only — the AI here is not used for detection.</div>' });
+        '<div class="kjs-muted">Detections come from Vision AI; the AI only double-checks them — see Settings → Customise detection.</div>' });
     var routes = md && md.routes ? Object.keys(md.routes).map(function (k) { var r = md.routes[k] || {};
       return '<tr><td><span class="kjs-cell-name">' + esc(k) + '</span></td><td class="kjs-mono">' + esc(aiModel(r.model) || '—') + '</td><td class="kj-num">' + esc(r.max_tokens || '—') + '</td><td>' + chip(r.effort || '—', r.effort === 'high' ? 'purple' : (r.effort === 'medium' ? 'info' : '')) + '</td><td class="kj-num">' + esc(r.timeout_s ? r.timeout_s + ' s' : '—') + '</td></tr>'; }).join('') : '';
     var routing = card({ icon: 'cpu', title: 'Model routing', sub: 'Callers name a use case, never a model.',
@@ -1025,11 +1027,15 @@
     var cron = card({ icon: 'timer', tone: 'warn', cls: 'is-notice', title: 'Cron required', sub: 'The Vision AI detection pull and the ticket SLA breach sweep run every minute from this job (also while no dashboard is open). Add this cPanel cron job, replacing PROVISION_TOKEN with the provision token from the server .env.',
       body: copyLine('cPanel → Cron Jobs → Once per minute', CRON_LINE) + copyLine('Alternative (PHP CLI)', CRON_PHP) +
         '<div class="kjs-muted">Both are safe together — a run holds a lock.</div>' });
-    var t = th || {};
-    var thCard = card({ icon: 'sliders-horizontal', title: 'Detection thresholds', sub: 'Applied when a SenseStudio push arrives; training itself happens in SenseStudio.',
-      body: th ? '<div class="kjs-form">' + field('Face match — minimum similarity %', inp('th', 'face', String(t.face_min_similarity), { type: 'number', min: 0, max: 100, step: 0.5 }), 'Below this the match is stored as an unknown person. 0 = SenseStudio decides.') +
-          field('PPE attribute — minimum confidence %', inp('th', 'ppe', String(t.ppe_min_conf), { type: 'number', min: 0, max: 100, step: 0.5 }), 'Lower-confidence helmet / vest / glove attributes count as "not reported". 0 = off.') + '</div>'
-        : (S.err.th ? '<div class="kjs-msg is-err">' + esc(S.err.th) + '</div>' : skel(2)) });
+    // Camera monitors and the PPE-forklift review pipeline (AI detection) are removed from the UI.
+    return sec(m, src === 'off' ? chip('AI off', 'danger', true) : chip('AI active', 'success', true), srcCard + cron + routing);
+  };
+
+  /* ── Customise detection: AI filtering per use case + confidence cut-offs ── */
+  RENDER.detect = function (m) {
+    var st = S.data.settings, th = S.data.th;
+    if (!st) return sec(m, '', S.err.settings ? errBox('settings', 'Detection settings') : '<div class="kjs-card">' + skel(5) + '</div>');
+    var src = st.ai_source === 'off' ? 'off' : 'claude';
     // AI filtering per use case: forklift on/off, PPE per item (Vision AI detections, lib/VaiEvents.php).
     var adm = isAdminTier(), fkOn = st.vai_forklift_ai !== false, ppeOn = Array.isArray(st.vai_ppe_ai_items) ? st.vai_ppe_ai_items : [];
     var fst = st.vai_ai_filter || {}, ff = fst.forklift || {}, pf = fst.ppe || {};
@@ -1052,8 +1058,12 @@
         }).join('') + '</div>' +
         (pf.since ? '<div class="kjs-btns">' + chip(n0(pf.confirmed) + ' violations confirmed', 'orange') + chip(n0(pf.cleared) + ' false violations cleared', 'success') + '<span class="kjs-muted">since ' + esc(String(pf.since).slice(0, 16)) + '</span></div>' : '') +
         (adm ? '' : '<div class="kjs-muted">Read-only — changing these needs an admin.</div>') });
-    // Camera monitors and the PPE-forklift review pipeline (AI detection) are removed from the UI.
-    return sec(m, src === 'off' ? chip('AI off', 'danger', true) : chip('AI active', 'success', true), filt + srcCard + cron + '<div class="kjs-grid-2">' + routing + thCard + '</div>');
+    var t = th || {};
+    var thCard = card({ icon: 'sliders-horizontal', title: 'Detection thresholds', sub: 'Confidence cut-offs applied to every detection as it is stored (Vision AI included).',
+      body: th ? '<div class="kjs-form">' + field('Face match — minimum similarity %', inp('th', 'face', String(t.face_min_similarity), { type: 'number', min: 0, max: 100, step: 0.5 }), 'Below this the match is stored as an unknown person. 0 = SenseStudio decides.') +
+          field('PPE attribute — minimum confidence %', inp('th', 'ppe', String(t.ppe_min_conf), { type: 'number', min: 0, max: 100, step: 0.5 }), 'Lower-confidence helmet / vest / glove attributes count as "not reported". 0 = off.') + '</div>'
+        : (S.err.th ? '<div class="kjs-msg is-err">' + esc(S.err.th) + '</div>' : skel(2)) });
+    return sec(m, src === 'off' ? chip('AI off — filters paused', 'danger', true) : chip('Filters active', 'success', true), filt + thCard);
   };
 
   /* ── Tickets & SLA ───────────────────────────────────────────────────── */
