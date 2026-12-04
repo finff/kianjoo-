@@ -50,9 +50,11 @@ final class Claude
         // Custom detection (lib/CustomDetect.php): one frame, several operator cases.
         'custom_detect'        => ['sonnet', 2048,  'low',    60],
         'custom_detect_fast'   => ['haiku',  1500,  'low',    45],
-        // Vision AI forklift filter (lib/VaiEvents.php): "is this person on a forklift?" — the
-        // ONE detection use the site still makes of the AI; deliberately not in DETECTION_USES.
+        // Vision AI forklift filter (lib/VaiEvents.php): "is this person on a forklift?" — one of the
+        // two detection uses the site still makes of the AI (with ppe_verify); deliberately not in DETECTION_USES.
         'forklift_verify'      => ['haiku',  400,   'low',    30],
+        // Vision AI PPE filter (lib/VaiEvents.php): "is this person wearing gloves / helmet / …?".
+        'ppe_verify'           => ['haiku',  500,   'low',    30],
         'report'               => ['sonnet', 16000, 'medium', 240],
         'report_comprehensive' => ['opus',   16000, 'high',   300],
     ];

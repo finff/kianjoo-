@@ -82,6 +82,10 @@ final class EventStore
         // below the confidence cut-off counts as not reported.
         require_once __DIR__ . '/AiMetrics.php';
         [$payload, $decoded] = AiMetrics::applyThresholds($payload, $decoded, $this->cfg);
+        // PPE AI filter verdict (lib/VaiEvents.php): items the AI saw worn — Ppe::itemState counts them as worn.
+        if (!empty($payload['aiPpeWorn']) && is_array($payload['aiPpeWorn'])) {
+            $decoded['map']['AiPpeWorn'] = implode(',', array_map('strval', $payload['aiPpeWorn']));
+        }
 
         // A custom detection (lib/CustomDetect.php) already carries Claude's verdict
         // for the operator's case: skip the module re-classifiers below (PPE rule,
@@ -1426,6 +1430,28 @@ final class EventStore
     }
 
     /** Device serial → dashboard stream label (lower-case, alphanumeric only). */
+    /**
+     * The PPE verdict store() would give this payload (no write): used by the Vision AI
+     * PPE filter to see which items would be reported missing before storing.
+     * @return array{required:list<string>,missing:list<string>,unknown:list<string>}|null
+     */
+    public function ppePreview(array $payload): ?array
+    {
+        require_once __DIR__ . '/AiMetrics.php';
+        require_once __DIR__ . '/Ppe.php';
+        $stream = self::streamLabel($this->str($payload, 'deviceSerial') ?: $this->str($payload, 'deviceName') ?: 'default');
+        $this->loadLiveDictionary();
+        $decoded = Attributes::decodeAll(is_array($payload['attributes'] ?? null) ? $payload['attributes'] : []);
+        [$payload, $decoded] = AiMetrics::applyThresholds($payload, $decoded, $this->cfg);
+        $text = Ppe::policyText(['trigger_image_type' => $this->str($payload, 'triggerImageType') ?? '',
+            'event_type' => $this->str($payload, 'eventType') ?? '', 'policy_name' => $this->str($payload, 'policyName') ?? '',
+            'policy_desc' => $this->str($payload, 'policyDesc') ?? '']);
+        if (!$decoded['map'] && !Ppe::customItems($text)) {
+            return null;
+        }
+        return Ppe::check($decoded['map'], Ppe::pointOf($this->cfg, $stream), time(), $this->cfg, $text, $stream)['eval'];
+    }
+
     public static function streamLabel(string $serial): string
     {
         $s = strtolower((string) preg_replace('/[^a-z0-9]+/i', '', $serial));

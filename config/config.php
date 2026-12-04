@@ -201,6 +201,11 @@ if ($app) {
     // operating a forklift (lib/VaiEvents.php). On by default; vai_forklift_ai = false turns it off.
     $config['vai_events']['forklift_ai'] = !in_array($app['vai_forklift_ai'] ?? true, [false, 0, '0', 'false', 'off'], true);
     $config['vai_events']['forklift_min_conf'] = max(0.3, min(0.95, (float) ($app['vai_forklift_min_conf'] ?? 0.6)));
+    // PPE AI filter: PPE items (gloves, helmet, …) for which a VAI "missing" verdict is double-checked
+    // by the AI before it counts as a violation (lib/VaiEvents.php). Off for every item by default.
+    $config['vai_events']['ppe_ai_items'] = array_values(array_intersect(
+        ['helmet', 'vest', 'goggles', 'gloves', 'boots', 'hairnet', 'ear'], array_map('strval', (array) ($app['vai_ppe_ai_items'] ?? []))));
+    $config['vai_events']['ppe_min_conf'] = max(0.3, min(0.95, (float) ($app['vai_ppe_min_conf'] ?? 0.6)));
     foreach (['vai_tm_base' => 'base', 'vai_tm_account' => 'account', 'vai_tm_password' => 'password'] as $k => $f) {
         if (!empty($app[$k])) {
             $config['vai_tmone'][$f] = $f === 'base' ? rtrim((string) $app[$k], '/') : (string) $app[$k];

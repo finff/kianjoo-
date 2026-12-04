@@ -180,6 +180,10 @@ final class Ppe
      */
     public static function itemState(string $item, array $dec, array $ctx = []): ?bool
     {
+        // PPE AI filter (lib/VaiEvents.php): the AI saw this item worn → not a violation.
+        if (($dec['AiPpeWorn'] ?? '') !== '' && in_array($item, explode(',', (string) $dec['AiPpeWorn']), true)) {
+            return true;
+        }
         $policy = (string) ($ctx['policy'] ?? '');
         switch ($item) {
             case 'boots':

@@ -2001,6 +2001,14 @@ try {
             if (array_key_exists('ai_detection', $in)) {
                 $out['ai_detection'] = filter_var($in['ai_detection'], FILTER_VALIDATE_BOOLEAN);
             }
+            // AI filters on Vision AI detections: forklift on/off, PPE per item (lib/VaiEvents.php).
+            if (array_key_exists('vai_forklift_ai', $in)) {
+                $out['vai_forklift_ai'] = filter_var($in['vai_forklift_ai'], FILTER_VALIDATE_BOOLEAN);
+            }
+            if (array_key_exists('vai_ppe_ai_items', $in) && is_array($in['vai_ppe_ai_items'])) {
+                $out['vai_ppe_ai_items'] = array_values(array_intersect(['helmet', 'vest', 'goggles', 'gloves', 'boots', 'hairnet', 'ear'],
+                    array_map('strval', $in['vai_ppe_ai_items'])));
+            }
             // Detection source: 'sense' (SenseStudio via ngrok pushes) | 'vai' (Vision AI only).
             if (isset($in['detect_source']) && in_array($in['detect_source'], ['sense', 'vai'], true)) {
                 $out['detect_source'] = $in['detect_source'];
@@ -2296,6 +2304,13 @@ try {
             'image_base'      => $config['images']['base'] ?? '',
             'detect_source'   => $config['detection']['source'] ?? 'sense',
             'ai_detection'    => (bool) ($config['ai']['detection'] ?? true),
+            'vai_forklift_ai' => (bool) ($config['vai_events']['forklift_ai'] ?? true),
+            'vai_ppe_ai_items'=> array_values((array) ($config['vai_events']['ppe_ai_items'] ?? [])),
+            'vai_ai_filter'   => (static function (): object {
+                require_once APP_ROOT . '/lib/VaiEvents.php';
+                $st = VaiEvents::state(APP_ROOT . '/storage');
+                return (object) ['forklift' => (object) ($st['fk_totals'] ?? []), 'ppe' => (object) ($st['ppe_totals'] ?? [])];
+            })(),
             'sense_ignored'   => (object) (json_decode((string) @file_get_contents(APP_ROOT . '/storage/sense_ignored.json'), true) ?: []),
             'relay_base'      => $config['dashboard_relay']['base'] ?? '',
             'relay_user'      => $config['dashboard_relay']['user'] ?? '',

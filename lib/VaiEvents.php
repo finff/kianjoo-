@@ -105,6 +105,78 @@ final class VaiEvents
                 'reason' => mb_substr((string) ($d['reason'] ?? ''), 0, 200), 'model' => (string) ($res['model'] ?? '')];
     }
 
+    /** How each PPE item is described to the AI. */
+    private const PPE_ASK = [
+        'helmet'  => 'a safety helmet / hard hat (a cloth cap, bonnet or other hat does NOT count)',
+        'vest'    => 'a high-visibility / reflective safety vest',
+        'goggles' => 'safety goggles or safety glasses',
+        'gloves'  => 'gloves on the hands (work / safety / rubber gloves)',
+        'boots'   => 'safety boots / safety shoes',
+        'hairnet' => 'a hair net / hair cap covering the hair',
+        'ear'     => 'ear muffs or ear plugs',
+    ];
+
+    /**
+     * PPE AI filter: Vision AI says the person is missing $items — ask the AI whether each
+     * one is in fact worn. Only a confident "worn" clears the item.
+     * @param list<string> $items
+     * @return array{worn:list<string>, missing:list<string>, reason:string, model?:string}|null  null = not checked now (retry)
+     */
+    private function verifyPpe(array $r, array $items): ?array
+    {
+        if ($this->verifyLeft <= 0 || !$items) {
+            return null;
+        }
+        require_once __DIR__ . '/Claude.php';
+        require_once __DIR__ . '/ImageTool.php';
+        $claude = Claude::fromConfig($this->config);
+        if (!$claude->ready()) {
+            return null;
+        }
+        $key = (string) ($r['bkImageUrl'] ?? '');
+        $raw = $key !== '' ? self::image($this->config, $this->storageDir, $key) : null;
+        if ($raw === null) {
+            return null;
+        }
+        $this->verifyLeft--;
+        $img = is_array($r['detect'] ?? null) ? ImageTool::cropBox($raw, $r['detect'], 1.5) : null;
+        $img ??= ImageTool::forVision($raw, 'image/jpeg', 1024);
+        $props = [];
+        foreach ($items as $it) {
+            $props[$it] = ['type' => 'object', 'additionalProperties' => false, 'required' => ['worn', 'visible', 'confidence'],
+                'properties' => ['worn' => ['type' => 'boolean'], 'visible' => ['type' => 'boolean'], 'confidence' => ['type' => 'number']]];
+        }
+        $schema = ['type' => 'object', 'additionalProperties' => false, 'required' => ['items', 'reason'],
+            'properties' => ['items' => ['type' => 'object', 'additionalProperties' => false, 'required' => $items, 'properties' => $props],
+                             'reason' => ['type' => 'string']]];
+        $ask = implode('; ', array_map(static fn ($i) => $i . ' = ' . (self::PPE_ASK[$i] ?? $i), $items));
+        $system = 'You verify PPE (personal protective equipment) detections from factory CCTV. A camera model said the '
+            . 'person near the centre of this image is NOT wearing some items. For each item say whether that person is '
+            . 'wearing it. Answer only from what is visible. visible = false when the body part is hidden or too blurry '
+            . 'to tell. worn = true only when you can actually see it worn. confidence 0-1. reason: one short sentence.';
+        $res = $claude->json('ppe_verify', $system, [['role' => 'user', 'content' => [
+            Claude::imageBlock($img['bytes'], $img['mime']),
+            ['type' => 'text', 'text' => 'Items: ' . $ask],
+        ]]], $schema);
+        if (empty($res['ok']) || !is_array($res['data']['items'] ?? null)) {
+            error_log('[vai events] ppe verify ' . ($r['eventId'] ?? '') . ': ' . ($res['error'] ?? 'no verdict'));
+            return null;
+        }
+        $min  = (float) ($this->config['vai_events']['ppe_min_conf'] ?? 0.6);
+        $worn = $miss = [];
+        foreach ($items as $it) {
+            $v = $res['data']['items'][$it] ?? null;
+            $ok = is_array($v) && !empty($v['worn']) && !empty($v['visible']) && (float) ($v['confidence'] ?? 0) >= $min;
+            if ($ok) {
+                $worn[] = $it;
+            } else {
+                $miss[] = $it;
+            }
+        }
+        return ['worn' => $worn, 'missing' => $miss, 'reason' => mb_substr((string) ($res['data']['reason'] ?? ''), 0, 200),
+                'model' => (string) ($res['model'] ?? '')];
+    }
+
     public function __construct(private PDO $pdo, private array $config, private string $storageDir)
     {
     }
@@ -190,6 +262,9 @@ final class VaiEvents
             $fkFilter = !empty($this->config['vai_events']['forklift_ai'])
                 && ($this->config['ai']['source'] ?? 'claude') !== 'off';
             $this->verifyLeft = self::VERIFY_MAX;
+            // PPE AI filter: items whose VAI "missing" verdict the AI double-checks (Settings → AI Engine).
+            $ppeItems = ($this->config['ai']['source'] ?? 'claude') !== 'off'
+                ? (array) ($this->config['vai_events']['ppe_ai_items'] ?? []) : [];
             $pendTs = null;
             foreach ((array) ($st['fk_rejected'] ?? []) as $id => $at) {   // forget rejections after 3 days
                 if ($now - (int) $at > 3 * 86400) {
@@ -258,8 +333,39 @@ final class VaiEvents
                         }
                         try {
                             $p = $this->payload($r, $tpl, $devices);
+                        } catch (Throwable $e) {
+                            error_log('[vai events] payload ' . $r['eventId'] . ': ' . $e->getMessage());
+                            continue;
+                        }
+                        // PPE filter (AI): VAI says an item is missing — the AI checks the image; an
+                        // item it clearly sees worn is not a violation (Ppe::itemState via AiPpeWorn).
+                        $aiPpe = null;
+                        if ($ppeItems) {
+                            $ev  = $store->ppePreview($p);
+                            $ask = $ev ? array_values(array_intersect($ev['missing'], $ppeItems)) : [];
+                            if ($ask) {
+                                $aiPpe = $this->verifyPpe($r, $ask);
+                                if ($aiPpe === null) {
+                                    if ($now - $ts < self::VERIFY_WAIT) {
+                                        $pendTs = $pendTs === null ? $ts : min($pendTs, $ts);   // retry next run
+                                        $out['ppe_pending'] = ($out['ppe_pending'] ?? 0) + 1;
+                                        continue;
+                                    }
+                                    $aiPpe = ['worn' => [], 'missing' => $ask, 'unverified' => true, 'reason' => 'AI check unavailable — stored unverified'];
+                                } elseif ($aiPpe['worn']) {
+                                    $p['aiPpeWorn'] = $aiPpe['worn'];
+                                    $out['ppe_cleared'] = ($out['ppe_cleared'] ?? 0) + 1;
+                                } else {
+                                    $out['ppe_confirmed'] = ($out['ppe_confirmed'] ?? 0) + 1;
+                                }
+                            }
+                        }
+                        try {
                             if ($aiFk !== null) {
                                 $p['vai']['aiForklift'] = $aiFk;   // kept in the raw payload (incident modal)
+                            }
+                            if ($aiPpe !== null) {
+                                $p['vai']['aiPpe'] = $aiPpe;
                             }
                             $store->store($p, null, 'vai', $p['personId'] !== '' ? 'face' : 'body');
                             $row['stored']++;
@@ -288,11 +394,17 @@ final class VaiEvents
             $st['last_ok']    = $out['ok'] ? $now : ($st['last_ok'] ?? 0);
             $st['last_error'] = $out['ok'] ? '' : implode('; ', array_map(static fn ($r) => $r['name'] . ': ' . ($r['error'] ?? ''), array_filter($out['templates'], static fn ($r) => !empty($r['error']))));
             $st['last_stats'] = ['stored' => $out['stored'], 'seen' => $out['seen'], 'at' => date('Y-m-d H:i:s', $now),
-                                 'ai_confirmed' => $out['ai_confirmed'] ?? 0, 'ai_rejected' => $out['ai_rejected'] ?? 0, 'ai_pending' => $out['ai_pending'] ?? 0];
+                                 'ai_confirmed' => $out['ai_confirmed'] ?? 0, 'ai_rejected' => $out['ai_rejected'] ?? 0, 'ai_pending' => $out['ai_pending'] ?? 0,
+                                 'ppe_confirmed' => $out['ppe_confirmed'] ?? 0, 'ppe_cleared' => $out['ppe_cleared'] ?? 0, 'ppe_pending' => $out['ppe_pending'] ?? 0];
             $st['fk_totals'] = [
                 'confirmed' => (int) (($st['fk_totals']['confirmed'] ?? 0) + ($out['ai_confirmed'] ?? 0)),
                 'rejected'  => (int) (($st['fk_totals']['rejected'] ?? 0) + ($out['ai_rejected'] ?? 0)),
                 'since'     => $st['fk_totals']['since'] ?? date('Y-m-d H:i:s', $now),
+            ];
+            $st['ppe_totals'] = [
+                'confirmed' => (int) (($st['ppe_totals']['confirmed'] ?? 0) + ($out['ppe_confirmed'] ?? 0)),
+                'cleared'   => (int) (($st['ppe_totals']['cleared'] ?? 0) + ($out['ppe_cleared'] ?? 0)),
+                'since'     => $st['ppe_totals']['since'] ?? date('Y-m-d H:i:s', $now),
             ];
             if (!$dry) {
                 self::saveState($this->storageDir, $st);

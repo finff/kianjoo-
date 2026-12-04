@@ -1030,8 +1030,30 @@
       body: th ? '<div class="kjs-form">' + field('Face match — minimum similarity %', inp('th', 'face', String(t.face_min_similarity), { type: 'number', min: 0, max: 100, step: 0.5 }), 'Below this the match is stored as an unknown person. 0 = SenseStudio decides.') +
           field('PPE attribute — minimum confidence %', inp('th', 'ppe', String(t.ppe_min_conf), { type: 'number', min: 0, max: 100, step: 0.5 }), 'Lower-confidence helmet / vest / glove attributes count as "not reported". 0 = off.') + '</div>'
         : (S.err.th ? '<div class="kjs-msg is-err">' + esc(S.err.th) + '</div>' : skel(2)) });
+    // AI filtering per use case: forklift on/off, PPE per item (Vision AI detections, lib/VaiEvents.php).
+    var adm = isAdminTier(), fkOn = st.vai_forklift_ai !== false, ppeOn = Array.isArray(st.vai_ppe_ai_items) ? st.vai_ppe_ai_items : [];
+    var fst = st.vai_ai_filter || {}, ff = fst.forklift || {}, pf = fst.ppe || {};
+    var PPE_IT = [['gloves', 'Safety gloves', 'hand'], ['helmet', 'Safety helmet', 'hard-hat'], ['vest', 'Safety vest', 'shirt'], ['goggles', 'Safety goggles', 'glasses'],
+      ['boots', 'Safety boots', 'footprints'], ['hairnet', 'Hair net', 'user-round'], ['ear', 'Ear protection', 'ear']];
+    var filt = card({ icon: 'filter', tone: 'primary', title: 'AI filtering', sub: 'The AI double-checks Vision AI detections before they count, to cut false alarms. Applies to new detections.',
+      actions: chip(src === 'off' ? 'AI is off — filters paused' : 'Filters run every minute', src === 'off' ? 'danger' : 'success', true),
+      body: '<div class="kjs-rows">' +
+        row('forklift', 'Forklift',
+          fkOn ? 'On — a forklift detection is kept only when the AI sees the person on / operating a forklift; people walking past are dropped.'
+               : 'Off — every Vision AI forklift detection is kept as-is.',
+          sw('aif-fk', fkOn, null, 'Forklift AI filter', !adm),
+          (ff.since ? chip(n0(ff.confirmed) + ' kept', 'success') + ' ' + chip(n0(ff.rejected) + ' dropped', n0(ff.rejected) ? 'orange' : '') + ' <span class="kjs-muted">since ' + esc(String(ff.since).slice(0, 16)) + '</span>' : '')) +
+        '</div>' +
+        '<div class="kj-label" style="margin-top:12px">PPE — check "not wearing" before it counts as a violation</div>' +
+        '<div class="kjs-rows">' + PPE_IT.map(function (it) {
+          var on = ppeOn.indexOf(it[0]) >= 0;
+          return row(it[2], it[1], on ? 'On — when Vision AI says no ' + it[1].toLowerCase().replace('safety ', '') + ', the AI checks the image; if it is clearly worn, no violation.' : 'Off — the Vision AI verdict is used as-is.',
+            sw('aif-ppe', on, it[0], it[1] + ' AI filter', !adm));
+        }).join('') + '</div>' +
+        (pf.since ? '<div class="kjs-btns">' + chip(n0(pf.confirmed) + ' violations confirmed', 'orange') + chip(n0(pf.cleared) + ' false violations cleared', 'success') + '<span class="kjs-muted">since ' + esc(String(pf.since).slice(0, 16)) + '</span></div>' : '') +
+        (adm ? '' : '<div class="kjs-muted">Read-only — changing these needs an admin.</div>') });
     // Camera monitors and the PPE-forklift review pipeline (AI detection) are removed from the UI.
-    return sec(m, src === 'off' ? chip('AI off', 'danger', true) : chip('AI active', 'success', true), srcCard + cron + '<div class="kjs-grid-2">' + routing + thCard + '</div>');
+    return sec(m, src === 'off' ? chip('AI off', 'danger', true) : chip('AI active', 'success', true), filt + srcCard + cron + '<div class="kjs-grid-2">' + routing + thCard + '</div>');
   };
 
   /* ── Tickets & SLA ───────────────────────────────────────────────────── */
@@ -1645,6 +1667,21 @@
       if (v === cur) return;
       var go = function () { post('/settings', { ai_source: v }).then(function () { toast(v === 'off' ? 'AI switched off' : 'AI switched on'); if (S.data.settings) S.data.settings.ai_source = v; paintSection(); var a = A(); if (a) a.loadApp(); }, function (e) { toast(e.message, 'danger'); }); };
       if (v === 'off') confirmDo({ title: 'Switch AI off?', text: 'The assistant, AI reports, forecast narration and review remarks stop. The PPE-forklift pipeline keeps its own .env switch.', confirm: 'Switch off', tone: 'warn', icon: 'power' }, go); else go();
+    },
+    'aif-fk': function () {
+      var st = S.data.settings; if (!st) return;
+      var on = st.vai_forklift_ai === false;
+      post('/settings', { vai_forklift_ai: on }).then(function () {
+        st.vai_forklift_ai = on; toast(on ? 'Forklift AI filter on' : 'Forklift AI filter off'); paintSection();
+      }, function (e) { toast(e.message, 'danger'); });
+    },
+    'aif-ppe': function (el) {
+      var st = S.data.settings; if (!st) return;
+      var it = el.getAttribute('data-arg'), cur = Array.isArray(st.vai_ppe_ai_items) ? st.vai_ppe_ai_items.slice() : [], i = cur.indexOf(it);
+      if (i >= 0) cur.splice(i, 1); else cur.push(it);
+      post('/settings', { vai_ppe_ai_items: cur }).then(function () {
+        st.vai_ppe_ai_items = cur; toast('PPE AI filter ' + (i >= 0 ? 'off' : 'on') + ' for ' + it); paintSection();
+      }, function (e) { toast(e.message, 'danger'); });
     },
     'ai-det': function (el) {
       var on = el.getAttribute('data-arg') === 'on', cur = !(S.data.settings && S.data.settings.ai_detection === false);
