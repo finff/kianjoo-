@@ -76,6 +76,8 @@ final class Attributes
         ]],
         60 => ['name' => 'WithGlove', 'category' => 'pedestrian', 'values' => [0 => 'WithGlove', 1 => 'NoGlove']],
         61 => ['name' => 'Pose', 'category' => 'pedestrian', 'values' => [0 => 'Stand', 1 => 'Sit', 2 => 'LieDown', 3 => 'SleepOnTable']],
+        // Vision AI face attribute st_helmet_style: 0 = no helmet (any other value = a helmet style).
+        166 => ['name' => 'SafetyHelmet', 'category' => 'face', 'values' => [0 => 'NoHelmet']],
         62 => ['name' => 'WithReflectiveVest', 'category' => 'pedestrian', 'values' => [0 => 'ReflectiveVest', 1 => 'NoReflectiveVest']],
         63 => ['name' => 'Smoking', 'category' => 'pedestrian', 'values' => [0 => 'IsSmoking', 1 => 'NoSmoking', 2 => 'Unknown']],
         70 => ['name' => 'WithBag', 'category' => 'pedestrian', 'values' => [0 => 'WithBag']],

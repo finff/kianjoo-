@@ -626,6 +626,19 @@
     return { mod: ev.mod, sev: ev.sev, title: ev.title, camera: ev.camera, device: ev.device, zone: ev.zone, ts: ev.ts,
       image: ev.image, personId: ev.personId, person: ev.person, status: ev.status, finding: ev.finding, verdict: ev.verdict || '', uuid: ev.uuid || undefined };
   }
+  /** PPE breakdown chips: every item Vision AI reported — ✗ missing (red), ✓ worn (green); unreported items omitted. */
+  function ppeItemsHtml(ev) {
+    var it = ev && ev.raw && ev.raw.items; if (!it || typeof it !== 'object') return '';
+    var req = (ev.raw.required || []), ai = ev.raw.aiWorn || [], order = ['helmet', 'vest', 'gloves', 'goggles', 'boots', 'hairnet', 'ear'];
+    var chips = order.filter(function (k) { return it[k] === 'missing' || it[k] === 'worn'; }).sort(function (a, b) { return (it[a] === 'missing' ? 0 : 1) - (it[b] === 'missing' ? 0 : 1); }).map(function (k) {
+      var miss = it[k] === 'missing', lbl = itemLabel(k), r = req.indexOf(k) >= 0;
+      var tip = lbl + ': ' + (miss ? 'not wearing' : 'wearing') + (r ? ' (required at this camera)' : ' (not required here)') + (ai.indexOf(k) >= 0 ? ' — confirmed by the AI check' : '');
+      return '<span class="kj-chip kjd-ppe-chip ' + (miss ? 'is-danger' : 'is-success') + (r ? '' : ' is-optional') + '" title="' + esc(tip) + '">' + ico(miss ? 'x' : 'check') + esc(lbl) + '</span>';
+    });
+    var unk = order.filter(function (k) { return !it[k] || it[k] === 'unknown'; }).length;
+    if (!chips.length) return '';
+    return '<div class="kjd-ppe-items">' + chips.join('') + (unk ? '<span class="kjd-ppe-unk" title="Items Vision AI could not see on this person">+' + unk + ' not seen</span>' : '') + '</div>';
+  }
   function evCard(ev) {
     var m = modOf(ev.mod);
     var cam = ev.camera ? '<button type="button" class="kjd-cam" title="Open camera ' + esc(camName(ev.camera) || ev.camera) + '" data-kj-modal="' + esc(spec('camera', ev.camera)) + '">' + ico('cctv') + esc(ev.camera) + '</button>' : '';
@@ -639,6 +652,7 @@
         (ev.n > 1 ? '<span class="kjd-ev-n" title="' + esc(fmtN(ev.n) + ' detections merged into one incident · ' + dur((ev.last || ev.ts) - (ev.first || ev.ts))) + '">' + ico('layers') + '×' + esc(fmtN(ev.n)) + '</span>' : '') +
         '<span class="kjd-ev-time">' + esc(ev.n > 1 ? hm(ev.first || ev.ts) + '–' + hm(ev.last || ev.ts) : hm(ev.ts)) + '</span></div>' +
       '<div class="kjd-ev-body"><div class="kjd-ev-title" title="' + esc(ev.title) + '">' + esc(ev.title) + '</div>' +
+        ppeItemsHtml(ev) +
         '<div class="kjd-ev-meta">' + ico('user-round') + who + '</div>' +
         '<div class="kjd-ev-meta">' + cam + (ev.zone ? '<span>· ' + esc(ev.zone) + '</span>' : '') + '</div>' +
         '<div class="kjd-ev-foot">' + statusChip(ev.status) + '<span class="kjd-spacer"></span>' + ticketBadge(ev) + '</div></div></article>';

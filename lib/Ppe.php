@@ -626,7 +626,7 @@ final class Ppe
     private function violationRow(array $r): array
     {
         $ev = null;
-        $q  = $this->pdo->prepare('SELECT uuid, person_name FROM events WHERE id = :id');
+        $q  = $this->pdo->prepare('SELECT uuid, person_name, decoded_json, trigger_image_type, event_type, policy_name, policy_desc FROM events WHERE id = :id');
         $q->execute(['id' => $r['event_id']]);
         $row = $q->fetch() ?: [];
         $ev  = ($row['uuid'] ?? null) ?: null;
@@ -637,7 +637,18 @@ final class Ppe
             $this->profileNames ??= array_map(static fn ($p) => (string) ($p['name'] ?? ''), $this->store->personProfiles());
             $name = $this->profileNames[$pid] ?? '';
         }
+        // Every PPE item Vision AI reported on this person: worn / missing / unknown
+        // (detection card shows the full breakdown, not only the camera's required items).
+        $dec   = json_decode((string) ($row['decoded_json'] ?? ''), true) ?: [];
+        $ctx   = self::ctx($this->config, self::policyText($row));
+        $items = [];
+        foreach (array_keys(self::ITEMS) as $it) {
+            $s = $dec ? self::itemState($it, $dec, $ctx) : null;
+            $items[$it] = $s === null ? 'unknown' : ($s ? 'worn' : 'missing');
+        }
         return [
+            'items' => $items,
+            'aiWorn' => array_values(array_filter(explode(',', (string) ($dec['AiPpeWorn'] ?? '')))),
             'person' => $name,
             'id' => (int) $r['id'], 'eventId' => (int) $r['event_id'], 'uuid' => $ev,
             'time' => (string) $r['checked_at'], 'camera' => strtoupper((string) $r['stream']),

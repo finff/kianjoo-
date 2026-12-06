@@ -250,3 +250,10 @@ html.kjd-active .c73 > .c169 > .c170 { flex: none; overflow: visible; }
 .kjd-m-note { display: flex; gap: var(--kj-s-2); align-items: flex-start; margin-top: var(--kj-s-3); padding: var(--kj-s-2) var(--kj-s-3); border-radius: var(--kj-r-md); background: var(--kj-primary-soft); color: var(--kj-text); font-size: var(--kj-fs-xs); }
 .kjd-m-note > .kj-ico { width: 16px; height: 16px; color: var(--kj-primary); flex-shrink: 0; margin-top: 1px; }
 .kjd-m-play { margin-top: var(--kj-s-2); }
+
+/* PPE breakdown on detection cards: ✗ missing / ✓ worn per item */
+.kjd-ppe-items { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0 2px; align-items: center; }
+.kjd-ppe-chip { font-size: 11px; padding: 1px 7px 1px 5px; gap: 3px; line-height: 18px; }
+.kjd-ppe-chip svg { width: 12px; height: 12px; }
+.kjd-ppe-chip.is-optional { opacity: .7; }
+.kjd-ppe-unk { font-size: 11px; color: var(--kj-text-muted, #8a94a6); }
