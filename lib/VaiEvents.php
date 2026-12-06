@@ -86,8 +86,7 @@ final class VaiEvents
         $ppeIt = array_values(array_intersect(['vest', 'helmet', 'boots'], (array) ($this->config['vai_events']['forklift_ppe'] ?? ['vest', 'helmet', 'boots'])));
         $ppeProps = [];
         foreach ($ppeIt as $it) {
-            $ppeProps[$it] = ['type' => 'object', 'additionalProperties' => false, 'required' => ['worn', 'visible'],
-                'properties' => ['worn' => ['type' => 'boolean'], 'visible' => ['type' => 'boolean']]];
+            $ppeProps[$it] = ['type' => 'string', 'enum' => ['worn', 'not_worn', 'cannot_tell']];
         }
         $props = [
             'person_on_forklift' => ['type' => 'boolean'],
@@ -105,10 +104,12 @@ final class VaiEvents
             . 'is riding, seated on, standing on, or driving/operating a forklift (counterbalance, reach truck, '
             . 'pallet stacker with operator platform). Someone walking past, standing beside, pushing a hand pallet '
             . 'jack, or carrying goods is false. confidence 0-1. reason: one short sentence.'
-            . ($ppeIt ? ' driver_ppe: for the person on the forklift only — vest = high-visibility / reflective safety vest, '
-                . 'helmet = safety helmet / hard hat (a cap, hair net or cloth hat is NOT a helmet), boots = safety boots / '
-                . 'safety shoes. visible = false when that body part is hidden or too blurry to tell; worn = true only when '
-                . 'you can actually see it worn.' : '');
+            . ($ppeIt ? ' driver_ppe, for the person on the forklift only, each item worn | not_worn | cannot_tell. '
+                . 'vest = high-visibility / reflective safety vest: if you can see the colour of their shirt / top and it has '
+                . 'no vest over it, that is not_worn. helmet = safety helmet / hard hat: if you can see their head bare or in a '
+                . 'cap, hair net or cloth hat, that is not_worn. boots = safety boots / safety shoes: cannot_tell unless the feet '
+                . 'are clearly visible. Use cannot_tell only when that body part is hidden or too blurry to judge. Keep your '
+                . 'reason consistent with these answers.' : '');
         $res = $claude->json('forklift_verify', $system, [['role' => 'user', 'content' => [
             Claude::imageBlock($img['bytes'], $img['mime']),
             ['type' => 'text', 'text' => 'Is the flagged person on or operating a forklift?'],
@@ -123,13 +124,13 @@ final class VaiEvents
         $min  = (float) ($this->config['vai_events']['forklift_min_conf'] ?? 0.6);
         $miss = $worn = $unseen = [];
         foreach ($ppeIt as $it) {
-            $v = $d['driver_ppe'][$it] ?? null;
-            if (!is_array($v) || empty($v['visible'])) {
-                $unseen[] = $it;
-            } elseif (!empty($v['worn'])) {
+            $v = (string) ($d['driver_ppe'][$it] ?? 'cannot_tell');
+            if ($v === 'worn') {
                 $worn[] = $it;
+            } elseif ($v === 'not_worn') {
+                $miss[] = $it;   // visible and not worn
             } else {
-                $miss[] = $it;   // clearly visible and not worn
+                $unseen[] = $it;
             }
         }
         return ['ok' => !empty($d['person_on_forklift']) && ($conf === null || $conf >= $min),
