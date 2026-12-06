@@ -287,6 +287,9 @@ try {
                 // Identify people on recent detections from face matches on the same camera.
                 Response::ok(['link' => $ve->linkPeople((int) $pin['link_hours'] * 3600, isset($pin['window']) ? (int) $pin['window'] : null)]);
             }
+            if (!empty($pin['reverify_forklift'])) {
+                Response::ok(['reverify' => $ve->reverifyForklift((int) $pin['reverify_forklift'], !empty($pin['dry']))]);
+            }
             if (!empty($pin['backfill_hours'])) {
                 // Add VAI body attributes to events stored before they were kept (PPE checks).
                 Response::ok(['backfill' => $ve->backfillAttributes((int) $pin['backfill_hours'])]);

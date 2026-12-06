@@ -45,6 +45,8 @@ final class VaiEvents
     private array $vaiPeople = [];
     /** Forklift AI checks left in this run. */
     private int $verifyLeft = 0;
+    /** Why the last verify returned null: 'budget' (checks used up this run — retry, never store unverified), or an AI / image problem. */
+    private string $verifyErr = '';
 
     /** A VAI scene template whose detections are forklift use cases (KianJooForklist / forklift algo). */
     public static function isForkliftTpl(array $tpl): bool
@@ -59,18 +61,22 @@ final class VaiEvents
      */
     private function verifyForklift(SenseApi $api, array $r): ?array
     {
+        $this->verifyErr = '';
         if ($this->verifyLeft <= 0) {
+            $this->verifyErr = 'budget';
             return null;
         }
         require_once __DIR__ . '/Claude.php';
         require_once __DIR__ . '/ImageTool.php';
         $claude = Claude::fromConfig($this->config);
         if (!$claude->ready()) {
+            $this->verifyErr = 'AI not configured';
             return null;
         }
         $key = (string) ($r['bkImageUrl'] ?? '');
         $raw = $key !== '' ? self::image($this->config, $this->storageDir, $key) : null;
         if ($raw === null) {
+            $this->verifyErr = 'image unavailable';
             return null;
         }
         $this->verifyLeft--;
@@ -95,6 +101,7 @@ final class VaiEvents
         ]]], $schema);
         if (empty($res['ok']) || !is_array($res['data'] ?? null)) {
             error_log('[vai events] forklift verify ' . ($r['eventId'] ?? '') . ': ' . ($res['error'] ?? 'no verdict'));
+            $this->verifyErr = 'AI error: ' . mb_substr((string) ($res['error'] ?? 'no verdict'), 0, 120);
             return null;   // transient (busy / timeout): retried next run, stored unverified after VERIFY_WAIT
         }
         $d    = $res['data'];
@@ -124,18 +131,22 @@ final class VaiEvents
      */
     private function verifyPpe(array $r, array $items): ?array
     {
+        $this->verifyErr = '';
         if ($this->verifyLeft <= 0 || !$items) {
+            $this->verifyErr = 'budget';
             return null;
         }
         require_once __DIR__ . '/Claude.php';
         require_once __DIR__ . '/ImageTool.php';
         $claude = Claude::fromConfig($this->config);
         if (!$claude->ready()) {
+            $this->verifyErr = 'AI not configured';
             return null;
         }
         $key = (string) ($r['bkImageUrl'] ?? '');
         $raw = $key !== '' ? self::image($this->config, $this->storageDir, $key) : null;
         if ($raw === null) {
+            $this->verifyErr = 'image unavailable';
             return null;
         }
         $this->verifyLeft--;
@@ -160,6 +171,7 @@ final class VaiEvents
         ]]], $schema);
         if (empty($res['ok']) || !is_array($res['data']['items'] ?? null)) {
             error_log('[vai events] ppe verify ' . ($r['eventId'] ?? '') . ': ' . ($res['error'] ?? 'no verdict'));
+            $this->verifyErr = 'AI error: ' . mb_substr((string) ($res['error'] ?? 'no verdict'), 0, 120);
             return null;
         }
         $min  = (float) ($this->config['vai_events']['ppe_min_conf'] ?? 0.6);
@@ -317,7 +329,12 @@ final class VaiEvents
                         if ($fkFilter && self::isForkliftTpl($tpl)) {
                             $aiFk = $this->verifyForklift($api, $r);
                             if ($aiFk === null) {
-                                if ($now - $ts < self::VERIFY_WAIT) {
+                                if ($this->verifyErr !== 'budget') {
+                                    $out['ai_unavailable'] = $this->verifyErr;
+                                }
+                                // Checks used up this run (e.g. a backlog after an outage): wait for the
+                                // next run however old — never let a backlog skip the filter.
+                                if ($this->verifyErr === 'budget' || $now - $ts < self::VERIFY_WAIT) {
                                     $pendTs = $pendTs === null ? $ts : min($pendTs, $ts);   // retry next run
                                     $out['ai_pending'] = ($out['ai_pending'] ?? 0) + 1;
                                     continue;
@@ -346,7 +363,7 @@ final class VaiEvents
                             if ($ask) {
                                 $aiPpe = $this->verifyPpe($r, $ask);
                                 if ($aiPpe === null) {
-                                    if ($now - $ts < self::VERIFY_WAIT) {
+                                    if ($this->verifyErr === 'budget' || $now - $ts < self::VERIFY_WAIT) {
                                         $pendTs = $pendTs === null ? $ts : min($pendTs, $ts);   // retry next run
                                         $out['ppe_pending'] = ($out['ppe_pending'] ?? 0) + 1;
                                         continue;
@@ -394,7 +411,7 @@ final class VaiEvents
             $st['last_ok']    = $out['ok'] ? $now : ($st['last_ok'] ?? 0);
             $st['last_error'] = $out['ok'] ? '' : implode('; ', array_map(static fn ($r) => $r['name'] . ': ' . ($r['error'] ?? ''), array_filter($out['templates'], static fn ($r) => !empty($r['error']))));
             $st['last_stats'] = ['stored' => $out['stored'], 'seen' => $out['seen'], 'at' => date('Y-m-d H:i:s', $now),
-                                 'ai_confirmed' => $out['ai_confirmed'] ?? 0, 'ai_rejected' => $out['ai_rejected'] ?? 0, 'ai_pending' => $out['ai_pending'] ?? 0,
+                                 'ai_confirmed' => $out['ai_confirmed'] ?? 0, 'ai_rejected' => $out['ai_rejected'] ?? 0, 'ai_pending' => $out['ai_pending'] ?? 0, 'ai_unavailable' => $out['ai_unavailable'] ?? '',
                                  'ppe_confirmed' => $out['ppe_confirmed'] ?? 0, 'ppe_cleared' => $out['ppe_cleared'] ?? 0, 'ppe_pending' => $out['ppe_pending'] ?? 0];
             $st['fk_totals'] = [
                 'confirmed' => (int) (($st['fk_totals']['confirmed'] ?? 0) + ($out['ai_confirmed'] ?? 0)),
@@ -423,6 +440,70 @@ final class VaiEvents
             flock($lock, LOCK_UN);
             fclose($lock);
         }
+    }
+
+    /**
+     * Re-check forklift detections that were stored without the AI filter ("stored unverified",
+     * e.g. a backlog after a camera outage): rejected ones are removed like the filter would
+     * have dropped them, confirmed ones get the verdict. At most $max checks per call.
+     * @return array{checked:int, confirmed:int, removed:int, failed:int, left:int, error?:string}
+     */
+    public function reverifyForklift(int $max = 20, bool $dry = false): array
+    {
+        $out = ['checked' => 0, 'confirmed' => 0, 'removed' => 0, 'failed' => 0, 'left' => 0];
+        $q = $this->pdo->prepare("SELECT id, uuid, raw_json, detect_json FROM events
+                                   WHERE msg_source = 'vai' AND policy_desc LIKE :fk AND raw_json LIKE :uv ORDER BY id DESC");
+        $q->execute(['fk' => '%orklift%', 'uv' => '%"unverified":true%']);
+        $rows = $q->fetchAll(PDO::FETCH_ASSOC);
+        $out['left'] = count($rows);
+        if ($dry || !$rows) {
+            return $out;
+        }
+        $st = self::state($this->storageDir);
+        $this->verifyLeft = max(1, min(60, $max));
+        $api = self::api($this->config, $this->storageDir);
+        $upd = $this->pdo->prepare('UPDATE events SET raw_json = :j WHERE id = :id');
+        foreach ($rows as $row) {
+            if ($this->verifyLeft <= 0) {
+                break;
+            }
+            $raw = json_decode((string) $row['raw_json'], true) ?: [];
+            parse_str((string) parse_url((string) ($raw['bkImageUrl'] ?? ''), PHP_URL_QUERY), $qs);
+            $r = ['eventId' => (string) $row['uuid'], 'bkImageUrl' => (string) ($qs['k'] ?? ''),
+                  'detect' => is_array($raw['detect'] ?? null) ? $raw['detect'] : (json_decode((string) ($row['detect_json'] ?? ''), true) ?: null)];
+            $v = $this->verifyForklift($api, $r);
+            if ($v === null) {
+                if ($this->verifyErr !== 'image unavailable') {
+                    $out['error'] = $this->verifyErr;
+                    break;   // AI down / budget: stop, try again later
+                }
+                $out['failed']++;
+                continue;
+            }
+            $out['checked']++;
+            if (!empty($v['ok'])) {
+                $raw['vai']['aiForklift'] = $v;
+                $upd->execute(['j' => json_encode($raw, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), 'id' => $row['id']]);
+                $out['confirmed']++;
+            } else {
+                $id = (int) $row['id'];
+                foreach (['event_attributes', 'forklift_events', 'ppe_checks', 'behaviour_events', 'restricted_events'] as $t) {
+                    try {
+                        $this->pdo->prepare("DELETE FROM {$t} WHERE event_id = :id")->execute(['id' => $id]);
+                    } catch (Throwable $e) {
+                    }
+                }
+                $this->pdo->prepare('DELETE FROM incident_log WHERE uuid = :u')->execute(['u' => (string) $row['uuid']]);
+                $this->pdo->prepare('DELETE FROM events WHERE id = :id')->execute(['id' => $id]);
+                $st['fk_rejected'][(string) $row['uuid']] = time();
+                $out['removed']++;
+            }
+        }
+        $st['fk_totals']['confirmed'] = (int) ($st['fk_totals']['confirmed'] ?? 0) + $out['confirmed'];
+        $st['fk_totals']['rejected']  = (int) ($st['fk_totals']['rejected'] ?? 0) + $out['removed'];
+        self::saveState($this->storageDir, $st);
+        $out['left'] -= $out['checked'] + $out['failed'];
+        return $out;
     }
 
     /**
