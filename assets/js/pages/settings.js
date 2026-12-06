@@ -44,7 +44,7 @@
       title: 'Cameras & RTSP', sub: 'SenseStudio connection, live video bridge, RTSP sources and network health.' },
     { key: 'floorplans', label: 'Floor Plans', icon: 'layers',
       title: 'Floor Plans', sub: 'Factory floor plans with camera pins for movement playback.' },
-    { key: 'ai', label: 'AI Engine', icon: 'sparkles',
+    { key: 'ai', label: 'AI Engine', icon: 'sparkles', top: true,
       title: 'AI Engine', sub: 'The AI engine powers the assistant, reports and forecasts. Detections come from Vision AI.' },
     { key: 'detect', label: 'Customise detection', icon: 'filter',
       title: 'Customise detection', sub: 'Filter Vision AI detections per use case — forklift, PPE items — and set the confidence cut-offs.' },
@@ -56,11 +56,11 @@
       title: 'Attendance & overtime', sub: 'Shift rules and how overtime is captured from face sightings after shift end.' },
     { key: 'rules', label: 'Alert rules', icon: 'bell-ring', aliases: ['rules'],
       title: 'Alert rules', sub: 'Which detections e-mail or Telegram whom, how often, and when.' },
-    { key: 'roles', label: 'Roles & Permissions', icon: 'shield-check', perm: 'users',
+    { key: 'roles', label: 'Roles & Permissions', icon: 'shield-check', perm: 'users', top: true,
       title: 'Roles & Permissions', sub: 'What each role may do — and which pages and widgets it gets.' },
     { key: 'users', label: 'Users', icon: 'user-round', perm: 'users', aliases: ['users'],
       title: 'Users', sub: 'Sign-in accounts, roles, the employee each login belongs to, and leave allowances.' },
-    { key: 'integrations', label: 'Integrations', icon: 'puzzle',
+    { key: 'integrations', label: 'Integrations', icon: 'puzzle', top: true,
       title: 'Integrations', sub: 'Enterprise API key, outbound webhooks, alert channels and the system e-mail server.' }
   ];
   var META = {};
@@ -136,6 +136,8 @@
   function A() { return S.app || window.KJApp || null; }
   function toast(msg, tone) { if (window.KJModal && window.KJModal.toast) window.KJModal.toast(msg, tone || 'success'); }
   function canUsers() { return P.can('users'); }
+  /** The top role only (admin / superadmin) — not manager, which also has the users permission. */
+  function isTopAdmin() { var r = P.role(); return r === 'admin' || r === 'superadmin' || !(window.TMNS && window.TMNS.user); }
   function isAdminTier() { var r = P.role(); return r === 'admin' || r === 'superadmin' || P.can('users'); }
   function n0(x) { return Number(x) || 0; }
   /* AI model id → a plain tier name, so no vendor model names are shown. */
@@ -433,6 +435,7 @@
   function paintSection() {
     if (!S.el) return;
     var main = S.el.querySelector('[data-kjs-main]'); if (!main) return;
+    if (META[S.sec] && META[S.sec].top && !isTopAdmin()) S.sec = 'general';   // admin-only section via a direct link
     var m = META[S.sec] || META.general, r = RENDER[S.sec] || RENDER.general;
     var html;
     try { html = r(m); } catch (e) { html = '<div class="kjs-sec">' + P.h.emptyState({ icon: 'bug', title: 'This section failed to render', text: String(e && e.message || e) }) + '</div>'; }
@@ -504,7 +507,8 @@
     var danger = card({ icon: 'triangle-alert', tone: 'danger', cls: 'is-danger', title: 'Danger zone',
       sub: 'Deletes every stored detection, its attributes, incident tickets and comment history. Cameras, users, tokens and settings are kept.',
       actions: btn('purge-all', 'Delete all detections', 'trash-2', 'kj-btn-danger') });
-    return sec(m, '', tiles + data + '<div class="kjs-grid-2">' + rep + ret + '</div>' + tokens + danger);
+    // Endpoints & tokens and the danger zone are admin only.
+    return sec(m, '', tiles + data + '<div class="kjs-grid-2">' + rep + ret + '</div>' + (isTopAdmin() ? tokens + danger : ''));
   };
 
   /* ── Cameras & RTSP ─────────────────────────────────────────────────── */
@@ -623,7 +627,8 @@
     var net = card({ icon: 'network', title: 'Network test', sub: nd && nd.at ? String(nd.at).replace('T', ' ').slice(0, 19) + ' · ' + (ns.pass || 0) + ' pass · ' + (ns.warn || 0) + ' warn · ' + (ns.fail || 0) + ' fail' : 'TCP latency, loss, RTSP handshake, TTFB and throughput from the server to every source (up to ~50 s).',
       actions: btn('net-run', S.netBusy ? 'Testing…' : 'Run network test', 'gauge', 'kj-btn-secondary kj-btn-sm', '', S.netBusy ? ' disabled' : ''),
       body: (netRows.length ? '<div class="kj-table-wrap"><table class="kj-table"><thead><tr><th>Target</th><th class="kj-num">TCP</th><th class="kj-num">Loss</th><th class="kj-num">TTFB</th><th class="kj-num">Throughput</th><th>Result</th><th></th></tr></thead><tbody>' + netRows.join('') + '</tbody></table></div>' : '') + msgLine('net') });
-    return sec(m, chip(bs.text.split(' · ')[0], bs.tone, true), kpis + '<div class="kjs-grid-2">' + sense + vai + relay + '</div>' + live + sources + playbackCard(st, src) + net);
+    // Connection accounts / passwords (SenseStudio, Vision AI, relay) are admin only.
+    return sec(m, chip(bs.text.split(' · ')[0], bs.tone, true), kpis + (isTopAdmin() ? '<div class="kjs-grid-2">' + sense + vai + relay + '</div>' : '') + live + sources + playbackCard(st, src) + net);
   };
 
   /* ── Violation playback (agent B): NVR / camera RTSP playback, lib/Playback.php ── */
@@ -2683,6 +2688,9 @@
     if (s.legacy) d.legacy = s.legacy;
     if (s.aliases) d.aliases = s.aliases;
     if (s.key === 'custom') d.hidden = true;   // Custom detection section removed (top tabs + rail)
+    // Admin-only sections (integrations / API key, AI engine & keys, roles): hidden from every
+    // other role, incl. manager — evaluated when the menu is drawn (the role is known by then).
+    if (s.top) Object.defineProperty(d, 'hidden', { enumerable: true, get: function () { return !isTopAdmin(); } });
     SUBS[s.key] = d;
   });
 

@@ -2911,6 +2911,11 @@ try {
             $act  = $seg[1] ?? '';
             $host = $config['app']['url'] ?: ('https://' . ($_SERVER['HTTP_HOST'] ?? 'localhost'));
             if ($act === 'config' || $act === 'test') {
+                // Integration API key, webhooks: admin only — a signed-in manager / supervisor is refused.
+                require_once APP_ROOT . '/lib/Auth.php';
+                if ($provisionAdmin() === null && ($meI = Auth::user()) !== null && !Auth::isTopAdmin($meI)) {
+                    Response::error('Only an admin can view or change the integration settings.', 403);
+                }
                 if ($method === 'GET') {
                     $requireToken($config['auth']['read_token']);
                     Response::ok(['settings' => WsdSettings::forUi(WsdSettings::of($config)), 'events' => WsdSettings::WEBHOOK_EVENTS,
@@ -3204,6 +3209,9 @@ try {
         require_once APP_ROOT . '/lib/MailSettings.php';
         $mp = AiGuard::require(Database::connect($config['storage']));
         AiGuard::demand($mp, 'admin', 'settings');
+        if (!in_array(strtolower((string) ($mp['role'] ?? '')), ['admin', 'superadmin'], true)) {
+            Response::error('Only an admin can view or change the system e-mail server.', 403);
+        }
         $in = $method === 'POST' ? (json_decode(file_get_contents('php://input') ?: '', true) ?: []) : [];
 
         if ($route === '/mail/test') {
