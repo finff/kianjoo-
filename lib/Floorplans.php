@@ -641,19 +641,33 @@ final class Floorplans
             $in[] = ':p' . $i;
             $bind['p' . $i] = $id;
         }
-        $st = $this->pdo->prepare('SELECT id, stream, device_name, received_at, trigger_img_url, bk_image_url FROM events
+        // When the person was SEEN (camera trigger time), not when the detection was stored:
+        // Vision AI detections are pulled in batches, hours late after an outage. The stored
+        // window is widened by a day each side, then filtered on the seen time.
+        $bind['f'] = date('Y-m-d H:i:s', (strtotime($from) ?: time()) - 86400);
+        $bind['t'] = date('Y-m-d H:i:s', (strtotime($to) ?: time()) + 86400);
+        $st = $this->pdo->prepare('SELECT id, stream, device_name, received_at, trigger_time, trigger_img_url, bk_image_url FROM events
                                    WHERE person_id IN (' . implode(',', $in) . ') AND received_at >= :f AND received_at <= :t
                                    ORDER BY received_at ASC, id ASC LIMIT ' . self::MAX_PATH_ROWS);
         $st->execute($bind);
+        $fTs = strtotime($from) ?: 0;
+        $tTs = strtotime($to) ?: PHP_INT_MAX;
         $out = [];
         foreach ($st->fetchAll() as $r) {
+            $rcv = strtotime((string) $r['received_at']) ?: 0;
+            $trg = strtotime((string) ($r['trigger_time'] ?? '')) ?: 0;
+            // trust the trigger time unless it is implausible (camera clock far off)
+            $ts  = ($trg > 0 && $trg <= $rcv + 3600 && $trg >= $rcv - 3 * 86400) ? $trg : $rcv;
+            if ($ts < $fTs || $ts > $tTs) {
+                continue;
+            }
             $raw = (string) ($r['stream'] ?: $r['device_name'] ?: '');
             $out[] = [
                 'event_id'  => (int) $r['id'],
                 'cam'       => EventStore::streamLabel($raw),
                 'camera'    => $raw,
-                'ts'        => strtotime((string) $r['received_at']) ?: 0,
-                'time'      => (string) $r['received_at'],
+                'ts'        => $ts,
+                'time'      => date('Y-m-d H:i:s', $ts),
                 'has_image' => trim((string) ($r['bk_image_url'] ?? '')) !== '' || trim((string) ($r['trigger_img_url'] ?? '')) !== '',
             ];
         }
