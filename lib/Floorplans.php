@@ -461,6 +461,19 @@ final class Floorplans
      *
      * @return array<string, array{pin:array, plan_name:string, also_on:list<int>}>
      */
+    /**
+     * One key for every name a camera goes by: Vision AI / SenseStudio push "cam01", the live
+     * bridge stream "hcpkjcam1", "CAM1" … → "cam1" (so detections land on the floor-plan pin).
+     */
+    public static function camKey(string $id): string
+    {
+        $s = EventStore::streamLabel($id);
+        if (preg_match('/cam0*(\d+)$/', $s, $m)) {
+            return 'cam' . $m[1];
+        }
+        return $s;
+    }
+
     private function pinIndex(?int $preferPlan): array
     {
         $rows = $this->pdo->query('SELECT c.*, f.name AS plan_name, f.sort_order AS plan_sort
@@ -468,7 +481,7 @@ final class Floorplans
                                    WHERE f.active = 1 ORDER BY f.sort_order, f.id, c.id')->fetchAll();
         $idx = [];
         foreach ($rows as $r) {
-            $key = EventStore::streamLabel((string) $r['camera_id']);
+            $key = self::camKey((string) $r['camera_id']);
             $pid = (int) $r['floorplan_id'];
             if (!isset($idx[$key])) {
                 $idx[$key] = ['pin' => $r, 'plan_name' => (string) $r['plan_name'], 'also_on' => []];
@@ -696,14 +709,14 @@ final class Floorplans
         $pins   = $this->pinIndex($preferPlan);
         $cat    = [];
         foreach ($this->cameraCatalog() as $id => $c) {
-            $cat[EventStore::streamLabel($id)] = $c;   // events carry the alnum stream label
+            $cat[self::camKey($id)] = $c;   // events carry the alnum stream label (cam01 / hcpkjcam1 → cam1)
         }
 
         $waypoints = [];
         $unplaced  = [];
         $plans     = [];
         foreach ($runs as $r) {
-            $catRow = $cat[$r['cam']] ?? null;
+            $catRow = $cat[self::camKey($r['cam'])] ?? null;
             $wp = [
                 'seq'        => 0,
                 'camera_id'  => $r['cam'],
@@ -716,7 +729,7 @@ final class Floorplans
                 'event_id'   => $r['thumb_event'] ?? $r['event_ids'][0],
                 'thumb'      => $r['thumb_event'] !== null ? '/api/movement/thumb/' . $r['thumb_event'] : null,
             ];
-            $hit = $pins[$r['cam']] ?? null;
+            $hit = $pins[self::camKey($r['cam'])] ?? null;
             if ($hit === null) {
                 unset($wp['seq']);
                 $wp += ['floorplan_id' => null, 'x_pct' => null, 'y_pct' => null];
@@ -785,7 +798,7 @@ final class Floorplans
         $agg = [];
         $everyone = [];
         foreach ($st->fetchAll() as $r) {
-            $cam = EventStore::streamLabel((string) ($r['stream'] ?: $r['device_name'] ?: ''));
+            $cam = self::camKey((string) ($r['stream'] ?: $r['device_name'] ?: ''));
             $a   = $agg[$cam] ?? ['people' => [], 'detections' => 0, 'last_seen' => null];
             $a['detections']++;
             $pid = trim((string) ($r['person_id'] ?? ''));
@@ -804,7 +817,7 @@ final class Floorplans
                 continue;
             }
             foreach ($plan['pins'] as $p) {
-                $a = $agg[EventStore::streamLabel($p['camera_id'])] ?? null;
+                $a = $agg[self::camKey($p['camera_id'])] ?? null;
                 $pins[] = [
                     'pin_id'       => $p['id'],
                     'floorplan_id' => $plan['id'],
