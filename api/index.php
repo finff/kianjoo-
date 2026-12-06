@@ -224,6 +224,48 @@ try {
         exit;
     }
 
+    // POST /tickets/purge-legacy {apply?, sources?[]} [provision token]
+    // Tickets the old AI pipelines opened from the ngrok SenseStudio feed (recorded footage):
+    // forklift-PPE alert review (ai_alert), PPE-forklift pipeline (ai_pipeline), AI review
+    // queue (ai / score), custom detection (custom_detect). Default = dry run (counts only).
+    if ($route === '/tickets/purge-legacy' && $method === 'POST') {
+        $requireToken($config['auth']['provision_token']);
+        $in  = json_decode(file_get_contents('php://input') ?: '', true) ?: [];
+        $all = ['ai_alert', 'ai_pipeline', 'ai', 'score', 'custom_detect'];
+        $src = array_values(array_intersect($all, (array) ($in['sources'] ?? $all))) ?: $all;
+        $pdo = Database::connect($config['storage']);
+        $ph  = implode(',', array_fill(0, count($src), '?'));
+        $q   = $pdo->prepare("SELECT id, ticket_no, title, source, status, created_at FROM tickets WHERE source IN ($ph) ORDER BY id");
+        $q->execute($src);
+        $rows = $q->fetchAll();
+        $by = [];
+        foreach ($rows as $r) {
+            $by[$r['source']] = ($by[$r['source']] ?? 0) + 1;
+        }
+        $out = ['tickets' => count($rows), 'bySource' => (object) $by,
+                'sample' => array_map(static fn ($r) => $r['ticket_no'] . ' · ' . $r['created_at'] . ' · ' . mb_substr((string) $r['title'], 0, 80), array_slice($rows, -5))];
+        if (!empty($in['apply']) && $rows) {
+            $dir = (string) ($config['ai']['storage_dir'] ?? APP_ROOT . '/storage');
+            $root = realpath($dir);
+            $files = 0;
+            foreach (array_chunk(array_map(static fn ($r) => (int) $r['id'], $rows), 200) as $ids) {
+                $in2 = implode(',', $ids);
+                foreach ($pdo->query("SELECT stored_path FROM ticket_attachments WHERE ticket_id IN ($in2)") as $a) {
+                    $f = realpath($dir . '/' . ltrim((string) $a['stored_path'], '/'));
+                    if ($f && $root && str_starts_with($f, $root . DIRECTORY_SEPARATOR) && is_file($f) && @unlink($f)) {
+                        $files++;
+                    }
+                }
+                $pdo->exec("DELETE FROM ticket_attachments WHERE ticket_id IN ($in2)");
+                $pdo->exec("DELETE FROM ticket_messages WHERE ticket_id IN ($in2)");
+                $pdo->exec("DELETE FROM tickets WHERE id IN ($in2)");
+            }
+            $out['deleted'] = count($rows);
+            $out['files_removed'] = $files;
+        }
+        Response::ok($out);
+    }
+
     // GET  /vai/pull            → Vision AI detection pull status (last run, cursors, errors)
     // POST /vai/pull {dry?}     → run one pull now (dry: count only, store nothing)
     // [signed in + settings, or provision token]
