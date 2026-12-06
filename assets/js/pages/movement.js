@@ -387,15 +387,22 @@
   function pinsOf(plan) { return (plan && plan.pins) || []; }
   function paintPins() {
     var box = q('[data-mv-pins]'), plan = curPlan(); if (!box || !plan) return;
-    var activeWp = wps()[S.active];
+    var activeWp = wps()[S.active], all = wps(), hasPath = !!(S.path && all.length);
+    function atPin(w, p) { return w.floorplan_id === plan.id && ((w.pin_id && w.pin_id === p.id) || (Math.abs(N(w.x_pct) - N(p.x_pct)) < 0.01 && Math.abs(N(w.y_pct) - N(p.y_pct)) < 0.01)); }
     box.innerHTML = pinsOf(plan).map(function (p) {
-      var hot = activeWp && activeWp.floorplan_id === plan.id && ((activeWp.pin_id && activeWp.pin_id === p.id) ||
-        (Math.abs(N(activeWp.x_pct) - N(p.x_pct)) < 0.01 && Math.abs(N(activeWp.y_pct) - N(p.y_pct)) < 0.01));
-      var cls = 'mv-pin' + (hot ? ' is-active' : '') + (p.camera_known === false ? ' is-unknown' : '') + (p.live ? ' is-live' : '');
-      var title = (p.label || p.camera_id || 'Camera') + (p.location ? ' · ' + p.location : '');
+      var hot = activeWp && atPin(activeWp, p);
+      // How many times the selected person appeared on this camera (visits), plus detections.
+      var vis = hasPath ? all.filter(function (w) { return atPin(w, p); }) : [];
+      var dets = vis.reduce(function (t, w) { return t + (N(w.count) || 1); }, 0);
+      var cls = 'mv-pin' + (hot ? ' is-active' : '') + (p.camera_known === false ? ' is-unknown' : '') + (p.live ? ' is-live' : '') +
+        (hasPath ? (vis.length ? ' is-visited' : ' is-dim') : '');
+      var title = (p.label || p.camera_id || 'Camera') + (p.location ? ' · ' + p.location : '') +
+        (vis.length ? ' — seen ' + vis.length + (vis.length === 1 ? ' time' : ' times') + ' (' + dets + ' detections): ' +
+          vis.map(function (w) { return tHM(w.first_seen) + (w.last_seen && tHM(w.last_seen) !== tHM(w.first_seen) ? '–' + tHM(w.last_seen) : ''); }).join(', ') : '');
       return '<button type="button" class="' + cls + '" data-mv-pin="' + p.id + '" data-x="' + N(p.x_pct) + '" data-y="' + N(p.y_pct) + '" title="' + esc(title) + '"' +
         (S.edit ? '' : ' data-kj-modal="' + esc(spec('mv-camera', p.id)) + '"' + seedAttr({ name: p.label, pin: p, plan: plan.name })) + '>' +
         '<span class="mv-pin-ico">' + ico('video') + '</span><span class="mv-pin-lbl">' + esc(p.label || p.camera_id || 'Camera') + '</span>' +
+        (vis.length ? '<span class="mv-pin-count">×' + vis.length + '</span>' : '') +
         (S.edit ? '<span class="mv-pin-grip">' + ico('move') + '</span>' : '') + '</button>';
     }).join('');
     position(box);
@@ -443,39 +450,8 @@
     arrows.innerHTML = arrowHtml;
     position(arrows);
     Array.prototype.forEach.call(arrows.querySelectorAll('[data-a]'), function (n) { setVars(n, { '--a': n.getAttribute('data-a') + 'deg' }); });
-    // One marker per camera pin: the stop numbers seen there in a compact stack, so markers
-    // of neighbouring pins never pile up. A time label shows only for the playing / hovered stop.
-    var groups = [], gAt = {};
-    on.forEach(function (o) {
-      var key = N(o.w.x_pct).toFixed(2) + ',' + N(o.w.y_pct).toFixed(2);
-      if (gAt[key] == null) { gAt[key] = groups.length; groups.push({ x: N(o.w.x_pct), y: N(o.w.y_pct), items: [] }); }
-      groups[gAt[key]].items.push(o);
-    });
-    var html = groups.map(function (g) {
-      var hasActive = g.items.some(function (o) { return o.i === S.active; });
-      var shown = g.items.length > 4 ? g.items.slice(0, 2).concat([null], g.items.slice(-1)) : g.items;
-      var dots = shown.map(function (o) {
-        if (!o) return '<span class="mv-wp-more" title="' + esc(g.items.length - 3 + ' more stops here') + '">+' + (g.items.length - 3) + '</span>';
-        var w = o.w;
-        var cls = 'mv-wp-dot' + (w.seq === 1 ? ' is-start' : '') + (w.seq === last && last > 1 ? ' is-end' : '') + (o.i === S.active ? ' is-active' : '') + (S.active >= 0 && o.i < S.active ? ' is-done' : '');
-        return '<button type="button" class="' + cls + '" data-mv-stop="' + w.seq + '" title="' + esc('Stop ' + w.seq + ' · ' + (w.label || w.camera_name || '') + ' · ' + tHM(w.first_seen) + (w.last_seen && tHM(w.last_seen) !== tHM(w.first_seen) ? '–' + tHM(w.last_seen) : '')) + '"' +
-          ' aria-label="Stop ' + w.seq + ' at ' + esc(w.label || w.camera_name || '') + ', ' + tHM(w.first_seen) + '">' + w.seq + '</button>';
-      }).join('');
-      var act = g.items.filter(function (o) { return o.i === S.active; })[0];
-      var endO = g.items.filter(function (o) { return o.w.seq === last && last > 1; })[0];
-      var tl = act || endO;
-      var time = tl ? '<button type="button" class="mv-wp-time' + (tl === endO && !act ? ' is-end' : '') + '" data-mv-stop="' + tl.w.seq + '">' + tHM(tl.w.first_seen) + '</button>' : '';
-      var hop = '';
-      g.items.forEach(function (o) {
-        var nx = list[o.i + 1], pv = list[o.i - 1];
-        if (o.i === S.active || (!hasActive && o === g.items[g.items.length - 1])) {
-          if (nx && nx.floorplan_id && nx.floorplan_id !== plan.id) hop += '<button type="button" class="mv-hop" data-mv-act="plan" data-mv-plan="' + nx.floorplan_id + '" data-mv-goto="' + (o.i + 1) + '">' + ico('arrow-right') + esc(planName(nx.floorplan_id)) + '</button>';
-          if (pv && pv.floorplan_id && pv.floorplan_id !== plan.id && o.i === S.active) hop += '<button type="button" class="mv-hop is-in" data-mv-act="plan" data-mv-plan="' + pv.floorplan_id + '" data-mv-goto="' + (o.i - 1) + '">from ' + esc(planName(pv.floorplan_id)) + '</button>';
-        }
-      });
-      return '<div class="mv-wp mv-wp-group' + (hasActive ? ' is-active' : '') + '" data-x="' + g.x + '" data-y="' + g.y + '">' +
-        '<span class="mv-wp-stack">' + dots + '</span>' + time + hop + '</div>';
-    }).join('');
+    // Stops are shown on the camera pins themselves (highlighted, "×N" = times seen) — paintPins.
+    var html = '';
     // the travelling playhead dot
     var aw = list[S.active];
     if (aw && aw.floorplan_id === plan.id) html += '<span class="mv-runner" data-mv-runner data-x="' + N(aw.x_pct) + '" data-y="' + N(aw.y_pct) + '"></span>';

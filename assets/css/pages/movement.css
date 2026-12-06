@@ -355,3 +355,13 @@
 .mv-wp-group .mv-wp-time { height: 20px; font-size: 11px; padding: 0 5px; }
 .mv-wp-group .mv-wp-time.is-end { border-color: var(--kj-danger); color: var(--kj-danger); }
 .mv-wp-group.is-active { z-index: 8; }
+
+/* Selected person: cameras they appeared on are highlighted with a count, the rest fade. */
+.mv-pin.is-visited { background: var(--kj-warn, #f59e0b); box-shadow: 0 0 0 3px rgba(245, 158, 11, .35), 0 4px 14px rgba(16, 42, 92, .35); z-index: 4; }
+.mv-pin.is-visited::after { border-top-color: var(--kj-warn, #f59e0b); }
+.mv-pin.is-visited .mv-pin-ico::after { border-color: var(--kj-warn, #f59e0b); }
+.mv-pin.is-dim { opacity: .4; }
+.mv-pin.is-dim:hover { opacity: 1; }
+.mv-pin-count { margin-left: 2px; min-width: 24px; height: 20px; padding: 0 6px; border-radius: 10px; background: #fff; color: #b45309; font-weight: 800; font-size: 12px; display: inline-grid; place-items: center; font-variant-numeric: tabular-nums; }
+.mv-pin.is-active { background: var(--kj-danger, #ef4444); }
+.mv-pin.is-active::after { border-top-color: var(--kj-danger, #ef4444); }
