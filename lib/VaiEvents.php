@@ -426,6 +426,14 @@ final class VaiEvents
             if (!$dry) {
                 self::saveState($this->storageDir, $st);
             }
+            // Spare AI checks this run: re-check forklift detections stored unverified earlier.
+            if (!$dry && $fkFilter && $this->verifyLeft > 0 && empty($out['ai_pending']) && empty($out['ai_unavailable'])) {
+                try {
+                    $out['reverify'] = $this->reverifyForklift($this->verifyLeft);
+                } catch (Throwable $e) {
+                    error_log('[vai events] reverify: ' . $e->getMessage());
+                }
+            }
             // Name the person on PPE / forklift detections from a face match on the same camera.
             if (!$dry) {
                 try {

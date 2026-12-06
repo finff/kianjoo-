@@ -625,6 +625,53 @@ try {
         Response::ok(['purged' => $before]);
     }
 
+    // POST /events/purge-legacy {streams?[], apply?} [provision token]
+    // Detections that did NOT come from Vision AI (old ngrok SenseStudio pushes, which replayed
+    // recorded footage) — with their incident tickets (INC-…) and derived rows. Without
+    // `streams` it only reports the breakdown; `apply` deletes the listed streams' rows.
+    if ($route === '/events/purge-legacy' && $method === 'POST') {
+        $requireToken($config['auth']['provision_token']);
+        @set_time_limit(120);
+        $in  = json_decode(file_get_contents('php://input') ?: '', true) ?: [];
+        $pdo = Database::connect($config['storage']);
+        $where = "COALESCE(msg_source, '') <> 'vai'";
+        $brk = [];
+        foreach ($pdo->query("SELECT stream, COUNT(*) n, SUM(CASE WHEN ticket_no IS NOT NULL AND ticket_no <> '' THEN 1 ELSE 0 END) inc,
+                                     MIN(received_at) a, MAX(received_at) b FROM events WHERE $where GROUP BY stream ORDER BY n DESC") as $r) {
+            $brk[] = ['stream' => $r['stream'], 'events' => (int) $r['n'], 'incidents' => (int) $r['inc'], 'from' => $r['a'], 'to' => $r['b']];
+        }
+        $out = ['legacy' => $brk];
+        $streams = array_values(array_filter(array_map(static fn ($x) => strtolower(preg_replace('/[^a-z0-9]/i', '', (string) $x)), (array) ($in['streams'] ?? []))));
+        if ($streams && !empty($in['apply'])) {
+            $ph = implode(',', array_fill(0, count($streams), '?'));
+            $sel = $pdo->prepare("SELECT id, uuid FROM events WHERE $where AND stream IN ($ph) ORDER BY id LIMIT 2000");
+            $del = 0;
+            $t0 = microtime(true);
+            do {
+                $sel->execute($streams);
+                $rows = $sel->fetchAll(PDO::FETCH_ASSOC);
+                if (!$rows) {
+                    break;
+                }
+                $ids = implode(',', array_map(static fn ($r) => (int) $r['id'], $rows));
+                foreach (['event_attributes', 'forklift_events', 'ppe_checks', 'behaviour_events', 'restricted_events'] as $t) {
+                    try {
+                        $pdo->exec("DELETE FROM {$t} WHERE event_id IN ($ids)");
+                    } catch (Throwable $e) {
+                    }
+                }
+                $uu = array_values(array_filter(array_map(static fn ($r) => (string) $r['uuid'], $rows)));
+                foreach (array_chunk($uu, 500) as $c) {
+                    $pdo->prepare('DELETE FROM incident_log WHERE uuid IN (' . implode(',', array_fill(0, count($c), '?')) . ')')->execute($c);
+                }
+                $pdo->exec("DELETE FROM events WHERE id IN ($ids)");
+                $del += count($rows);
+            } while (microtime(true) - $t0 < 90);
+            $out['deleted'] = $del;
+        }
+        Response::ok($out);
+    }
+
     // POST /events/delete {id} → remove one stored detection (e.g. a test push).  [provision token]
     if ($route === '/events/delete' && $method === 'POST') {
         $requireToken($config['auth']['provision_token']);
