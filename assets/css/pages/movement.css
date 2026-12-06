@@ -341,7 +341,17 @@
 .mv-floor-del { color: var(--kj-danger, #dc2626); }
 .mv-floor-del:hover { background: color-mix(in srgb, var(--kj-danger, #dc2626) 10%, transparent); color: var(--kj-danger, #dc2626); }
 
-/* Revisits of one pin stack in a column under it; only the newest-shown time label of the
-   stack stays visible (others on hover / when active) so labels never overlap. */
-.mv-wp:not([data-k="0"]):not(.is-active):not(:hover) .mv-wp-time { display: none; }
-.mv-wp:not([data-k="0"]) .mv-wp-dot { width: 22px; height: 22px; border-width: 2px; }
+/* One marker per pin: stop numbers stacked like avatars just under the camera pin. */
+.mv-wp.mv-wp-group { transform: translate(-11px, 8px); flex-wrap: nowrap; }
+.mv-wp-stack { display: inline-flex; align-items: center; }
+.mv-wp-group .mv-wp-dot { width: 22px; height: 22px; border-width: 2px; font-size: 11px; position: relative; }
+.mv-wp-group .mv-wp-dot + .mv-wp-dot, .mv-wp-group .mv-wp-more { margin-left: -6px; }
+.mv-wp-group .mv-wp-dot.is-start { background: var(--kj-success); }
+.mv-wp-group .mv-wp-dot.is-end { background: var(--kj-danger); }
+.mv-wp-group .mv-wp-dot.is-done { opacity: .75; }
+.mv-wp-group .mv-wp-dot.is-active { z-index: 2; transform: scale(1.2); box-shadow: 0 0 0 3px var(--kj-primary-ring), 0 3px 10px rgba(16, 42, 92, .4); }
+.mv-wp-group .mv-wp-dot:hover { z-index: 3; transform: scale(1.15); }
+.mv-wp-more { height: 22px; min-width: 22px; padding: 0 4px; border-radius: 11px; border: 2px solid #fff; background: var(--kj-surface-2, #33415c); color: var(--kj-text); font-size: 10px; font-weight: 700; display: inline-grid; place-items: center; }
+.mv-wp-group .mv-wp-time { height: 20px; font-size: 11px; padding: 0 5px; }
+.mv-wp-group .mv-wp-time.is-end { border-color: var(--kj-danger); color: var(--kj-danger); }
+.mv-wp-group.is-active { z-index: 8; }
