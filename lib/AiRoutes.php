@@ -96,7 +96,29 @@ if ($route === '/pipeline/run') {
             error_log('[pipeline] vai events: ' . $e->getMessage());
         }
     }
-    Response::ok(['ran_at' => date('c'), 'stats' => $stats, 'vai_events' => $vaiRun]);
+    // The same automations the dashboard poll triggers (feed.php), so they keep running from the
+    // every-minute cron when nobody has the dashboard open: scheduled report e-mail, behaviour
+    // scan, unattended-alert escalation, daily data-retention purge. Each self-throttles.
+    $auto = [];
+    if (empty($o['dry_run'])) {
+        $jobs = [
+            'report'     => static function () use ($config, $aiPdo) { require_once APP_ROOT . '/lib/Insights.php'; return Reporter::maybeSend($config, $aiPdo); },
+            'behaviour'  => static function () use ($config, $aiPdo) { require_once APP_ROOT . '/lib/Behaviour.php'; require_once APP_ROOT . '/lib/EventStore.php';
+                                return (new Behaviour($aiPdo, $config, new EventStore($aiPdo, $config)))->maybeScan(60); },
+            'escalation' => static function () use ($config, $aiPdo) { require_once APP_ROOT . '/lib/Escalation.php'; return Escalation::maybeRun($config, $aiPdo, 60); },
+            'retention'  => static function () use ($config, $aiPdo) { require_once APP_ROOT . '/lib/Retention.php'; return Retention::maybeRun($aiPdo, $config, 86400, 1500); },
+        ];
+        foreach ($jobs as $k => $fn) {
+            try {
+                $r = $fn();
+                $auto[$k] = is_scalar($r) || $r === null ? $r : 'ran';
+            } catch (Throwable $e) {
+                $auto[$k] = 'error: ' . mb_substr($e->getMessage(), 0, 120);
+                error_log('[pipeline] ' . $k . ': ' . $e->getMessage());
+            }
+        }
+    }
+    Response::ok(['ran_at' => date('c'), 'stats' => $stats, 'vai_events' => $vaiRun, 'automations' => $auto]);
 }
 
 // ── Assistant chat ──────────────────────────────────────────
