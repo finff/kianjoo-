@@ -140,7 +140,7 @@
   var S = null;
   function fresh(el, app) {
     var role = String(((T().user || {}).role) || '').toLowerCase();
-    var tier = (role === 'admin' || role === 'superadmin') ? 'admin' : (role === 'supervisor' ? 'supervisor' : (role ? 'staff' : 'admin'));
+    var tier = (role === 'admin' || role === 'superadmin' || role === 'manager') ? 'admin' : (role === 'supervisor' ? 'supervisor' : (role ? 'staff' : 'admin'));
     return {
       el: el, app: app, tier: tier, viewer: tier !== 'staff',
       plans: null, plansErr: '', canManage: false, planId: null,

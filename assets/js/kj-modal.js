@@ -943,7 +943,7 @@
   function ivAllowed() {
     var u = (window.TMNS && window.TMNS.user) || {};
     var r = String(u.role || '').toLowerCase(), p = u.perms || {};
-    if (r === 'admin' || r === 'superadmin' || r === 'supervisor') return true;
+    if (r === 'admin' || r === 'superadmin' || r === 'manager' || r === 'supervisor') return true;
     if (r === 'operator' || r === 'viewer' || r === 'staff' || r === 'user' || !r) return false;
     return !!(p.users || p.settings);
   }

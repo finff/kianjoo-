@@ -2951,6 +2951,10 @@ try {
     // ── User & role management (session + `users` permission) ──
     if ($route === '/users' || strpos($route, '/users/') === 0 || $route === '/roles') {
         require_once APP_ROOT . '/lib/Auth.php';
+        if (Auth::user() === null) {
+            // The page can still show the cached sign-in while the server session has expired (12 h).
+            Response::error('Your sign-in has expired — sign out and sign in again.', 401);
+        }
         if (!Auth::can('users')) {
             Response::error('Forbidden: user-management permission required.', 403);
         }
@@ -2961,6 +2965,9 @@ try {
 
         if ($route === '/roles') {
             if ($method === 'POST') {
+                if (!Auth::isTopAdmin($me)) {
+                    Response::error('Only an admin can change roles and permissions.', 403);
+                }
                 // {action: save|delete, name, desc?, perms?{}}
                 $name = strtolower(preg_replace('/[^a-z0-9_\-]/i', '', (string) ($in['name'] ?? '')));
                 if ($name === '') {
@@ -3008,6 +3015,11 @@ try {
             $u = $cur->fetch();
             if (!$u) {
                 Response::error('User not found.', 404);
+            }
+            // A manager (users permission, not admin) cannot touch admin accounts or hand out admin.
+            if (!Auth::isTopAdmin($me) && (in_array(strtolower((string) $u['role']), ['admin', 'superadmin'], true)
+                    || in_array(strtolower((string) ($in['role'] ?? '')), ['admin', 'superadmin'], true))) {
+                Response::error('Only an admin can change admin accounts or give the admin role.', 403);
             }
             if (($in['action'] ?? 'update') === 'delete') {
                 if ((int) $u['id'] === (int) $me['id']) {
@@ -3058,6 +3070,9 @@ try {
                 Response::error('Username and a password of 8+ characters are required.', 422);
             }
             $role = isset(Auth::roles()[$in['role'] ?? '']) ? $in['role'] : 'operator';
+            if (!Auth::isTopAdmin($me) && in_array(strtolower((string) $role), ['admin', 'superadmin'], true)) {
+                Response::error('Only an admin can create admin accounts.', 403);
+            }
             try {
                 $pdo->prepare('INSERT INTO users (username, display_name, email, password_hash, role, active, created_at)
                                VALUES (:u, :d, :e, :p, :r, 1, :now)')

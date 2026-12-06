@@ -1066,7 +1066,7 @@
         // app.js parks a failed relay on snapshots for 60 s (videoSrc() returns '');
         // opening the modal is an explicit request for live, so always try afresh.
         if (a && a._relayFail) { delete a._relayFail[stream]; delete a._relayFail[low(stream)]; }
-        var supervisor = ['admin', 'superadmin', 'supervisor'].indexOf(window.KJPages ? window.KJPages.role() : '') >= 0 || !(window.TMNS && window.TMNS.user);
+        var supervisor = ['admin', 'superadmin', 'manager', 'supervisor'].indexOf(window.KJPages ? window.KJPages.role() : '') >= 0 || !(window.TMNS && window.TMNS.user);
         return Promise.all([
           h.soft(h.api('/events/latest/' + enc(stream))),
           supervisor ? h.soft(h.api('/movement/camera/' + enc(low(stream)), { limit: 8 })) : Promise.resolve(null),

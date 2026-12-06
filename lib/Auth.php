@@ -26,6 +26,10 @@ final class Auth
     public const DEFAULT_ROLES = [
         'admin'      => ['desc' => 'Full access incl. user management',
                          'perms' => ['view' => true, 'triage' => true, 'tickets' => true, 'reports' => true, 'settings' => true, 'users' => true]],
+        // One level under admin: everything, incl. managing users — but cannot edit roles &
+        // permissions, and cannot create, change or remove admin accounts (api/index.php /users).
+        'manager'    => ['desc' => 'Manager — everything except editing roles and managing admin accounts',
+                         'perms' => ['view' => true, 'triage' => true, 'tickets' => true, 'reports' => true, 'settings' => true, 'users' => true]],
         'supervisor' => ['desc' => 'Operations lead — everything except user management',
                          'perms' => ['view' => true, 'triage' => true, 'tickets' => true, 'reports' => true, 'settings' => true, 'users' => false]],
         'operator'   => ['desc' => 'SOC operator — triage and ticket handling',
@@ -114,6 +118,13 @@ final class Auth
         self::session();
         $u = $_SESSION['tmns_user'] ?? null;
         return is_array($u) ? $u : null;
+    }
+
+    /** True for the top role (admin / superadmin) — the only one that may edit roles or admin accounts. */
+    public static function isTopAdmin(?array $u = null): bool
+    {
+        $u ??= self::user();
+        return $u !== null && in_array(strtolower((string) ($u['role'] ?? '')), ['admin', 'superadmin'], true);
     }
 
     public static function can(string $perm): bool
