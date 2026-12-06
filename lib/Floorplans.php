@@ -697,6 +697,40 @@ final class Floorplans
     }
 
     /**
+     * Two cameras covering the same spot (e.g. CAM08 / CAM09 at one entrance) see a person
+     * alternately within seconds: A B A B … A revisit of a camera among the last two stops
+     * within $sec of leaving it joins that stop instead of becoming a new one.
+     */
+    public static function mergeBounces(array $runs, int $sec): array
+    {
+        $out = [];
+        foreach ($runs as $r) {
+            $n = count($out);
+            $hit = null;
+            for ($j = $n - 1; $j >= max(0, $n - 2); $j--) {
+                if (self::camKey($out[$j]['cam']) === self::camKey($r['cam']) && $r['first_ts'] - $out[$j]['last_ts'] <= $sec) {
+                    $hit = $j;
+                    break;
+                }
+            }
+            if ($hit === null) {
+                $out[] = $r;
+                continue;
+            }
+            $o = &$out[$hit];
+            if ($r['last_ts'] > $o['last_ts']) {
+                $o['last_ts'] = $r['last_ts'];
+                $o['last_seen'] = $r['last_seen'];
+            }
+            $o['count'] += $r['count'];
+            $o['event_ids'] = array_merge($o['event_ids'], $r['event_ids']);
+            $o['thumb_event'] ??= $r['thumb_event'];
+            unset($o);
+        }
+        return $out;
+    }
+
+    /**
      * Ordered waypoints for one person over [$from, $to].
      *
      * @param bool $redact staff view: drop camera_id / event ids
@@ -705,7 +739,7 @@ final class Floorplans
     {
         $gapMin = max(1, min(240, $gapMin));
         $dets   = $this->detections($pid, $from, $to);
-        $runs   = self::collapse($dets, $gapMin * 60);
+        $runs   = self::mergeBounces(self::collapse($dets, $gapMin * 60), 180);
         $pins   = $this->pinIndex($preferPlan);
         $cat    = [];
         foreach ($this->cameraCatalog() as $id => $c) {
@@ -958,6 +992,18 @@ final class Floorplans
         foreach (['bk_image_url', 'trigger_img_url'] as $col) {
             $src = trim((string) ($r[$col] ?? ''));
             if ($src === '') {
+                continue;
+            }
+            // Vision AI images (/api/vai/image?k=…): read from the VAI cache / API directly — the
+            // web host cannot fetch its own URL.
+            if (str_contains($src, '/api/vai/image')) {
+                parse_str((string) parse_url($src, PHP_URL_QUERY), $qs);
+                require_once __DIR__ . '/VaiEvents.php';
+                $bytes = !empty($qs['k']) ? VaiEvents::image($this->config, $this->appRoot . '/storage', (string) $qs['k']) : null;
+                if ($bytes !== null && ImageTool::toWebp($bytes, $file, 70, self::THUMB_EDGE) !== null) {
+                    @unlink($fail);
+                    return $file;
+                }
                 continue;
             }
             $img = ImageTool::fetch($store->fullUrl($src), $this->appRoot);

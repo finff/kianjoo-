@@ -152,7 +152,7 @@
 @keyframes mv-pulse { 0% { box-shadow: 0 0 0 0 rgba(249, 115, 22, .55); } 100% { box-shadow: 0 0 0 16px rgba(249, 115, 22, 0); } }
 
 /* waypoints */
-.mv-wp { position: absolute; left: var(--x); top: var(--y); transform: translate(calc(-13px + var(--k, 0) * 30px), calc(4px + var(--k, 0) * 6px)); display: flex; align-items: center; gap: 4px; z-index: 3; pointer-events: none; }
+.mv-wp { position: absolute; left: var(--x); top: var(--y); transform: translate(-13px, calc(6px + var(--k, 0) * 30px)); display: flex; align-items: center; gap: 4px; z-index: 3; pointer-events: none; }
 .mv-wp > * { pointer-events: auto; }
 .mv-wp-dot { width: 26px; height: 26px; border-radius: 50%; border: 3px solid #fff; background: var(--kj-primary); color: #fff; font: inherit; font-size: var(--kj-fs-xs); font-weight: var(--kj-fw-black); display: grid; place-items: center; cursor: pointer; box-shadow: 0 2px 8px rgba(16, 42, 92, .35); padding: 0; }
 .mv-wp.is-start .mv-wp-dot { background: var(--kj-success); }
@@ -340,3 +340,8 @@
 .mv-floor-tools { display: flex; flex-wrap: wrap; gap: 6px; width: 100%; margin-top: 4px; }
 .mv-floor-del { color: var(--kj-danger, #dc2626); }
 .mv-floor-del:hover { background: color-mix(in srgb, var(--kj-danger, #dc2626) 10%, transparent); color: var(--kj-danger, #dc2626); }
+
+/* Revisits of one pin stack in a column under it; only the newest-shown time label of the
+   stack stays visible (others on hover / when active) so labels never overlap. */
+.mv-wp:not([data-k="0"]):not(.is-active):not(:hover) .mv-wp-time { display: none; }
+.mv-wp:not([data-k="0"]) .mv-wp-dot { width: 22px; height: 22px; border-width: 2px; }
