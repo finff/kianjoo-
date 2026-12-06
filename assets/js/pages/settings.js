@@ -1039,6 +1039,7 @@
     // AI filtering per use case: forklift on/off, PPE per item (Vision AI detections, lib/VaiEvents.php).
     var adm = isAdminTier(), fkOn = st.vai_forklift_ai !== false, ppeOn = Array.isArray(st.vai_ppe_ai_items) ? st.vai_ppe_ai_items : [];
     var fst = st.vai_ai_filter || {}, ff = fst.forklift || {}, pf = fst.ppe || {};
+    var fkPpe = Array.isArray(st.vai_forklift_ppe) ? st.vai_forklift_ppe : ['vest', 'helmet', 'boots'];
     var PPE_IT = [['gloves', 'Safety gloves', 'hand'], ['helmet', 'Safety helmet', 'hard-hat'], ['vest', 'Safety vest', 'shirt'], ['goggles', 'Safety goggles', 'glasses'],
       ['boots', 'Safety boots', 'footprints'], ['hairnet', 'Hair net', 'user-round'], ['ear', 'Ear protection', 'ear']];
     var filt = card({ icon: 'filter', tone: 'primary', title: 'AI filtering', sub: 'The AI double-checks Vision AI detections before they count, to cut false alarms. Applies to new detections.',
@@ -1048,7 +1049,14 @@
           fkOn ? 'On — a forklift detection is kept only when the AI sees the person on / operating a forklift; people walking past are dropped.'
                : 'Off — every Vision AI forklift detection is kept as-is.',
           sw('aif-fk', fkOn, null, 'Forklift AI filter', !adm),
-          (ff.since ? chip(n0(ff.confirmed) + ' kept', 'success') + ' ' + chip(n0(ff.rejected) + ' dropped', n0(ff.rejected) ? 'orange' : '') + ' <span class="kjs-muted">since ' + esc(String(ff.since).slice(0, 16)) + '</span>' : '')) +
+          (ff.since ? chip(n0(ff.confirmed) + ' kept', 'success') + ' ' + chip(n0(ff.rejected) + ' dropped', n0(ff.rejected) ? 'orange' : '') + ' ' + chip(n0(ff.no_ppe) + ' driving without PPE', n0(ff.no_ppe) ? 'danger' : '') + ' <span class="kjs-muted">since ' + esc(String(ff.since).slice(0, 16)) + '</span>' : '')) +
+        row('hard-hat', 'Driving forklift without PPE',
+          fkOn ? 'The AI also checks the driver. A clearly missing item below raises a High "Driving forklift without PPE" violation; an item it cannot see is not a violation.'
+               : 'Needs the Forklift filter on.',
+          '<div class="kjs-opts" role="group" aria-label="Driver PPE">' + [['vest', 'Reflective vest'], ['helmet', 'Helmet'], ['boots', 'Safety boots']].map(function (o) {
+            var on = fkPpe.indexOf(o[0]) >= 0;
+            return '<button type="button" class="kjs-opt' + (on ? ' is-on' : '') + '" aria-pressed="' + on + '" data-kjs-act="aif-fkppe" data-arg="' + o[0] + '"' + (adm && fkOn ? '' : ' disabled') + '>' + esc(o[1]) + '</button>';
+          }).join('') + '</div>') +
         '</div>' +
         '<div class="kj-label" style="margin-top:12px">PPE — check "not wearing" before it counts as a violation</div>' +
         '<div class="kjs-rows">' + PPE_IT.map(function (it) {
@@ -1683,6 +1691,14 @@
       var on = st.vai_forklift_ai === false;
       post('/settings', { vai_forklift_ai: on }).then(function () {
         st.vai_forklift_ai = on; toast(on ? 'Forklift AI filter on' : 'Forklift AI filter off'); paintSection();
+      }, function (e) { toast(e.message, 'danger'); });
+    },
+    'aif-fkppe': function (el) {
+      var st = S.data.settings; if (!st) return;
+      var it = el.getAttribute('data-arg'), cur = Array.isArray(st.vai_forklift_ppe) ? st.vai_forklift_ppe.slice() : ['vest', 'helmet', 'boots'], i = cur.indexOf(it);
+      if (i >= 0) cur.splice(i, 1); else cur.push(it);
+      post('/settings', { vai_forklift_ppe: cur }).then(function () {
+        st.vai_forklift_ppe = cur; toast('Driver PPE check ' + (i >= 0 ? 'off' : 'on') + ' for ' + it); paintSection();
       }, function (e) { toast(e.message, 'danger'); });
     },
     'aif-ppe': function (el) {

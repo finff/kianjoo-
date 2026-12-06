@@ -137,6 +137,16 @@ final class EventStore
                 $fkJudge = Forklift::judge($fkZone, time());
                 $decoded['map'] = Forklift::tag($decoded['map'], $fkZone, $fkJudge, (string) $stream);
             }
+            // Vision AI forklift filter saw the driver without PPE (lib/VaiEvents.php):
+            // "Driving forklift without PPE" — a forklift violation (High).
+            if ($fkJudge !== null && !empty($payload['fkOpMissing']) && is_array($payload['fkOpMissing'])) {
+                require_once __DIR__ . '/Ppe.php';
+                $miss = Ppe::missingText(array_map('strval', $payload['fkOpMissing']));
+                $fkJudge = ['verdict' => 'violation', 'rule' => $fkJudge['rule'] ?? '', 'kind' => 'operator',
+                            'reason' => 'Driving forklift without PPE — no ' . $miss];
+                $decoded['map']['FkVerdict']   = 'violation';
+                $decoded['map']['FkOpMissing'] = $miss;
+            }
             // Workstream B: forklift operator PPE (people within ±N s of a forklift)
             // and pedestrians in forklift-only zones.
             if (!empty($this->cfg['forklift']['zones'])) {

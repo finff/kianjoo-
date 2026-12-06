@@ -2097,6 +2097,9 @@ try {
             if (array_key_exists('vai_forklift_ai', $in)) {
                 $out['vai_forklift_ai'] = filter_var($in['vai_forklift_ai'], FILTER_VALIDATE_BOOLEAN);
             }
+            if (array_key_exists('vai_forklift_ppe', $in) && is_array($in['vai_forklift_ppe'])) {
+                $out['vai_forklift_ppe'] = array_values(array_intersect(['vest', 'helmet', 'boots'], array_map('strval', $in['vai_forklift_ppe'])));
+            }
             if (array_key_exists('vai_ppe_ai_items', $in) && is_array($in['vai_ppe_ai_items'])) {
                 $out['vai_ppe_ai_items'] = array_values(array_intersect(['helmet', 'vest', 'goggles', 'gloves', 'boots', 'hairnet', 'ear'],
                     array_map('strval', $in['vai_ppe_ai_items'])));
@@ -2398,6 +2401,7 @@ try {
             'ai_detection'    => (bool) ($config['ai']['detection'] ?? true),
             'vai_forklift_ai' => (bool) ($config['vai_events']['forklift_ai'] ?? true),
             'vai_ppe_ai_items'=> array_values((array) ($config['vai_events']['ppe_ai_items'] ?? [])),
+            'vai_forklift_ppe'=> array_values((array) ($config['vai_events']['forklift_ppe'] ?? ['vest', 'helmet', 'boots'])),
             'vai_ai_filter'   => (static function (): object {
                 require_once APP_ROOT . '/lib/VaiEvents.php';
                 $st = VaiEvents::state(APP_ROOT . '/storage');

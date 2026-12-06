@@ -52,7 +52,7 @@ final class Claude
         'custom_detect_fast'   => ['haiku',  1500,  'low',    45],
         // Vision AI forklift filter (lib/VaiEvents.php): "is this person on a forklift?" — one of the
         // two detection uses the site still makes of the AI (with ppe_verify); deliberately not in DETECTION_USES.
-        'forklift_verify'      => ['haiku',  400,   'low',    30],
+        'forklift_verify'      => ['haiku',  600,   'low',    30],
         // Vision AI PPE filter (lib/VaiEvents.php): "is this person wearing gloves / helmet / …?".
         'ppe_verify'           => ['haiku',  500,   'low',    30],
         'report'               => ['sonnet', 16000, 'medium', 240],

@@ -201,6 +201,9 @@ if ($app) {
     // operating a forklift (lib/VaiEvents.php). On by default; vai_forklift_ai = false turns it off.
     $config['vai_events']['forklift_ai'] = !in_array($app['vai_forklift_ai'] ?? true, [false, 0, '0', 'false', 'off'], true);
     $config['vai_events']['forklift_min_conf'] = max(0.3, min(0.95, (float) ($app['vai_forklift_min_conf'] ?? 0.6)));
+    // Driver PPE checked by the forklift AI filter ("Driving forklift without PPE"): vest / helmet / boots.
+    $config['vai_events']['forklift_ppe'] = array_values(array_intersect(['vest', 'helmet', 'boots'],
+        array_map('strval', (array) ($app['vai_forklift_ppe'] ?? ['vest', 'helmet', 'boots']))));
     // PPE AI filter: PPE items (gloves, helmet, …) for which a VAI "missing" verdict is double-checked
     // by the AI before it counts as a violation (lib/VaiEvents.php). Off for every item by default.
     $config['vai_events']['ppe_ai_items'] = array_values(array_intersect(

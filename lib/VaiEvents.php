@@ -82,19 +82,33 @@ final class VaiEvents
         $this->verifyLeft--;
         $img = is_array($r['detect'] ?? null) ? ImageTool::cropBox($raw, $r['detect']) : null;
         $img ??= ImageTool::forVision($raw, 'image/jpeg', 1024);
+        // Driver PPE checked at the same time ("Driving forklift without PPE"): vest / helmet / boots.
+        $ppeIt = array_values(array_intersect(['vest', 'helmet', 'boots'], (array) ($this->config['vai_events']['forklift_ppe'] ?? ['vest', 'helmet', 'boots'])));
+        $ppeProps = [];
+        foreach ($ppeIt as $it) {
+            $ppeProps[$it] = ['type' => 'object', 'additionalProperties' => false, 'required' => ['worn', 'visible'],
+                'properties' => ['worn' => ['type' => 'boolean'], 'visible' => ['type' => 'boolean']]];
+        }
+        $props = [
+            'person_on_forklift' => ['type' => 'boolean'],
+            'forklift_visible'   => ['type' => 'boolean'],
+            'confidence'         => ['type' => 'number'],
+            'reason'             => ['type' => 'string'],
+        ];
+        if ($ppeIt) {
+            $props['driver_ppe'] = ['type' => 'object', 'additionalProperties' => false, 'required' => $ppeIt, 'properties' => $ppeProps];
+        }
         $schema = ['type' => 'object', 'additionalProperties' => false,
-            'required' => ['person_on_forklift', 'forklift_visible', 'confidence', 'reason'],
-            'properties' => [
-                'person_on_forklift' => ['type' => 'boolean'],
-                'forklift_visible'   => ['type' => 'boolean'],
-                'confidence'         => ['type' => 'number'],
-                'reason'             => ['type' => 'string'],
-            ]];
+            'required' => array_keys($props), 'properties' => $props];
         $system = 'You verify forklift safety detections from factory CCTV. A camera rule flagged the person near the '
             . 'centre of this image. Answer only from what is visible. person_on_forklift = true only when that person '
             . 'is riding, seated on, standing on, or driving/operating a forklift (counterbalance, reach truck, '
             . 'pallet stacker with operator platform). Someone walking past, standing beside, pushing a hand pallet '
-            . 'jack, or carrying goods is false. confidence 0-1. reason: one short sentence.';
+            . 'jack, or carrying goods is false. confidence 0-1. reason: one short sentence.'
+            . ($ppeIt ? ' driver_ppe: for the person on the forklift only — vest = high-visibility / reflective safety vest, '
+                . 'helmet = safety helmet / hard hat (a cap, hair net or cloth hat is NOT a helmet), boots = safety boots / '
+                . 'safety shoes. visible = false when that body part is hidden or too blurry to tell; worn = true only when '
+                . 'you can actually see it worn.' : '');
         $res = $claude->json('forklift_verify', $system, [['role' => 'user', 'content' => [
             Claude::imageBlock($img['bytes'], $img['mime']),
             ['type' => 'text', 'text' => 'Is the flagged person on or operating a forklift?'],
@@ -107,7 +121,19 @@ final class VaiEvents
         $d    = $res['data'];
         $conf = isset($d['confidence']) ? (float) $d['confidence'] : null;
         $min  = (float) ($this->config['vai_events']['forklift_min_conf'] ?? 0.6);
+        $miss = $worn = $unseen = [];
+        foreach ($ppeIt as $it) {
+            $v = $d['driver_ppe'][$it] ?? null;
+            if (!is_array($v) || empty($v['visible'])) {
+                $unseen[] = $it;
+            } elseif (!empty($v['worn'])) {
+                $worn[] = $it;
+            } else {
+                $miss[] = $it;   // clearly visible and not worn
+            }
+        }
         return ['ok' => !empty($d['person_on_forklift']) && ($conf === null || $conf >= $min),
+                'ppe' => ['missing' => $miss, 'worn' => $worn, 'unseen' => $unseen],
                 'confidence' => $conf, 'forklift_visible' => !empty($d['forklift_visible']),
                 'reason' => mb_substr((string) ($d['reason'] ?? ''), 0, 200), 'model' => (string) ($res['model'] ?? '')];
     }
@@ -346,6 +372,9 @@ final class VaiEvents
                                 continue;
                             } else {
                                 $out['ai_confirmed'] = ($out['ai_confirmed'] ?? 0) + 1;
+                                if (!empty($aiFk['ppe']['missing'])) {
+                                    $out['fk_no_ppe'] = ($out['fk_no_ppe'] ?? 0) + 1;
+                                }
                             }
                         }
                         try {
@@ -380,6 +409,9 @@ final class VaiEvents
                         try {
                             if ($aiFk !== null) {
                                 $p['vai']['aiForklift'] = $aiFk;   // kept in the raw payload (incident modal)
+                                if (!empty($aiFk['ok']) && !empty($aiFk['ppe']['missing'])) {
+                                    $p['fkOpMissing'] = $aiFk['ppe']['missing'];   // → "Driving forklift without PPE" (EventStore)
+                                }
                             }
                             if ($aiPpe !== null) {
                                 $p['vai']['aiPpe'] = $aiPpe;
@@ -411,9 +443,10 @@ final class VaiEvents
             $st['last_ok']    = $out['ok'] ? $now : ($st['last_ok'] ?? 0);
             $st['last_error'] = $out['ok'] ? '' : implode('; ', array_map(static fn ($r) => $r['name'] . ': ' . ($r['error'] ?? ''), array_filter($out['templates'], static fn ($r) => !empty($r['error']))));
             $st['last_stats'] = ['stored' => $out['stored'], 'seen' => $out['seen'], 'at' => date('Y-m-d H:i:s', $now),
-                                 'ai_confirmed' => $out['ai_confirmed'] ?? 0, 'ai_rejected' => $out['ai_rejected'] ?? 0, 'ai_pending' => $out['ai_pending'] ?? 0, 'ai_unavailable' => $out['ai_unavailable'] ?? '',
+                                 'ai_confirmed' => $out['ai_confirmed'] ?? 0, 'ai_rejected' => $out['ai_rejected'] ?? 0, 'ai_pending' => $out['ai_pending'] ?? 0, 'ai_unavailable' => $out['ai_unavailable'] ?? '', 'fk_no_ppe' => $out['fk_no_ppe'] ?? 0,
                                  'ppe_confirmed' => $out['ppe_confirmed'] ?? 0, 'ppe_cleared' => $out['ppe_cleared'] ?? 0, 'ppe_pending' => $out['ppe_pending'] ?? 0];
             $st['fk_totals'] = [
+                'no_ppe'    => (int) (($st['fk_totals']['no_ppe'] ?? 0) + ($out['fk_no_ppe'] ?? 0)),
                 'confirmed' => (int) (($st['fk_totals']['confirmed'] ?? 0) + ($out['ai_confirmed'] ?? 0)),
                 'rejected'  => (int) (($st['fk_totals']['rejected'] ?? 0) + ($out['ai_rejected'] ?? 0)),
                 'since'     => $st['fk_totals']['since'] ?? date('Y-m-d H:i:s', $now),
@@ -492,6 +525,17 @@ final class VaiEvents
             if (!empty($v['ok'])) {
                 $raw['vai']['aiForklift'] = $v;
                 $upd->execute(['j' => json_encode($raw, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), 'id' => $row['id']]);
+                if (!empty($v['ppe']['missing'])) {
+                    require_once __DIR__ . '/Ppe.php';
+                    $dq = $this->pdo->prepare('SELECT decoded_json FROM events WHERE id = :id');
+                    $dq->execute(['id' => $row['id']]);
+                    $dec = json_decode((string) $dq->fetchColumn(), true) ?: [];
+                    $dec['FkOpMissing'] = Ppe::missingText($v['ppe']['missing']);
+                    $dec['FkVerdict']   = 'violation';
+                    $this->pdo->prepare('UPDATE events SET decoded_json = :j WHERE id = :id')
+                        ->execute(['j' => json_encode($dec, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), 'id' => $row['id']]);
+                    $out['no_ppe'] = ($out['no_ppe'] ?? 0) + 1;
+                }
                 $out['confirmed']++;
             } else {
                 $id = (int) $row['id'];

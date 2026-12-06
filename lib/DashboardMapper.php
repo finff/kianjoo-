@@ -340,7 +340,7 @@ final class DashboardMapper
                 return (($dec['FkVerdict'] ?? '') === 'violation' ? 'Pedestrian in forklift-only zone — ' : 'Pedestrian logged — ') . $zone;
             }
             if (!empty($dec['FkOpMissing']) && ($dec['FkVerdict'] ?? '') !== 'cleared') {
-                return 'Forklift operator PPE violation — no ' . $dec['FkOpMissing'] . ' · ' . $zone;
+                return 'Driving forklift without PPE — no ' . $dec['FkOpMissing'] . ' · ' . $zone;
             }
             if ($fkKind === 'operator') {
                 return 'Forklift operator — ' . $zone;
