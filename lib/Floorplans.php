@@ -722,7 +722,10 @@ final class Floorplans
             $n = count($out);
             $hit = null;
             for ($j = $n - 1; $j >= max(0, $n - 2); $j--) {
-                if (self::camKey($out[$j]['cam']) === self::camKey($r['cam']) && $r['first_ts'] - $out[$j]['last_ts'] <= $sec) {
+                // the same camera again right after (no other camera between): still in that area,
+                // one stop with a longer stay (up to 2 h apart); a bounce between two cameras: $sec
+                $lim = $j === $n - 1 ? 7200 : $sec;
+                if (self::camKey($out[$j]['cam']) === self::camKey($r['cam']) && $r['first_ts'] - $out[$j]['last_ts'] <= $lim) {
                     $hit = $j;
                     break;
                 }
