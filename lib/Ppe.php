@@ -206,8 +206,9 @@ final class Ppe
                 if (in_array(strtolower($v), $ok, true)) {
                     return true;
                 }
-                // A helmet hides whatever is under it — can't tell.
-                return strcasecmp($v, 'Helmet') === 0 ? null : false;
+                // A helmet hides whatever is under it — can't tell. Vision AI reports a hair net
+                // as "other hat" (HatsType 12): not a verdict either way.
+                return in_array(strtolower($v), ['helmet', 'otherhat', '12'], true) ? null : false;
             case 'ear':
                 return self::customState('ear', $policy) ?? self::customAttr('/ear.?(muff|plug|protect|defender)|hearing/i', $dec);
         }

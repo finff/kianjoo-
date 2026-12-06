@@ -46,7 +46,7 @@ final class Attributes
         13 => ['name' => 'TopsPattern', 'category' => 'pedestrian', 'values' => [0 => 'Solid', 1 => 'Stripes', 2 => 'Graphic', 3 => 'Joint', 4 => 'Checks']],
         14 => ['name' => 'UmbrellaColor', 'category' => 'pedestrian', 'values' => self::COLORS_1],
         15 => ['name' => 'ShoesType', 'category' => 'pedestrian', 'values' => [2 => 'LeatherShoes', 5 => 'Sandals', 6 => 'CasualShoes', 7 => 'Boots']],
-        16 => ['name' => 'HatsType', 'category' => 'pedestrian', 'values' => [0 => 'NoHat', 5 => 'BucketHat', 6 => 'Bonnet', 7 => 'Cap', 9 => 'Helmet']],
+        16 => ['name' => 'HatsType', 'category' => 'pedestrian', 'values' => [0 => 'NoHat', 5 => 'BucketHat', 6 => 'Bonnet', 7 => 'Cap', 9 => 'Helmet', 12 => 'OtherHat']],
         17 => ['name' => 'BottomsPattern', 'category' => 'pedestrian', 'values' => [0 => 'Solid', 1 => 'Stripes', 2 => 'Graphic', 3 => 'Joint', 4 => 'Checks']],
         18 => ['name' => 'HoldingThings', 'category' => 'pedestrian', 'values' => [0 => 'HoldObject']],
         22 => ['name' => 'TopsType', 'category' => 'pedestrian', 'values' => [
