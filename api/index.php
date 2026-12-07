@@ -3062,7 +3062,7 @@ try {
         }
         $pdo = Database::connect($config['storage']);
         Auth::ensureSeedAdmin($pdo);
-        $me  = $paU ?? Auth::user();
+        $me  = $paU !== null ? $paU + ['id' => 0] : Auth::user();
         $in  = json_decode(file_get_contents('php://input') ?: '', true) ?: $_POST;
 
         if ($route === '/roles') {
