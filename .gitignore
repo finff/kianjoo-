@@ -75,5 +75,6 @@ storage/vai_*.json
 
 # Access guides with login credentials — never commit / deploy
 *Access_Guide*.pdf
+*Manager_Guide*.pdf
 storage/daily_report_last.json
 storage/daily_report*.lock
