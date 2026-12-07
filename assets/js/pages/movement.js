@@ -442,7 +442,10 @@
       var ax = N(a.x_pct) * W / 100, ay = N(a.y_pct) * H / 100, bx = N(b.x_pct) * W / 100, by = N(b.y_pct) * H / 100;
       if (Math.abs(ax - bx) < 0.5 && Math.abs(ay - by) < 0.5) continue;
       var todo = S.active >= 0 && i + 1 > S.active;
-      segs.push('<path class="mv-seg' + (todo ? ' is-todo' : '') + '" d="M' + ax.toFixed(1) + ' ' + ay.toFixed(1) + ' L' + bx.toFixed(1) + ' ' + by.toFixed(1) + '" vector-effect="non-scaling-stroke"/>');
+      var dPath = 'M' + ax.toFixed(1) + ' ' + ay.toFixed(1) + ' L' + bx.toFixed(1) + ' ' + by.toFixed(1);
+      // white casing under the coloured line so it reads on the black-and-white plan drawing
+      segs.push('<path class="mv-seg-case' + (todo ? ' is-todo' : '') + '" d="' + dPath + '" vector-effect="non-scaling-stroke"/>' +
+        '<path class="mv-seg' + (todo ? ' is-todo' : '') + '" d="' + dPath + '" vector-effect="non-scaling-stroke"/>');
       var ang = Math.atan2(by - ay, bx - ax) * 180 / Math.PI;
       arrowHtml += '<span class="mv-arrow" data-x="' + ((N(a.x_pct) + N(b.x_pct)) / 2) + '" data-y="' + ((N(a.y_pct) + N(b.y_pct)) / 2) + '" data-a="' + ang.toFixed(1) + '">' + ico('chevron-right') + '</span>';
     }
