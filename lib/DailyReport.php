@@ -342,7 +342,7 @@ final class DailyReport
             }
             if ($hc || $stranger) {
                 $out['incidentsTotal']++;
-                if (count($out['incidents']) < self::MAX_LIST_ROWS) {
+                if (count($out['incidents']) < 20000) {   // grouped into episodes below
                     $out['incidents'][] = [
                         'ts' => $ts, 'camera' => $camName, 'mod' => $mod, 'sev' => $sev,
                         'title' => mb_substr((string) $inc['title'], 0, 120), 'person' => $stranger ? 'Stranger' : (string) $inc['person'],
@@ -354,7 +354,34 @@ final class DailyReport
         $out['truncatedScan'] = $out['scanned'] >= self::MAX_SCAN;
         arsort($out['byMod']);
         arsort($out['byCam']);
+        // Group repeats into episodes: same camera + module + violation + person, each
+        // detection within 10 min of the previous → one row with a count and time span.
         usort($out['incidents'], static fn ($a, $b) => $a['ts'] <=> $b['ts']);
+        $groups = [];
+        $open   = [];
+        foreach ($out['incidents'] as $r) {
+            $what = trim((string) preg_replace('/\s*\([^)]*\)\s*$/', '', (string) $r['title']));   // drop "(Adult Male)"
+            $key  = $r['camera'] . '|' . $r['mod'] . '|' . $what . '|' . $r['person'];
+            if (isset($open[$key]) && $r['ts'] - $groups[$open[$key]]['last'] <= 600) {
+                $g = &$groups[$open[$key]];
+                $g['last'] = $r['ts'];
+                $g['n']++;
+                if (($r['sev'] === 'critical') && $g['sev'] !== 'critical') {
+                    $g['sev'] = 'critical';
+                }
+                if ($r['status'] !== 'resolved') {
+                    $g['status'] = $r['status'];
+                }
+                unset($g);
+                continue;
+            }
+            $open[$key] = count($groups);
+            $groups[] = $r + ['title' => $what, 'last' => $r['ts'], 'n' => 1];
+            $groups[count($groups) - 1]['title'] = $what;
+        }
+        $out['incidentsDetections'] = $out['incidentsTotal'];
+        $out['incidentsTotal'] = count($groups);
+        $out['incidents'] = array_slice($groups, 0, self::MAX_LIST_ROWS);
         return $out;
     }
 
@@ -847,10 +874,13 @@ final class DailyReport
         }
 
         $inc = (array) ($d['incidents'] ?? []);
-        $body .= '<h2 class="pb">High / critical incidents &amp; stranger faces (' . (int) ($d['incidentsTotal'] ?? count($inc)) . ')</h2>';
-        $body .= $inc ? self::table(['Time', 'Camera', 'Module', 'Severity', 'Title', 'Person', 'Status'],
+        $body .= '<h2 class="pb">High / critical incidents &amp; stranger faces (' . (int) ($d['incidentsTotal'] ?? count($inc)) . ' incidents'
+            . (isset($d['incidentsDetections']) ? ' from ' . number_format((int) $d['incidentsDetections']) . ' detections' : '') . ')</h2>'
+            . '<p class="muted">Repeated detections of the same violation on the same camera (and person) within 10 minutes are one row.</p>';
+        $body .= $inc ? self::table(['Time', 'Detections', 'Camera', 'Module', 'Severity', 'Title', 'Person', 'Status'],
             array_map(static fn ($r) => [
-                date('H:i:s', (int) $r['ts']), $r['camera'], self::MOD_LABELS[$r['mod']] ?? ucfirst((string) $r['mod']),
+                date('H:i', (int) $r['ts']) . (isset($r['last']) && (int) $r['last'] - (int) $r['ts'] >= 60 ? '–' . date('H:i', (int) $r['last']) : ''),
+                (string) ($r['n'] ?? 1), $r['camera'], self::MOD_LABELS[$r['mod']] ?? ucfirst((string) $r['mod']),
                 ['html' => '<b style="color:' . (self::SEV_COLORS[$r['sev']] ?? '#525A78') . '">' . self::h(ucfirst((string) $r['sev'])) . '</b>'],
                 $r['title'], $r['person'], ucfirst((string) $r['status']) . ($r['ticket'] !== '' ? ' · ' . $r['ticket'] : ''),
             ], $inc), (int) ($d['incidentsTotal'] ?? count($inc)), [], 'small')
