@@ -69,7 +69,7 @@
   var NEEDS = {
     general: ['settings', 'retention', 'users?'], cameras: ['settings', 'live'], floorplans: ['plans'],
     ai: ['settings', 'mon', 'notify', 'models'], detect: ['settings', 'th'], tickets: ['sla', 'notify', 'alerts', 'settings'], rules: ['alerts', 'notify', 'settings'], roles: ['roles'],
-    users: ['users', 'links', 'roles', 'types'], integrations: ['int', 'notify', 'mail'], attendance: ['settings'], custom: ['settings', 'cd', 'cdruns']
+    users: ['users', 'links', 'roles', 'types'], integrations: ['int', 'notify', 'mail'], attendance: ['settings', 'roster'], custom: ['settings', 'cd', 'cdruns']
   };
   var SECTION_NS = { general: ['reports'], cameras: ['sense', 'vai', 'relay', 'live', 'pb'], detect: ['th'], tickets: ['sla', 'esc', 'merge'], integrations: ['hooks', 'tg', 'mail'], roles: ['roles'], rules: ['strg'] };
 
@@ -125,6 +125,8 @@
     mail: function () { return get('/mail/settings').then(function (d) { return d.settings || {}; }); },
     mon: function () { return get('/monitors'); },
     cd: function () { return get('/custom-detect/cases'); },
+    roster: function () { var t = new Date(), p = function (n) { return (n < 10 ? '0' : '') + n; };
+      return get('/attendance/daily?date=' + t.getFullYear() + '-' + p(t.getMonth() + 1) + '-' + p(t.getDate())); },
     cdruns: function () { return get('/custom-detect/runs?limit=50' + (S.cdCase ? '&case_id=' + encodeURIComponent(S.cdCase) : '')); }
   };
   function load(key) {
@@ -1698,6 +1700,14 @@
         st.vai_forklift_ai = on; toast(on ? 'Forklift AI filter on' : 'Forklift AI filter off'); paintSection();
       }, function (e) { toast(e.message, 'danger'); });
     },
+    'wg-assign': function () {
+      var ids = Object.keys(S.wgSel || {}).filter(function (k) { return S.wgSel[k]; }), to = local('wg-to');
+      if (!ids.length) return;
+      post('/attendance/assign', { shift: to, person_ids: ids }).then(function (d) {
+        toast((d.updated || 0) + ' staff moved to the work group'); S.wgSel = {};
+        load('roster').then(function () { if (S.el && S.sec === 'attendance') paintSection(); });
+      }, function (e) { toast(e.message, 'danger'); });
+    },
     'aif-fkppe': function (el) {
       var st = S.data.settings; if (!st) return;
       var it = el.getAttribute('data-arg'), cur = Array.isArray(st.vai_forklift_ppe) ? st.vai_forklift_ppe.slice() : ['vest', 'helmet', 'boots'], i = cur.indexOf(it);
@@ -2010,15 +2020,55 @@
           group('Rest day in full', triSel('o|' + i + '|rest', so.rest, d.ot.rest !== false)) +
         '</div><p class="kjs-muted" data-kjs-att-preview="' + i + '">' + ico('scale') + ' ' + esc(otText(eff)) + '</p></div></div>';
     }).join('');
-    var shiftCard = card({ icon: 'calendar-clock', tone: 'primary', title: 'Shifts', sub: 'Employees are assigned a shift in People. Attendance and overtime are calculated against it.',
-      actions: btn('att-add', 'Add shift', 'plus', 'kj-btn-secondary kj-btn-sm', null, d.shifts.length >= 12 ? ' disabled' : ''),
+    var shiftCard = card({ icon: 'calendar-clock', tone: 'primary', title: 'Work groups (shifts)', sub: 'Each employee belongs to one work group: its hours and working days. Unticked days are rest days (no absence; work on them is rest-day OT). Staff without a group use the first one.',
+      actions: btn('att-add', 'Add work group', 'plus', 'kj-btn-secondary kj-btn-sm', null, d.shifts.length >= 12 ? ' disabled' : ''),
       body: '<div class="kjs-att-shifts">' + shifts + '</div>' });
+    var wgCard = wgAssignCard(st);
     var bar = '<div class="kjs-savebar' + (d.dirty ? ' is-dirty' : '') + '"><span class="kjs-savebar-info">' + ico('info') +
       '<span class="kjs-when-dirty">Unsaved shift / overtime changes</span><span class="kjs-when-clean">All changes saved</span></span>' +
       '<button type="button" class="kj-btn kj-btn-secondary kjs-when-dirty" data-kjs-act="att-reset">Cancel</button>' +
       '<button type="button" class="kj-btn kj-btn-primary" data-kjs-act="att-save"' + (d.dirty ? '' : ' disabled') + '>' + ico('check') + '<span>Save changes</span></button></div>';
-    return sec(m, '', defaults + shiftCard + msgLine('att') + bar);
+    return sec(m, '', defaults + shiftCard + msgLine('att') + bar + wgCard);
   };
+  /* ── Work group assignment: tick staff, pick a group, Assign (POST /attendance/assign) ── */
+  function wgRows() {
+    var rows = ((S.data.roster && S.data.roster.rows) || []).slice().sort(function (a, b) { return String(a.name).localeCompare(String(b.name)); });
+    var q = String(S.wgQ || '').toLowerCase().trim();
+    return q ? rows.filter(function (r) { return (String(r.name) + ' ' + (r.staffId || '') + ' ' + (r.department || '') + ' ' + (r.shift || '')).toLowerCase().indexOf(q) >= 0; }) : rows;
+  }
+  function wgListHtml() {
+    var rows = wgRows(), sel = S.wgSel || {};
+    if (!S.data.roster) return S.err.roster ? '<div class="kjs-msg is-err">' + esc(S.err.roster) + '</div>' : skel(4);
+    if (!rows.length) return '<div class="kjs-muted">No employees match.</div>';
+    var allOn = rows.every(function (r) { return sel[r.personId]; });
+    return '<div class="kj-table-wrap" style="max-height:360px;overflow:auto"><table class="kj-table kjs-table"><thead><tr>' +
+      '<th style="width:34px"><input type="checkbox" data-kjs-local="wg-all" aria-label="Select all shown"' + (allOn ? ' checked' : '') + '></th>' +
+      '<th>Staff ID</th><th>Employee</th><th>Department</th><th>Work group</th></tr></thead><tbody>' +
+      rows.map(function (r) {
+        return '<tr><td><input type="checkbox" data-kjs-local="wg-sel" data-arg="' + esc(r.personId) + '"' + (sel[r.personId] ? ' checked' : '') + ' aria-label="Select ' + esc(r.name) + '"></td>' +
+          '<td class="kjs-mono">' + esc(r.staffId || '—') + '</td><td>' + esc(r.name) + '</td><td>' + esc(r.department || '—') + '</td>' +
+          '<td>' + chip(r.shift || '—', '') + (r.shiftStart ? ' <span class="kjs-muted kjs-mono">' + esc(r.shiftStart + '–' + r.shiftEnd) + '</span>' : '') + '</td></tr>';
+      }).join('') + '</tbody></table></div>';
+  }
+  function wgAssignCard(st) {
+    var shifts = (st && st.att_shifts) || [], n = Object.keys(S.wgSel || {}).filter(function (k) { return S.wgSel[k]; }).length;
+    var opts = shifts.map(function (s) {
+      var dn = ['', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'], days = (s.days || []).map(function (x) { return dn[x]; }).join(' ');
+      return '<option value="' + esc(s.id) + '">' + esc(s.name + ' · ' + s.start + '–' + s.end + ' · ' + days) + '</option>';
+    }).join('');
+    return card({ icon: 'users-round', tone: 'success', title: 'Assign staff to a work group', sub: 'Tick the staff (e.g. shift workers), choose their work group and press Assign. Save new or changed work groups above first.',
+      body: '<div class="kjs-form" style="grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;align-items:end">' +
+          field('Search', '<input class="kj-input" data-kjs-local="wg-q" placeholder="Name, staff ID, department or group" value="' + esc(S.wgQ || '') + '" autocomplete="off">') +
+          field('Work group', '<select class="kj-select" data-kjs-local="wg-to">' + opts + '</select>') +
+          '<div>' + btn('wg-assign', 'Assign selected (' + n + ')', 'user-check', 'kj-btn-primary', null, n ? '' : ' disabled') + '</div>' +
+        '</div><div data-kjs-wg-list>' + wgListHtml() + '</div>' });
+  }
+  function wgRepaint() {
+    var box = S.el && S.el.querySelector('[data-kjs-wg-list]'); if (box) box.innerHTML = wgListHtml();
+    var n = Object.keys(S.wgSel || {}).filter(function (k) { return S.wgSel[k]; }).length;
+    var b = S.el && S.el.querySelector('[data-kjs-act="wg-assign"]');
+    if (b) { b.disabled = !n; var sp = b.querySelector('span'); if (sp) sp.textContent = 'Assign selected (' + n + ')'; }
+  }
   function attDirty() {
     var d = attDraft(); d.dirty = true;
     var b = S.el && S.el.querySelector('[data-kjs-act="att-save"]'); if (b) b.disabled = false;
@@ -2285,6 +2335,7 @@
     if (t.hasAttribute('data-kjs-hook')) { var i = +t.getAttribute('data-kjs-hook'), f = t.getAttribute('data-kjs-hf'), v = t.value; hookEdit(function (l) { if (l[i]) l[i][f] = v; }); return; }
     if (t.hasAttribute('data-kjs-att')) { attInput(t, ev); return; }
     if (t.getAttribute('data-kjs-local') === 'u-q') { S.uQuery = t.value; applyUserFilter(); }
+    if (t.getAttribute('data-kjs-local') === 'wg-q') { S.wgQ = t.value; wgRepaint(); return; }
     if (t.getAttribute('data-kjs-local') === 'ar-mail') S.arMail = t.value;
   }
   function onChange(ev) {
@@ -2294,6 +2345,8 @@
     if (t.hasAttribute('data-kjs-bi-in')) { biInput(t); return; }
     if (t.getAttribute('data-kjs-local') === 'cd-test-stream') { if (S.cdTest) { S.cdTest.stream = t.value; S.cdTest.res = null; S.cdTest.err = ''; } return; }
     if (t.getAttribute('data-kjs-local') === 'cd-test-create') { if (S.cdTest) S.cdTest.create = !!t.checked; return; }
+    if (t.getAttribute('data-kjs-local') === 'wg-sel') { S.wgSel = S.wgSel || {}; S.wgSel[t.getAttribute('data-arg')] = !!t.checked; wgRepaint(); return; }
+    if (t.getAttribute('data-kjs-local') === 'wg-all') { S.wgSel = S.wgSel || {}; var on = !!t.checked; wgRows().forEach(function (r) { S.wgSel[r.personId] = on; }); wgRepaint(); return; }
     if (t.getAttribute('data-kjs-local') === 'cd-case') {
       S.cdCase = t.value; S.data.cdruns = null; paintSection();
       load('cdruns').then(function () { if (S.el && S.sec === 'custom') paintSection(); }); return;

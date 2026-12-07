@@ -1159,6 +1159,37 @@ try {
     //                                  across the predefined camera points
     // ── Official attendance (shift rules) + reports ──────────
     // GET /attendance/daily?date=&plant=&department=&q=&status=   → register + KPIs + recent recognitions
+    // POST /attendance/assign {shift, person_ids[]} → put employees in a work group (shift).
+    // shift '' = the default (first) work group.  [signed in + settings, or provision token]
+    if ($route === '/attendance/assign' && $method === 'POST') {
+        require_once APP_ROOT . '/lib/Auth.php';
+        if ($provisionAdmin() === null) {
+            if (Auth::user() === null) {
+                Response::error('Your sign-in has expired — sign out and sign in again.', 401);
+            }
+            if (!Auth::can('settings')) {
+                Response::error('Forbidden: assigning work groups needs the settings permission.', 403);
+            }
+        }
+        $in    = json_decode(file_get_contents('php://input') ?: '', true) ?: [];
+        $shift = (string) ($in['shift'] ?? '');
+        if ($shift !== '' && !in_array($shift, array_column($config['attendance']['shifts'], 'id'), true)) {
+            Response::error('Unknown work group.', 422);
+        }
+        $ids = array_values(array_unique(array_filter(array_map(static fn ($x) => substr(trim((string) $x), 0, 64), (array) ($in['person_ids'] ?? [])))));
+        if (!$ids || count($ids) > 2000) {
+            Response::error('Send person_ids (1–2000).', 422);
+        }
+        $pdo = Database::connect($config['storage']);
+        $n = 0;
+        foreach (array_chunk($ids, 200) as $c) {
+            $st = $pdo->prepare('UPDATE person_profiles SET shift = ?, updated_at = ? WHERE person_id IN (' . implode(',', array_fill(0, count($c), '?')) . ')');
+            $st->execute(array_merge([$shift, date('Y-m-d H:i:s')], $c));
+            $n += $st->rowCount();
+        }
+        Response::ok(['updated' => $n, 'shift' => $shift]);
+    }
+
     // GET /attendance/export?report=daily|range|movement&date=&from=&to=&person_id=&plant=&department=&q=  → CSV
     if ($route === '/attendance/daily' || $route === '/attendance/export') {
         $requireToken($config['auth']['read_token']);
