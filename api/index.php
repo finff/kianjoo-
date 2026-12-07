@@ -2361,6 +2361,12 @@ try {
             if (isset($in['report_hour'])) {
                 $out['report_hour'] = max(0, min(23, (int) $in['report_hour']));
             }
+            if (array_key_exists('daily_report_enabled', $in)) {
+                $out['daily_report_enabled'] = filter_var($in['daily_report_enabled'], FILTER_VALIDATE_BOOLEAN);
+            }
+            if (isset($in['daily_report_hour'])) {
+                $out['daily_report_hour'] = max(0, min(23, (int) $in['daily_report_hour']));
+            }
             // Incident episodes + human review (lib/IncidentGroups.php, lib/ReviewQueue.php).
             if (isset($in['incident_merge_gap_min'])) {
                 $out['incident_merge_gap_min'] = max(1, min(120, (int) $in['incident_merge_gap_min']));
@@ -2476,6 +2482,12 @@ try {
             'report_frequency'  => $config['reports']['frequency'] ?? 'off',
             'report_hour'       => $config['reports']['hour'] ?? 8,
             'report_recipients' => $config['reports']['recipients'] ?? [],
+            'daily_report_enabled' => (bool) ($config['reports']['daily_enabled'] ?? true),
+            'daily_report_hour'    => (int) ($config['reports']['daily_hour'] ?? 8),
+            'daily_report_status'  => (object) (static function () use ($config): array {
+                require_once APP_ROOT . '/lib/DailyReport.php';
+                return DailyReport::status($config);
+            })(),
             // Incident episodes + human review
             'incident_merge_gap_min' => $config['incidents']['merge_gap_min'] ?? 10,
             'review_enabled'         => ($config['review']['enabled'] ?? true) !== false,
@@ -3074,6 +3086,47 @@ try {
             }
             Response::ok($res);
         }
+    }
+
+    // POST /report/daily {date?, dry?, to?[]}  → build (dry) or send the daily report now
+    //      [provision token, or signed in + settings]
+    // GET  /report/daily/pdf?kind=attendance|alerts|tickets|health&date=  → one PDF inline [read token]
+    if ($route === '/report/daily' || $route === '/report/daily/pdf') {
+        require_once APP_ROOT . '/lib/DailyReport.php';
+        @set_time_limit(180);
+        $pdo  = Database::connect($config['storage']);
+        $date = (string) ($_GET['date'] ?? '');
+        if ($route === '/report/daily/pdf') {
+            $requireToken($config['auth']['read_token']);
+            $date = preg_match('/^\d{4}-\d{2}-\d{2}$/', $date) ? $date : date('Y-m-d', strtotime('-1 day'));
+            $kind = (string) ($_GET['kind'] ?? '');
+            $pdf  = DailyReport::pdf($config, $pdo, $kind, $date);
+            if ($pdf === null) {
+                Response::error('Unknown report or it could not be built.', 404);
+            }
+            header('Content-Type: application/pdf');
+            header('Content-Disposition: inline; filename="' . DailyReport::fileName($kind, $date) . '"');
+            header('Cache-Control: no-store');
+            echo $pdf;
+            exit;
+        }
+        if ($method !== 'POST') {
+            Response::error('POST {date?, dry?, to?}.', 405);
+        }
+        require_once APP_ROOT . '/lib/Auth.php';
+        if ($provisionAdmin() === null) {
+            if (Auth::user() === null) {
+                Response::error('Your sign-in has expired — sign out and sign in again.', 401);
+            }
+            if (!Auth::can('settings')) {
+                Response::error('Forbidden: sending reports needs the settings permission.', 403);
+            }
+        }
+        $in   = json_decode(file_get_contents('php://input') ?: '', true) ?: [];
+        $date = (string) ($in['date'] ?? '');
+        $date = preg_match('/^\d{4}-\d{2}-\d{2}$/', $date) ? $date : date('Y-m-d', strtotime('-1 day'));
+        $to   = !empty($in['to']) ? Mailer::parseList($in['to'], 10) : null;
+        Response::ok(['report' => DailyReport::send($config, $pdo, $date, $to ?: null, !empty($in['dry']))]);
     }
 
     if ($route === '/report/cron') {

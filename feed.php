@@ -258,6 +258,14 @@ try {
     } catch (Throwable $e) {
         error_log('[feed] reporter: ' . $e->getMessage());
     }
+    // Daily report e-mail (4 PDFs, previous day) at reports.daily_hour — self-throttled
+    // to one check per minute and locked against double-sends (lib/DailyReport.php).
+    try {
+        require_once APP_ROOT . '/lib/DailyReport.php';
+        DailyReport::maybeSend($config, $pdo);
+    } catch (Throwable $e) {
+        error_log('[feed] daily report: ' . $e->getMessage());
+    }
     // Workstream C: behaviour scan (chit-chat / idle / cleaning proxy) piggy-
     // backed on the poll — at most once per 60 s (storage/beh_cursor.json mtime).
     try {

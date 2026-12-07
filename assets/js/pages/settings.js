@@ -485,7 +485,8 @@
     var rep = st ? card({ icon: 'mail', tone: 'primary', title: 'Auto reports', sub: 'E-mailed summary + forecast', actions: btn('report-now', 'Send report now', 'send', 'kj-btn-secondary kj-btn-sm'),
       body: '<div class="kj-stack">' + field('Frequency', draftOpts('reports', 'report_frequency', [['off', 'Off'], ['daily', 'Daily'], ['weekly', 'Weekly'], ['monthly', 'Monthly'], ['yearly', 'Yearly']], st.report_frequency || 'off')) +
         field('Send at', draftOpts('reports', 'report_hour', [[7, '07:00'], [8, '08:00'], [12, '12:00'], [18, '18:00'], [20, '20:00']], st.report_hour == null ? 8 : st.report_hour)) +
-        field('Recipients', inp('reports', 'report_recipients', (st.report_recipients || []).join(', '), { ph: 'Blank = the alert recipients' }), 'Comma-separated e-mail addresses.') + '</div>' + msgLine('report') })
+        field('Recipients', inp('reports', 'report_recipients', (st.report_recipients || []).join(', '), { ph: 'Blank = the alert recipients' }), 'Comma-separated e-mail addresses.') + '</div>' +
+        dailyReportHtml(st) + msgLine('report') })
       : card({ icon: 'mail', title: 'Auto reports', body: skel(3) });
     var rd = S.data.retention, rs = (rd && rd.storage) || {}, due = (rd && rd.due) || {}, lr = rs.last_run || {};
     var curDays = rs.retention_days != null ? rs.retention_days : 90;
@@ -1700,6 +1701,20 @@
         st.vai_forklift_ai = on; toast(on ? 'Forklift AI filter on' : 'Forklift AI filter off'); paintSection();
       }, function (e) { toast(e.message, 'danger'); });
     },
+    'dr-on': function () {
+      var st = S.data.settings; if (!st) return;
+      var on = st.daily_report_enabled === false;
+      post('/settings', { daily_report_enabled: on }).then(function () { st.daily_report_enabled = on; toast(on ? 'Daily report on' : 'Daily report off'); paintSection(); }, function (e) { toast(e.message, 'danger'); });
+    },
+    'dr-send': function () {
+      setMsg('report', 'Building the 4 PDFs and sending the daily report (up to a minute)…');
+      post('/report/daily', {}).then(function (d) {
+        var r = d.report || {};
+        if (r.ok) { setMsg('report', 'Daily report for ' + r.date + ' sent to ' + (r.recipients || []).join(', '), 'ok'); toast('Daily report sent'); }
+        else { setMsg('report', 'Send failed: ' + (r.error || 'unknown error'), 'err'); toast('Daily report failed', 'danger'); }
+        load('settings').then(function () { if (S.sec === 'general') paintSection(); });
+      }, function (e) { setMsg('report', e.message, 'err'); toast(e.message, 'danger'); });
+    },
     'wg-assign': function () {
       var ids = Object.keys(S.wgSel || {}).filter(function (k) { return S.wgSel[k]; }), to = local('wg-to');
       if (!ids.length) return;
@@ -2069,6 +2084,24 @@
     var b = S.el && S.el.querySelector('[data-kjs-act="wg-assign"]');
     if (b) { b.disabled = !n; var sp = b.querySelector('span'); if (sp) sp.textContent = 'Assign selected (' + n + ')'; }
   }
+  /* Daily report (lib/DailyReport.php): previous day, 4 PDFs + summary to the recipients above. */
+  function dailyReportHtml(st) {
+    var on = st.daily_report_enabled !== false, h = st.daily_report_hour == null ? 8 : st.daily_report_hour, ds = st.daily_report_status || {};
+    var base = (window.TMNS && window.TMNS.api) || '/api', tok = (window.TMNS && window.TMNS.token) || '';
+    var y = new Date(Date.now() - 86400000), p2 = function (n) { return (n < 10 ? '0' : '') + n; };
+    var yd = y.getFullYear() + '-' + p2(y.getMonth() + 1) + '-' + p2(y.getDate());
+    var link = function (k, l) { return '<a class="kj-btn kj-btn-ghost kj-btn-sm" target="_blank" rel="noopener" href="' + esc(base + '/report/daily/pdf?kind=' + k + '&date=' + yd + (tok ? '&token=' + encodeURIComponent(tok) : '')) + '">' + ico('file-text') + '<span>' + l + '</span></a>'; };
+    var last = ds.date ? (ds.ok ? chip('Last sent: ' + ds.date + ' report at ' + String(ds.sent_at || '').replace('T', ' ').slice(0, 16), 'success') : chip('Last attempt failed (' + ds.date + '): ' + String(ds.error || '').slice(0, 80), 'danger')) : chip('Not sent yet', '');
+    return '<div class="kjs-rows" style="margin-top:12px">' +
+      row('file-stack', 'Daily report — previous day, 4 PDFs',
+        'Every day at ' + p2(h) + ':00: attendance, alerts, tickets and server health for the previous day as PDF attachments, with a summary in the e-mail, to the recipients above.',
+        sw('dr-on', on, null, 'Daily report'), last) +
+      '</div><div class="kjs-btns">' +
+        '<select class="kj-select" data-kjs-local="dr-hour" aria-label="Daily report hour" style="width:auto">' + [6, 7, 8, 9, 10].map(function (x) { return '<option value="' + x + '"' + (x === +h ? ' selected' : '') + '>' + p2(x) + ':00</option>'; }).join('') + '</select>' +
+        btn('dr-send', 'Send daily report now', 'send', 'kj-btn-primary kj-btn-sm') +
+        link('attendance', 'Attendance PDF') + link('alerts', 'Alerts PDF') + link('tickets', 'Tickets PDF') + link('health', 'Server health PDF') +
+      '</div>';
+  }
   function attDirty() {
     var d = attDraft(); d.dirty = true;
     var b = S.el && S.el.querySelector('[data-kjs-act="att-save"]'); if (b) b.disabled = false;
@@ -2345,6 +2378,9 @@
     if (t.hasAttribute('data-kjs-bi-in')) { biInput(t); return; }
     if (t.getAttribute('data-kjs-local') === 'cd-test-stream') { if (S.cdTest) { S.cdTest.stream = t.value; S.cdTest.res = null; S.cdTest.err = ''; } return; }
     if (t.getAttribute('data-kjs-local') === 'cd-test-create') { if (S.cdTest) S.cdTest.create = !!t.checked; return; }
+    if (t.getAttribute('data-kjs-local') === 'dr-hour') {
+      var hv = +t.value; post('/settings', { daily_report_hour: hv }).then(function () { if (S.data.settings) S.data.settings.daily_report_hour = hv; toast('Daily report time set to ' + (hv < 10 ? '0' : '') + hv + ':00'); paintSection(); }, function (e) { toast(e.message, 'danger'); }); return;
+    }
     if (t.getAttribute('data-kjs-local') === 'wg-sel') { S.wgSel = S.wgSel || {}; S.wgSel[t.getAttribute('data-arg')] = !!t.checked; wgRepaint(); return; }
     if (t.getAttribute('data-kjs-local') === 'wg-all') { S.wgSel = S.wgSel || {}; var on = !!t.checked; wgRows().forEach(function (r) { S.wgSel[r.personId] = on; }); wgRepaint(); return; }
     if (t.getAttribute('data-kjs-local') === 'cd-case') {

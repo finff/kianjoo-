@@ -20,6 +20,12 @@
  *   ts \t ok|fail \t subject \t recipients \t reason
  * The password is never logged. The file rotates to mail.log.1 past ~500 KB.
  * deliver() is the SMTP transport — tests subclass Mailer and override it.
+ *
+ * Attachments: send($subject, $html, $to, [['name'=>..., 'bytes'=>..., 'mime'=>...], ...])
+ * turns the message into multipart/mixed (HTML part + base64 attachments, see
+ * mimeBody()). Without attachments the message is byte-for-byte what it was.
+ * The attachments ride in $this->attachments so deliver()'s signature (and any
+ * test subclass overriding it) stays unchanged.
  */
 
 declare(strict_types=1);
@@ -33,6 +39,11 @@ class Mailer
     public string $lastError = '';
     /** Recipients refused at RCPT TO by the last send (partial delivery). */
     public array $rejected = [];
+    /** Attachments of the send() in progress (read by deliver()). */
+    protected array $attachments = [];
+
+    /** Total attachment size accepted per message (bytes, before base64). */
+    public const MAX_ATTACH_BYTES = 20971520;
 
     public function __construct(array $mailCfg)
     {
@@ -90,17 +101,25 @@ class Mailer
         return $this->cfg['to'] === [] ? 'no recipients configured' : '';
     }
 
-    /** @param string[]|null $to explicit recipients; null/[] = the default list (cfg.to) */
-    public function send(string $subject, string $html, ?array $to = null): bool
+    /**
+     * @param string[]|null $to explicit recipients; null/[] = the default list (cfg.to)
+     * @param array<int, array{name:string, bytes:string, mime?:string}> $attachments optional files
+     */
+    public function send(string $subject, string $html, ?array $to = null, array $attachments = []): bool
     {
         $rcpt = self::parseList($to ?: $this->cfg['to'], 100);
         $this->rejected = [];
+        $this->attachments = self::cleanAttachments($attachments);
+        $nAtt = count($this->attachments);
+        $size = array_sum(array_map(static fn ($a) => strlen($a['bytes']), $this->attachments));
         if (!$this->enabled()) {
             $err = 'disabled (system email setting is off)';
         } elseif (!$this->canSend()) {
             $err = 'not configured (MAIL_HOST / MAIL_USERNAME)';
         } elseif (!$rcpt) {
             $err = 'no recipients';
+        } elseif ($size > self::MAX_ATTACH_BYTES) {
+            $err = 'attachments too large (' . round($size / 1048576, 1) . ' MB)';
         } else {
             try {
                 $err = $this->deliver($subject, $html, $rcpt);
@@ -108,8 +127,9 @@ class Mailer
                 $err = 'exception: ' . $e->getMessage();
             }
         }
+        $this->attachments = [];
         $this->lastError = (string) $err;
-        $this->log($subject, $rcpt, $err ?? ($this->rejected ? 'partial: rejected ' . implode(',', $this->rejected) : null), $err === null);
+        $this->log($subject . ($nAtt > 0 ? ' [+' . $nAtt . ' attachment(s)]' : ''), $rcpt, $err ?? ($this->rejected ? 'partial: rejected ' . implode(',', $this->rejected) : null), $err === null);
         if ($err !== null) {
             error_log('[mailer] ' . $err);
         }
@@ -205,17 +225,18 @@ class Mailer
                 return $fail;
             }
 
+            $mime = self::mimeBody($html, $this->attachments);
             $headers = [
                 'From: ' . mb_encode_mimeheader($this->cfg['from_name']) . ' <' . $this->cfg['from'] . '>',
                 'To: ' . implode(', ', $to),
                 'Subject: ' . mb_encode_mimeheader(str_replace(["\r", "\n"], ' ', $subject)),
                 'MIME-Version: 1.0',
-                'Content-Type: text/html; charset=UTF-8',
+                'Content-Type: ' . $mime['content_type'],
                 'Date: ' . date('r'),
                 'Message-ID: <' . bin2hex(random_bytes(10)) . '@' . $heloDomain . '>',
             ];
             // Dot-stuff body lines per RFC 5321.
-            $body = preg_replace('/^\./m', '..', $html);
+            $body = preg_replace('/^\./m', '..', $mime['body']);
             fwrite($fp, implode("\r\n", $headers) . "\r\n\r\n" . $body . "\r\n.\r\n");
             $resp = $read();
             $ok = (int) substr($resp, 0, 3) === 250;
@@ -224,6 +245,55 @@ class Mailer
         } finally {
             fclose($fp);
         }
+    }
+
+    /** Valid attachments only: non-empty bytes, safe file name, a MIME type. */
+    private static function cleanAttachments(array $list): array
+    {
+        $out = [];
+        foreach ($list as $a) {
+            if (!is_array($a) || !isset($a['bytes']) || !is_string($a['bytes']) || $a['bytes'] === '') {
+                continue;
+            }
+            $name = preg_replace('/[^A-Za-z0-9._ -]+/', '_', (string) ($a['name'] ?? 'attachment')) ?: 'attachment';
+            $name = trim(mb_substr($name, 0, 120)) ?: 'attachment';
+            $type = strtolower(trim((string) ($a['mime'] ?? '')));
+            $out[] = ['name' => $name, 'bytes' => $a['bytes'],
+                      'mime' => preg_match('#^[a-z0-9.+-]+/[a-z0-9.+-]+$#', $type) ? $type : 'application/octet-stream'];
+        }
+        return $out;
+    }
+
+    /**
+     * Message body + its Content-Type header value. No attachments → the plain
+     * HTML body exactly as before; with attachments → multipart/mixed with the
+     * HTML part (base64) followed by each file (base64, 76-char CRLF lines).
+     *
+     * @param array<int, array{name:string, bytes:string, mime?:string}> $attachments
+     * @return array{content_type:string, body:string}
+     */
+    public static function mimeBody(string $html, array $attachments = [], ?string $boundary = null): array
+    {
+        $attachments = self::cleanAttachments($attachments);
+        if (!$attachments) {
+            return ['content_type' => 'text/html; charset=UTF-8', 'body' => $html];
+        }
+        $b = $boundary ?? ('=_KJ_' . bin2hex(random_bytes(12)));
+        $crlf = "\r\n";
+        $out = 'This is a multi-part message in MIME format.' . $crlf . $crlf
+            . '--' . $b . $crlf
+            . 'Content-Type: text/html; charset=UTF-8' . $crlf
+            . 'Content-Transfer-Encoding: base64' . $crlf . $crlf
+            . rtrim(chunk_split(base64_encode($html), 76, $crlf)) . $crlf;
+        foreach ($attachments as $a) {
+            $out .= '--' . $b . $crlf
+                . 'Content-Type: ' . $a['mime'] . '; name="' . $a['name'] . '"' . $crlf
+                . 'Content-Transfer-Encoding: base64' . $crlf
+                . 'Content-Disposition: attachment; filename="' . $a['name'] . '"' . $crlf . $crlf
+                . rtrim(chunk_split(base64_encode($a['bytes']), 76, $crlf)) . $crlf;
+        }
+        $out .= '--' . $b . '--' . $crlf;
+        return ['content_type' => 'multipart/mixed; boundary="' . $b . '"', 'body' => $out];
     }
 
     public function logFile(): string

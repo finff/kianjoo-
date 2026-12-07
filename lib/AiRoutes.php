@@ -107,6 +107,8 @@ if ($route === '/pipeline/run') {
                                 return (new Behaviour($aiPdo, $config, new EventStore($aiPdo, $config)))->maybeScan(60); },
             'escalation' => static function () use ($config, $aiPdo) { require_once APP_ROOT . '/lib/Escalation.php'; return Escalation::maybeRun($config, $aiPdo, 60); },
             'retention'  => static function () use ($config, $aiPdo) { require_once APP_ROOT . '/lib/Retention.php'; return Retention::maybeRun($aiPdo, $config, 86400, 1500); },
+            'daily_report' => static function () use ($config, $aiPdo) { require_once APP_ROOT . '/lib/DailyReport.php'; $r = DailyReport::maybeSend($config, $aiPdo);
+                                return $r === null ? null : (!empty($r['ok']) ? 'sent' : 'error'); },
         ];
         foreach ($jobs as $k => $fn) {
             try {

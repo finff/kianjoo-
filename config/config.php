@@ -633,6 +633,10 @@ $config['reports'] = [
         ? $app['report_frequency'] : 'off',
     'hour'       => max(0, min(23, (int) ($app['report_hour'] ?? 8))),
     'recipients' => Mailer::parseList($app['report_recipients'] ?? [], 30) ?: ($config['mail']['to'] ?? []),
+    // Daily report (lib/DailyReport.php): previous day's attendance / alerts / tickets / server
+    // health as 4 PDFs + summary, e-mailed to the recipients above. On by default, 08:00.
+    'daily_enabled' => !in_array($app['daily_report_enabled'] ?? false, [false, 0, '0', 'false', 'off'], true),
+    'daily_hour'    => max(0, min(23, (int) ($app['daily_report_hour'] ?? 8))),
 ];
 
 // Workstream A: Telegram channel, unattended-alert escalation workflow and
