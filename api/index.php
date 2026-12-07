@@ -595,6 +595,32 @@ try {
         Response::ok($ack);
     }
 
+    // ── Purge operational data before a date (provision token only) ─
+    // POST /data/purge {before?:'Y-m-d' (default today = keep today), groups?:[detections,tickets,attendance],
+    //                   apply?:bool (default false = dry run counts)} → per-table old / kept / deleted.
+    // Config (users, profiles, faces, floor plans, settings files) is never touched. Re-call while done=false.
+    if ($route === '/data/purge' && $method === 'POST') {
+        if ($provisionAdmin() === null) {
+            Response::error('Unauthorized: provision token required.', 401);
+        }
+        require_once APP_ROOT . '/lib/DataPurge.php';
+        $in = json_decode(file_get_contents('php://input') ?: '', true) ?: [];
+        @set_time_limit(120);
+        try {
+            $res = (new DataPurge(Database::connect($config['storage']), APP_ROOT))->run(
+                (string) ($in['before'] ?? date('Y-m-d')),
+                (array) ($in['groups'] ?? ['detections', 'tickets']),
+                !empty($in['apply'])
+            );
+        } catch (InvalidArgumentException $e) {
+            Response::error($e->getMessage(), 422);
+        }
+        if (!empty($in['apply'])) {
+            error_log('[data-purge] ' . json_encode(['cutoff' => $res['cutoff'], 'done' => $res['done'], 'files' => $res['files']]));
+        }
+        Response::ok($res);
+    }
+
     // ── Purge every stored detection (Settings → Danger zone) ─
     // POST /events/purge {confirm:"PURGE"} → wipes events, attributes and the
     // incident log. Cameras, users, tokens and settings are untouched.
