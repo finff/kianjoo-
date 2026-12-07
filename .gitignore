@@ -72,3 +72,6 @@ storage/sessions/
 storage/proofs/
 storage/vai_token.json
 storage/vai_*.json
+
+# Access guides with login credentials — never commit / deploy
+*Access_Guide*.pdf
