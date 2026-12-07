@@ -3052,16 +3052,17 @@ try {
     // ── User & role management (session + `users` permission) ──
     if ($route === '/users' || strpos($route, '/users/') === 0 || $route === '/roles') {
         require_once APP_ROOT . '/lib/Auth.php';
-        if (Auth::user() === null) {
+        $paU = $provisionAdmin();   // provision token = system admin (account set-up without a browser)
+        if ($paU === null && Auth::user() === null) {
             // The page can still show the cached sign-in while the server session has expired (12 h).
             Response::error('Your sign-in has expired — sign out and sign in again.', 401);
         }
-        if (!Auth::can('users')) {
+        if ($paU === null && !Auth::can('users')) {
             Response::error('Forbidden: user-management permission required.', 403);
         }
         $pdo = Database::connect($config['storage']);
         Auth::ensureSeedAdmin($pdo);
-        $me  = Auth::user();
+        $me  = $paU ?? Auth::user();
         $in  = json_decode(file_get_contents('php://input') ?: '', true) ?: $_POST;
 
         if ($route === '/roles') {
