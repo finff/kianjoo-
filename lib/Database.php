@@ -566,6 +566,8 @@ SQL);
             // TM Vision AI person uid (staff pulled with ?source=vai). Kept apart
             // from ss_uid: the two servers' uid spaces overlap.
             'vai_uid'    => $txt(64),
+            // Blacklist: face alert (e-mail / Telegram) whenever this person is recognised.
+            'blacklist'  => self::$driver === 'sqlite' ? "TEXT DEFAULT '0'" : "VARCHAR(1) NULL DEFAULT '0'",
         ];
         foreach ($cols as $c => $ddl) {
             if (!self::columnExists($pdo, 'person_profiles', $c)) {

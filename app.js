@@ -3597,6 +3597,8 @@ class Component extends DCLogic {
               shiftSel: sel('shift', (o.shifts||[]).map(s=>({v:s.id,label:s.name+' · '+s.start+'–'+s.end})), 'Default shift'),
               activeChips:[[true,'Active'],[false,'Inactive']].map(([v,label])=>({label,
                 cls:(f.active!==false)===v?'chip on':'chip', onClick:()=>this.pfSet('active',v)})),
+              blacklistChips:[[false,'Normal'],[true,'Blacklist — alert when seen']].map(([v,label])=>({label,
+                cls:(!!f.blacklist)===v?'chip on':'chip', onClick:()=>this.pfSet('blacklist',v)})),
             }; })(),
           name:f.name, staff:f.staff||'', age:f.age, about:f.about, msg:f.msg||'',
           photoBg: f.photo? `url('${f.photo}') center/cover no-repeat` : 'linear-gradient(160deg,#141830,#0c0f1d)',

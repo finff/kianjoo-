@@ -3060,6 +3060,14 @@
               </sc-for>
             </div>
           </div>
+          <div>
+            <label class="c664">Face alert</label>
+            <div class="pfm-genders">
+              <sc-for list="{{ pf.blacklistChips }}" as="g" hint-placeholder-count="2">
+                <button class="c185 {{ g.cls }}" onClick="{{ g.onClick }}">{{ g.label }}</button>
+              </sc-for>
+            </div>
+          </div>
           <div class="pfm-row2">
             <div>
               <label class="c664">Age</label>

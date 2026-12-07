@@ -1945,6 +1945,9 @@ try {
             if (array_key_exists('active', $in)) {
                 $prof['active'] = (bool) $in['active'];
             }
+            if (array_key_exists('blacklist', $in)) {
+                $prof['blacklist'] = (bool) $in['blacklist'];   // face alert whenever seen
+            }
             $ok = $store->savePersonProfile($pid, $prof, substr((string) ($in['actor'] ?? ''), 0, 64) ?: null);
             Response::ok(['saved' => $ok, 'person_id' => $pid, 'profiles' => $store->personProfiles()]);
         }

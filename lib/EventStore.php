@@ -1103,6 +1103,7 @@ final class EventStore
                 'plant'      => (string) ($r['plant'] ?? ''),
                 'shift'      => (string) ($r['shift'] ?? ''),
                 'active'     => ($r['active'] ?? '1') !== '0',
+                'blacklist'  => ($r['blacklist'] ?? '0') === '1',
                 'ssUid'      => (string) ($r['ss_uid'] ?? ''),
                 'ssSync'     => (string) ($r['ss_sync'] ?? ''),
                 'ssError'    => (string) ($r['ss_error'] ?? ''),
@@ -1146,6 +1147,9 @@ final class EventStore
         }
         if (array_key_exists('active', $p)) {
             $emp['active'] = $p['active'] ? '1' : '0';
+        }
+        if (array_key_exists('blacklist', $p)) {
+            $emp['blacklist'] = $p['blacklist'] ? '1' : '0';
         }
         $bind = [];
         foreach ($emp as $k => $v) {
@@ -1646,6 +1650,23 @@ final class EventStore
                 'attributes' => isset($row['attributes_json']) && $row['attributes_json'] ? (json_decode((string) $row['attributes_json'], true) ?: []) : []];
         $mod = DashboardMapper::modOf($ev);
         $sev = DashboardMapper::sevOf($ev, $mod);
+        // Face detections are for attendance: no e-mail / Telegram alert for a recognised
+        // employee — only for a stranger (no match) or a person marked Blacklist on their profile.
+        $faceForce = false;
+        if ($mod === 'face') {
+            $fpid  = trim((string) ($row['person_id'] ?? ''));
+            $isStr = $fpid === '' || DashboardMapper::isStranger($ev);
+            $isBl  = $fpid !== '' && !empty(($this->personProfiles()[$fpid] ?? [])['blacklist']);
+            if (!$isStr && !$isBl && empty($this->cfg['alerts']['face_all'])) {
+                return;
+            }
+            $faceForce = true;
+            if ($isBl) {
+                $ev['blacklist'] = true;
+                $ev['person_name'] = (string) ($row['person_name'] ?? '');
+                $sev = 'critical';
+            }
+        }
         // A restricted-zone entry cleared by the access rules is logged, not alerted.
         if (in_array($decoded['RaVerdict'] ?? '', ['authorized', 'outside_hours'], true)) {
             return;
@@ -1668,6 +1689,9 @@ final class EventStore
         }
         $eligible = $eligible && (($rank[$sev] ?? 0) >= ($rank[$min] ?? 2)
             || in_array($mod, $alerts['always_mods'] ?? [], true));
+        if ($faceForce && $min !== 'off') {
+            $eligible = true;   // stranger / blacklisted person always alerts
+        }
 
         // Intrusion armed-window gate (overnight-aware via DashboardMapper).
         if ($mod === 'intr' && $eligible) {

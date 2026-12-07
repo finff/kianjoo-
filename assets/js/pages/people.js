@@ -1089,6 +1089,7 @@
       plant: existing?(existing.plant||''):'',
       shift: existing?(existing.shift||''):'',
       active: existing?existing.active!==false:true,
+      blacklist: !!(existing&&existing.blacklist),
       isEdit: !!existing, msg:'', saving:false,
     }});
     if(!this.state.reg.data) this.loadRegister();   // plant / department / shift options
@@ -1134,7 +1135,7 @@
     this.setState(st=>({pf:{...st.pf, saving:true, msg:'Saving…'}}));
     fetch(`${this.API}/persons?token=${this.TOK}`, {method:'POST', headers:{'Content-Type':'application/json'},
       body:JSON.stringify({person_id:f.personId, new_employee:!!f.isNew, name, staff_id:f.staff||'', age:f.age, gender:f.gender, about:f.about,
-        department:f.department||'', plant:f.plant||'', shift:f.shift||'', active:f.active!==false,
+        department:f.department||'', plant:f.plant||'', shift:f.shift||'', active:f.active!==false, blacklist:!!f.blacklist,
         photo_url:f.photo||'', actor:this.UNAME})})
       .then(r=>r.json())
       .then(d=>{ if(!(d&&d.ok)) throw new Error((d&&(d.error||d.msg))||'Save failed');

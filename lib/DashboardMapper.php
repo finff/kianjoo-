@@ -302,6 +302,9 @@ final class DashboardMapper
     {
         // A SenseStudio person-group match names the person — lead with that.
         $matched = Text::latin((string) ($e['person_name'] ?? ''), '');
+        if (!empty($e['blacklist']) && $mod === 'face') {
+            return 'BLACKLISTED person detected — ' . ($matched !== '' ? $matched : 'person');
+        }
         if ($matched !== '' && $mod === 'face') {
             return 'Face match — ' . $matched;
         }
