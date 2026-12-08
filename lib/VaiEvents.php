@@ -320,6 +320,12 @@ final class VaiEvents
                     unset($st['fk_rejected'][$id]);
                 }
             }
+            if ($since !== null) {
+                // Backfill: attendance first (face, no AI wait), then PPE, forklift last (slowest AI checks).
+                $rank = static fn (array $t): int => preg_match('/face/i', (string) ($t['name'] ?? '')) ? 0
+                    : (self::isForkliftTpl($t) ? 2 : 1);
+                uasort($templates, static fn ($a, $b) => $rank($a) <=> $rank($b));
+            }
             foreach ($templates as $tid => $tpl) {
                 $cur   = (int) ($st['cursor'][$tid] ?? 0);
                 $from  = $since !== null ? $since : ($cur > 0 ? $cur - self::OVERLAP : $now - self::FIRST_BACK);
