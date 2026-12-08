@@ -310,3 +310,7 @@
 .kjs-bi-table .kjs-switch::after { width: 18px; height: 18px; }
 .kjs-bi-table .kjs-switch.is-on::after { transform: translateX(16px); }
 .kjs-bi-row.is-off .kjs-cell-name { color: var(--kj-text-2); }
+
+/* Network access (Settings → Network access) */
+.kjs-ipa-list { margin: 0; padding-left: 18px; display: grid; gap: 6px; font-size: var(--kj-fs-sm); color: var(--kj-text-2); }
+.kjs-ipa-list code { font-size: 12px; }

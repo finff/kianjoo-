@@ -35,6 +35,10 @@ ini_set('display_errors', '0');
 
 $config = require APP_ROOT . '/config/config.php';
 
+// Public-IP access control (Settings → Network access; off by default).
+require_once APP_ROOT . '/lib/IpAccess.php';
+IpAccess::enforce($config, 'api');
+
 require_once APP_ROOT . '/lib/Response.php';
 require_once APP_ROOT . '/lib/Database.php';
 require_once APP_ROOT . '/lib/EventStore.php';
@@ -2130,6 +2134,40 @@ try {
     // GET /settings → effective config for the UI (secrets masked).
     // POST /settings → persist overrides to storage/app_settings.json;
     // actions: regen_ingest / regen_read (token rotation).
+    // ── Network access (public-IP allow / block list) — super admin only ──
+    //   GET  /network/access   → settings, your IP, recent blocked attempts
+    //   POST /network/access {enabled?, mode?, rules?[{ip, action, note}]}
+    if ($route === '/network/access') {
+        require_once APP_ROOT . '/lib/Auth.php';
+        $pa = $provisionAdmin();
+        $me = $pa ?? Auth::user();
+        if ($me === null) {
+            Response::error('Your sign-in has expired — sign out and sign in again.', 401);
+        }
+        if ($pa === null && !Auth::isTopAdmin($me)) {
+            Response::error('Forbidden: only the super admin can manage network access.', 403);
+        }
+        $myIp = IpAccess::clientIp();
+        if ($method === 'POST') {
+            $in = json_decode(file_get_contents('php://input') ?: '', true) ?: [];
+            try {
+                IpAccess::save(APP_ROOT, $in, (string) ($me['username'] ?? 'admin'), $pa ? '' : $myIp, $pa !== null);
+            } catch (InvalidArgumentException $e) {
+                Response::error($e->getMessage(), 422);
+            } catch (Throwable $e) {
+                Response::error($e->getMessage(), 500);
+            }
+        }
+        $cfg = IpAccess::load(APP_ROOT);
+        Response::ok([
+            'access'    => $cfg,
+            'my_ip'     => $myIp,
+            'my_ok'     => IpAccess::allowed(array_merge($cfg, ['enabled' => true]), $myIp),
+            'blocked'   => IpAccess::blockedSummary(APP_ROOT, 50),
+            'env_off'   => Env::bool('IP_ACCESS_OFF', false),
+        ]);
+    }
+
     if ($route === '/settings') {
         $requireToken($config['auth']['read_token']);
         $file = APP_ROOT . '/storage/app_settings.json';

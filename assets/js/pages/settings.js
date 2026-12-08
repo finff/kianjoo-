@@ -61,7 +61,9 @@
     { key: 'users', label: 'Users', icon: 'user-round', perm: 'users', aliases: ['users'],
       title: 'Users', sub: 'Sign-in accounts, roles, the employee each login belongs to, and leave allowances.' },
     { key: 'integrations', label: 'Integrations', icon: 'puzzle', top: true,
-      title: 'Integrations', sub: 'Enterprise API key, outbound webhooks, alert channels and the system e-mail server.' }
+      title: 'Integrations', sub: 'Enterprise API key, outbound webhooks, alert channels and the system e-mail server.' },
+    { key: 'network', label: 'Network access', icon: 'globe-lock', top: true,
+      title: 'Network access', sub: 'Control which public IP addresses can reach the dashboard — block unknown networks to reduce exposure.' }
   ];
   var META = {};
   SECTIONS.forEach(function (s) { META[s.key] = s; });
@@ -69,7 +71,7 @@
   var NEEDS = {
     general: ['settings', 'retention', 'users?'], cameras: ['settings', 'live'], floorplans: ['plans'],
     ai: ['settings', 'mon', 'notify', 'models'], detect: ['settings', 'th'], tickets: ['sla', 'notify', 'alerts', 'settings'], rules: ['alerts', 'notify', 'settings'], roles: ['roles'],
-    users: ['users', 'links', 'roles', 'types'], integrations: ['int', 'notify', 'mail'], attendance: ['settings', 'roster'], custom: ['settings', 'cd', 'cdruns']
+    users: ['users', 'links', 'roles', 'types'], integrations: ['int', 'notify', 'mail'], attendance: ['settings', 'roster'], custom: ['settings', 'cd', 'cdruns'], network: ['ipa']
   };
   var SECTION_NS = { general: ['reports'], cameras: ['sense', 'vai', 'relay', 'live', 'pb'], detect: ['th'], tickets: ['sla', 'esc', 'merge'], integrations: ['hooks', 'tg', 'mail'], roles: ['roles'], rules: ['strg'] };
 
@@ -87,7 +89,7 @@
     el: null, app: null, sec: 'general', data: {}, err: {}, at: {}, drafts: {}, hookDraft: null,
     msg: {}, probe: {}, arMail: null, net: null, netBusy: false, pipe: null, escRes: null, newKey: '',
     monBusy: {}, confirms: {}, seq: 0, uFilter: 'all', uQuery: '', leaveYear: new Date().getFullYear(), handlers: null,
-    cdCase: '', cdTest: null, vaiGid: '', vaiBusy: false, vaiRes: null
+    cdCase: '', cdTest: null, vaiGid: '', vaiBusy: false, vaiRes: null, ipd: null, ipBusy: false
   };
 
   /* ── API ─────────────────────────────────────────────────────────────── */
@@ -125,6 +127,7 @@
     mail: function () { return get('/mail/settings').then(function (d) { return d.settings || {}; }); },
     mon: function () { return get('/monitors'); },
     cd: function () { return get('/custom-detect/cases'); },
+    ipa: function () { return get('/network/access'); },
     roster: function () { var t = new Date(), p = function (n) { return (n < 10 ? '0' : '') + n; };
       return get('/attendance/daily?date=' + t.getFullYear() + '-' + p(t.getMonth() + 1) + '-' + p(t.getDate())); },
     cdruns: function () { return get('/custom-detect/runs?limit=50' + (S.cdCase ? '&case_id=' + encodeURIComponent(S.cdCase) : '')); }
@@ -1371,6 +1374,96 @@
       '<div class="kjs-muted">Permissions are enforced by the server on every request; the sidebar and widgets simply follow them. The admin role always keeps view + users (lock-out guard).</div>');
   };
 
+
+  /* ── Network access (public-IP allow / block list, super admin) ─────── */
+  function ipDraft() {
+    var d = S.data.ipa && S.data.ipa.access;
+    if (!S.ipd && d) S.ipd = { enabled: !!d.enabled, mode: d.mode || 'blocklist', rules: (d.rules || []).map(function (r) { return Object.assign({}, r); }) };
+    return S.ipd;
+  }
+  function ipDirty() {
+    var d = S.data.ipa && S.data.ipa.access, x = S.ipd;
+    if (!d || !x) return false;
+    return JSON.stringify([!!d.enabled, d.mode, (d.rules || []).map(function (r) { return [r.ip, r.action, r.note || '']; })]) !==
+      JSON.stringify([!!x.enabled, x.mode, x.rules.map(function (r) { return [r.ip, r.action, r.note || '']; })]);
+  }
+  function ipValid(s) {
+    s = String(s || '').trim();
+    var v4 = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}(\/([0-9]|[12]\d|3[0-2]))?$/;
+    var v6 = /^[0-9a-f:]+(\/(\d|[1-9]\d|1[01]\d|12[0-8]))?$/i;
+    return v4.test(s) || (s.indexOf(':') >= 0 && v6.test(s));
+  }
+  function ipWouldPass(x, ip) {   // client-side preview of IpAccess::allowed (exact IPs + IPv4 CIDR)
+    if (!x || !x.enabled || !ip) return true;
+    function inRange(rule) {
+      if (rule.indexOf('/') < 0) return rule === ip;
+      if (ip.indexOf(':') >= 0 || rule.indexOf(':') >= 0) return false;
+      var p = rule.split('/'), div = Math.pow(2, 32 - (+p[1])), n = function (a) { return a.split('.').reduce(function (t, o) { return t * 256 + (+o); }, 0); };
+      return Math.floor(n(ip) / div) === Math.floor(n(p[0]) / div);
+    }
+    var allow = false;
+    for (var i = 0; i < x.rules.length; i++) {
+      if (!inRange(x.rules[i].ip)) continue;
+      if (x.rules[i].action === 'block') return false;
+      allow = true;
+    }
+    return x.mode === 'allowlist' ? allow : true;
+  }
+  function fmtWhen(t) { if (!t) return '—'; var d = new Date(t); return isNaN(d) ? String(t) : d.toLocaleString(); }
+  RENDER.network = function (m) {
+    var D = S.data.ipa;
+    if (!D) return sec(m, '', S.err.ipa ? errBox('ipa', 'network access') : '<div class="kjs-card">' + skel(6) + '</div>');
+    var x = ipDraft(), dirty = ipDirty(), my = D.my_ip || '', pass = ipWouldPass(x, my);
+    var head = x.enabled ? chip('Filtering on', 'success', true) : chip('Off — open to all networks', '', true);
+    var status = card({ icon: 'globe-lock', tone: x.enabled ? 'success' : '', title: 'Public IP filter',
+      sub: 'Off by default. When on, connections from outside the allowed networks get an "Access restricted" page and API calls are refused.',
+      actions: sw('ip-toggle', x.enabled, null, x.enabled ? 'Turn the IP filter off' : 'Turn the IP filter on'),
+      body: '<div class="kjs-form">' +
+        field('Mode', opts('ip-mode', [['blocklist', 'Block listed IPs (allow everyone else)'], ['allowlist', 'Allow listed IPs only (block everyone else)']], x.mode),
+          x.mode === 'allowlist' ? 'Only the networks on the allow list can open the dashboard, staff app and kiosk. Recommended for the least exposure.' : 'Everyone can connect except the networks on the block list.') +
+        '</div>' +
+        row('monitor-smartphone', 'Your connection: ' + (my || 'unknown'),
+          pass ? 'Allowed under these rules.' : 'These rules would block you — the server will refuse to save them until your IP is allowed.',
+          (x.rules.some(function (r) { return r.ip === my && r.action === 'allow'; }) || !my) ? chip(pass ? 'allowed' : 'blocked', pass ? 'success' : 'danger') : btn('ip-addme', 'Allow my IP', 'plus', 'kj-btn-secondary kj-btn-sm')) +
+        (D.env_off ? '<div class="kjs-msg is-err">IP_ACCESS_OFF is set in the server .env — the filter is bypassed until it is removed.</div>' : '') +
+        '<div class="kjs-btns">' + (dirty ? chip('Unsaved changes', 'warn') : '') + '<span class="kj-spacer"></span>' +
+        btn('ip-discard', 'Cancel', '', 'kj-btn-secondary', null, dirty && !S.ipBusy ? '' : ' disabled') +
+        btn('ip-save', S.ipBusy ? 'Saving…' : 'Save changes', 'check', 'kj-btn-primary', null, dirty && !S.ipBusy ? '' : ' disabled') + '</div>' });
+
+    var rows = x.rules.map(function (r, i) {
+      return '<tr><td><code>' + esc(r.ip) + '</code>' + (r.ip === my ? ' ' + chip('you', 'info') : '') + '</td>' +
+        '<td>' + chip(r.action === 'allow' ? 'Allow' : 'Block', r.action === 'allow' ? 'success' : 'danger') + '</td>' +
+        '<td>' + esc(r.note || '—') + '</td><td class="kjs-muted">' + esc(r.added_by || '') + (r.added_at ? ' · ' + esc(fmtWhen(r.added_at)) : '') + '</td>' +
+        '<td><button type="button" class="kj-btn kj-btn-ghost kj-btn-icon kj-btn-sm" data-kjs-act="ip-del" data-arg="' + i + '" aria-label="Remove ' + esc(r.ip) + '">' + ico('trash-2') + '</button></td></tr>';
+    }).join('');
+    var table = x.rules.length ? '<div class="kj-table-wrap"><table class="kj-table kjs-table"><thead><tr><th>IP / range</th><th>Rule</th><th>Note</th><th>Added</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>'
+      : P.h.emptyState({ icon: 'list', title: 'No rules yet', text: 'Add the office / site public IPs (or CIDR ranges like 203.0.113.0/24) to allow, or the addresses to block.' });
+    var rules = card({ icon: 'list-checks', title: 'Allow & block list', sub: 'Single IPs or CIDR ranges, IPv4 or IPv6. A block rule always wins over an allow rule.', actions: chip(x.rules.length + ' rule' + (x.rules.length === 1 ? '' : 's'), 'primary'),
+      body: table + '<div class="kjs-form">' +
+        field('IP address or range', '<input class="kj-input kjs-mono" data-kjs-local="ip-new" placeholder="e.g. 203.0.113.10 or 203.0.113.0/24" autocomplete="off">') +
+        field('Rule', '<select class="kj-select" data-kjs-local="ip-act" aria-label="Rule"><option value="allow">Allow</option><option value="block">Block</option></select>') +
+        field('Note', '<input class="kj-input" data-kjs-local="ip-note" placeholder="e.g. Kian Joo HQ office line" autocomplete="off">') +
+        '</div><div class="kjs-btns">' + btn('ip-add', 'Add rule', 'plus', 'kj-btn-secondary') + '</div>' });
+
+    var bl = (D.blocked || []);
+    var blocked = card({ icon: 'shield-alert', tone: bl.length ? 'orange' : '', title: 'Recently blocked connections', sub: 'Who tried to connect while the filter was on (latest 50 addresses).',
+      actions: btn('ip-reload', 'Refresh', 'refresh-cw', 'kj-btn-ghost kj-btn-sm'),
+      body: bl.length ? '<div class="kj-table-wrap"><table class="kj-table kjs-table"><thead><tr><th>IP</th><th>Attempts</th><th>Last seen</th><th>Path</th><th></th></tr></thead><tbody>' +
+        bl.map(function (b) {
+          var listed = x.rules.some(function (r) { return r.ip === b.ip && r.action === 'allow'; });
+          return '<tr><td><code>' + esc(b.ip) + '</code></td><td>' + esc(String(b.count)) + '</td><td>' + esc(fmtWhen(b.last)) + '</td><td class="kjs-muted" title="' + esc(b.ua || '') + '">' + esc(b.path || '') + '</td>' +
+            '<td>' + (listed ? chip('allowed', 'success') : btn('ip-allow-blocked', 'Allow', 'check', 'kj-btn-ghost kj-btn-sm', b.ip)) + '</td></tr>';
+        }).join('') + '</tbody></table></div>' : '<div class="kjs-muted">No blocked connections logged.</div>' });
+
+    var info = card({ icon: 'info', title: 'Always allowed', sub: 'So integrations and recovery keep working while the filter is on.',
+      body: '<ul class="kjs-ipa-list">' +
+        '<li>Machine integrations using the ingest / provision token or the Enterprise API key (SenseStudio push, Vision AI pull, cron jobs).</li>' +
+        '<li>The server itself, scheduled tasks and the health check (<code>/api/health</code>).</li>' +
+        '<li>Kiosk tablets and staff phones are <b>not</b> exempt — in "allow only" mode add their network\'s public IP.</li>' +
+        '<li>Locked out? Use the provision token, set <code>IP_ACCESS_OFF=1</code> in the server .env, or delete <code>storage/ip_access.json</code> in cPanel File Manager.</li></ul>' });
+    return sec(m, head, status + rules + blocked + info);
+  };
+
   /* ── Users ───────────────────────────────────────────────────────────── */
   function personMap() { var o = {}; ((S.data.links && S.data.links.people) || []).forEach(function (p) { o[p.person_id] = p; }); return o; }
   function linkOf(uid) { return ((S.data.links && S.data.links.users) || []).filter(function (x) { return x.id === uid; })[0] || null; }
@@ -1557,6 +1650,43 @@
       }, function (e) { S.pbBusy = false; setMsg('pb', '✗ ' + e.message, 'err'); paintSection(); });
     },
     reload: function () { refresh(true); },
+    'ip-toggle': function () { var x = ipDraft(); if (!x) return; x.enabled = !x.enabled; paintSection(); },
+    'ip-mode': function (el) { var x = ipDraft(); if (!x) return; x.mode = el.getAttribute('data-arg') === 'allowlist' ? 'allowlist' : 'blocklist'; paintSection(); },
+    'ip-addme': function () {
+      var x = ipDraft(), my = S.data.ipa && S.data.ipa.my_ip; if (!x || !my) return;
+      x.rules = x.rules.filter(function (r) { return !(r.ip === my && r.action === 'block'); });
+      x.rules.push({ ip: my, action: 'allow', note: 'Added from my connection' }); paintSection();
+    },
+    'ip-add': function () {
+      var x = ipDraft(); if (!x) return;
+      var ip = local('ip-new').trim(), act = local('ip-act') === 'block' ? 'block' : 'allow', note = local('ip-note').trim();
+      if (!ipValid(ip)) { toast('Enter a valid IP address or CIDR range', 'warn'); return; }
+      if (x.rules.some(function (r) { return r.ip === ip && r.action === act; })) { toast('That rule already exists', 'warn'); return; }
+      x.rules.push({ ip: ip, action: act, note: note }); paintSection();
+    },
+    'ip-del': function (el) { var x = ipDraft(); if (!x) return; x.rules.splice(+el.getAttribute('data-arg'), 1); paintSection(); },
+    'ip-allow-blocked': function (el) {
+      var x = ipDraft(), ip = el.getAttribute('data-arg'); if (!x || !ip) return;
+      x.rules = x.rules.filter(function (r) { return !(r.ip === ip && r.action === 'block'); });
+      x.rules.push({ ip: ip, action: 'allow', note: 'Allowed from blocked list' }); paintSection();
+    },
+    'ip-discard': function () { S.ipd = null; paintSection(); },
+    'ip-reload': function () { load('ipa').then(paintSection); },
+    'ip-save': function () {
+      var x = ipDraft(); if (!x || S.ipBusy) return;
+      var go = function () {
+        S.ipBusy = true; paintSection();
+        post('/network/access', { enabled: x.enabled, mode: x.mode, rules: x.rules }).then(function (d) {
+          S.ipBusy = false; S.data.ipa = d; S.ipd = null; toast(d.access && d.access.enabled ? 'Network access rules saved — filter is on' : 'Saved — filter is off'); paintSection();
+        }, function (e) { S.ipBusy = false; toast(e.message, 'danger'); paintSection(); });
+      };
+      var was = S.data.ipa && S.data.ipa.access && S.data.ipa.access.enabled;
+      if (x.enabled && (!was || x.mode === 'allowlist')) {
+        confirmDo({ title: x.mode === 'allowlist' ? 'Allow only the listed networks?' : 'Turn the IP filter on?',
+          text: x.mode === 'allowlist' ? 'Everyone outside the allow list (' + x.rules.filter(function (r) { return r.action === 'allow'; }).length + ' rule(s)) — including staff phones and kiosks on other networks — will be refused immediately.' : 'Connections from the ' + x.rules.filter(function (r) { return r.action === 'block'; }).length + ' blocked address(es) will be refused immediately.',
+          confirm: 'Save & apply', tone: 'warn', icon: 'globe-lock' }, go);
+      } else go();
+    },
     save: saveSection,
     discard: discardSection,
     'draft-opt': function (el) { setDraft(el.getAttribute('data-ns'), el.getAttribute('data-key'), el.getAttribute('data-arg'), el.getAttribute('data-saved')); paintSection(); },

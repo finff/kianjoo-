@@ -78,3 +78,7 @@ storage/vai_*.json
 *Manager_Guide*.pdf
 storage/daily_report_last.json
 storage/daily_report*.lock
+
+# Network access (Settings → Network access) — per-install, never committed
+storage/ip_access.json
+storage/ip_access_blocked.log*

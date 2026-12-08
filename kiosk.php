@@ -19,6 +19,10 @@ declare(strict_types=1);
 
 define('APP_ROOT', __DIR__);
 $config = require APP_ROOT . '/config/config.php';
+
+// Public-IP access control (Settings → Network access; off by default).
+require_once APP_ROOT . '/lib/IpAccess.php';
+IpAccess::enforce($config, 'page');
 require_once APP_ROOT . '/lib/Auth.php';
 
 $user = Auth::user();
