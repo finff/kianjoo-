@@ -304,6 +304,7 @@ final class VaiEvents
             }
             $now   = time();
             $budget = self::MAX_RUN;
+            $t0     = microtime(true);   // backfill calls stop after ~80 s so they finish inside the request limit
             // Forklift AI filter: on unless switched off (vai_forklift_ai), and the AI is usable.
             $fkFilter = !empty($this->config['vai_events']['forklift_ai'])
                 && ($this->config['ai']['source'] ?? 'claude') !== 'off';
@@ -345,6 +346,11 @@ final class VaiEvents
                     $have = $ids ? $store->findByUuids($ids) : [];
                     $new  = 0;
                     foreach ($recs as $r) {
+                        if ($since !== null && microtime(true) - $t0 > 80) {
+                            $budget = 0;
+                            $out['time_up'] = true;
+                            break;
+                        }
                         if (!is_array($r) || ($r['eventId'] ?? '') === '') {
                             continue;
                         }
