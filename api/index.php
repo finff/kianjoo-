@@ -294,7 +294,15 @@ try {
                 // Add VAI body attributes to events stored before they were kept (PPE checks).
                 Response::ok(['backfill' => $ve->backfillAttributes((int) $pin['backfill_hours'])]);
             }
-            $res = $ve->pull(!empty($pin['dry']), !empty($pin['refresh']));
+            // {since:'today'|'Y-m-d H:i:s', page_from?} = backfill every event from that time (cursor untouched).
+            $since = null;
+            if (!empty($pin['since'])) {
+                $since = strtotime((string) $pin['since']) ?: null;
+                if ($since === null || $since > time()) {
+                    Response::error('since must be a past date/time (e.g. "today").', 422);
+                }
+            }
+            $res = $ve->pull(!empty($pin['dry']), !empty($pin['refresh']), $since, (int) ($pin['page_from'] ?? 1));
             Response::ok(['pull' => $res]);
         }
         $st = VaiEvents::state(APP_ROOT . '/storage');

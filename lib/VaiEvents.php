@@ -262,9 +262,15 @@ final class VaiEvents
      * One pull run.
      * @return array{ok:bool, stored:int, seen:int, templates:array, error:string}
      */
-    public function pull(bool $dry = false, bool $refresh = false): array
+    /**
+     * @param int|null $since backfill: re-read every template from this timestamp (cursor untouched,
+     *                        no early stop on known pages); call repeatedly until stored = 0 and nothing pending.
+     * @param int      $pageFrom backfill: first eventSearch page to read (20 pages per call).
+     */
+    public function pull(bool $dry = false, bool $refresh = false, ?int $since = null, int $pageFrom = 1): array
     {
         $out = ['ok' => false, 'stored' => 0, 'seen' => 0, 'skipped' => 0, 'templates' => [], 'error' => ''];
+        $pageFrom = max(1, $pageFrom);
         $lock = @fopen($this->storageDir . '/' . self::LOCK, 'c');
         if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) {
             $out['error'] = 'another pull is running';
@@ -312,10 +318,11 @@ final class VaiEvents
             }
             foreach ($templates as $tid => $tpl) {
                 $cur   = (int) ($st['cursor'][$tid] ?? 0);
-                $from  = $cur > 0 ? $cur - self::OVERLAP : $now - self::FIRST_BACK;
+                $from  = $since !== null ? $since : ($cur > 0 ? $cur - self::OVERLAP : $now - self::FIRST_BACK);
                 $row   = ['name' => $tpl['name'], 'from' => date('Y-m-d H:i:s', $from), 'found' => 0, 'stored' => 0, 'total' => null];
                 $maxTs = $cur;
-                for ($page = 1; $page <= 20 && $budget > 0; $page++) {
+                for ($page = $pageFrom; $page < $pageFrom + 20 && $budget > 0; $page++) {
+                    $row['page'] = $page;
                     $res = $api->eventSearch([
                         'current' => $page, 'size' => self::PAGE, 'sceneTemplateId' => (string) $tid,
                         'startDate' => date('Ymd_H:i:s', $from), 'endDate' => date('Ymd_H:i:s', $now),
@@ -429,11 +436,12 @@ final class VaiEvents
                         }
                     }
                     // Newest first: a page with nothing new means the rest is known.
-                    if ($new === 0 || count($recs) < self::PAGE) {
+                    if (($new === 0 && $since === null) || count($recs) < self::PAGE) {
+                        $row['end'] = true;
                         break;
                     }
                 }
-                if (!$dry && $maxTs > 0 && empty($row['error'])) {
+                if (!$dry && $since === null && $maxTs > 0 && empty($row['error'])) {
                     // Never move past a forklift detection still waiting for its AI check.
                     $st['cursor'][$tid] = $pendTs !== null ? min($maxTs, $now, $pendTs) : min($maxTs, $now);
                 }
