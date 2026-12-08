@@ -8,7 +8,23 @@
  *   2. Alerts          (events table, classified with lib/DashboardMapper.php)
  *   3. Tickets         (tickets table: created / resolved yesterday, backlog, SLA)
  *   4. Server health   (Vision AI pull, cameras, detections per camera, mail,
- *                       DB + storage, disk, PHP, AI key, SLA breaches) — as of build time
+ *                       DB + storage, disk, PHP, AI key, SLA breaches) — as of build time,
+ *                       plus server performance (PHP, memory, load, DB latency, build
+ *                       time), storage breakdown (DB tables, storage/ folders, disk),
+ *                       detection summary of the day (module / severity / camera / hour /
+ *                       source, AI-verified vs rejected) and endpoint availability (the
+ *                       site's own /api/health + configured upstreams, 5 s probes)
+ *   + Attendance_<date>.csv — every enrolled person (absent and inactive included):
+ *                       staff ID, name, position, department, plant, shift, status,
+ *                       first / last detection (time, location, camera), hours, OT
+ *
+ * A SECOND e-mail goes out in the same run, right after the main report: the
+ * POC KPI report (lib/PocScorecard.php scorecard + live evidence + AI accuracy
+ * from lib/AiMetrics.php) with POC_KPI_<date>.pdf, ONLY to
+ * reports.poc_recipients (default azri@weststar-engineering.com). Its outcome
+ * is tracked apart in storage/daily_report_poc_last.json, so a failed POC mail
+ * never resends the main report and vice versa. sendPoc() builds / sends it on
+ * demand ($dry = build only).
  *
  * Triggered from the every-minute cron (/api/pipeline/run) and the dashboard
  * poll (feed.php) through maybeSend(), which self-throttles (one check / 60 s),
@@ -18,7 +34,8 @@
  * A failed send is retried at most every 15 min, up to 8 attempts per date.
  *
  * Config read: reports.daily_enabled (default true), reports.daily_hour
- * (default 8), reports.recipients (→ mail.to fallback), mail.*.
+ * (default 8), reports.recipients (→ mail.to fallback), reports.poc_enabled
+ * (default true), reports.poc_recipients, mail.*.
  *
  * Renderers take plain arrays (renderAttendance / renderAlerts / renderTickets /
  * renderHealth) so they can be exercised without a database.
@@ -31,6 +48,10 @@ final class DailyReport
     public const KINDS = ['attendance', 'alerts', 'tickets', 'health'];
 
     private const STATE        = 'daily_report_last.json';
+    private const POC_STATE    = 'daily_report_poc_last.json';
+    private const POC_DEFAULT  = ['azri@weststar-engineering.com'];
+    private const POC_BUDGET_S = 90;     // s of the run already used → POC mail waits for the next check
+    private const PROBE_S      = 5;      // endpoint probe timeout
     private const LOCK         = 'daily_report.lock';
     private const CHECK        = 'daily_report_check.lock';
     private const CHECK_EVERY  = 60;     // s between due-checks
@@ -94,46 +115,97 @@ final class DailyReport
             return null;   // another caller is building / sending right now
         }
         try {
-            $st   = self::status($config);
-            $same = ($st['date'] ?? '') === $date;
-            if ($same && !empty($st['ok'])) {
-                return null;
+            $t0 = microtime(true);
+            // 1) Main report (own state file, own retry budget).
+            $r = self::attempt($dir, self::STATE, $date, static fn () => self::send($config, $pdo, $date), 'daily report');
+            // 2) POC KPI report — separate e-mail + state; skipped (not claimed) when the main
+            //    build already used most of this request, so the next check sends it.
+            $p = null;
+            if (self::pocEnabled($config) && (microtime(true) - $t0) < self::POC_BUDGET_S) {
+                $p = self::attempt($dir, self::POC_STATE, $date, static fn () => self::sendPoc($config, $pdo, $date), 'POC KPI report');
             }
-            $attempts = $same ? (int) ($st['attempts'] ?? 0) : 0;
-            if ($same && ($attempts >= self::MAX_ATTEMPTS || (time() - (int) ($st['last_try'] ?? 0)) < self::RETRY_EVERY)) {
-                return null;
+            if ($r === null) {
+                return $p;
             }
-            $attempts++;
-            // Claim the attempt before the (slow) build so a crash still counts.
-            self::saveState($dir, ['date' => $date, 'sent_at' => $st['sent_at'] ?? null, 'ok' => false,
-                'error' => 'in progress', 'recipients' => [], 'attempts' => $attempts, 'last_try' => time()]);
-            try {
-                $r = self::send($config, $pdo, $date);
-            } catch (Throwable $e) {
-                $r = ['ok' => false, 'date' => $date, 'recipients' => [], 'error' => 'exception: ' . $e->getMessage()];
-            }
-            self::saveState($dir, [
-                'date' => $date, 'sent_at' => !empty($r['ok']) ? date('c') : null, 'ok' => !empty($r['ok']),
-                'error' => !empty($r['ok']) ? '' : (string) ($r['error'] ?? 'send failed'),
-                'recipients' => array_values((array) ($r['recipients'] ?? [])), 'attempts' => $attempts, 'last_try' => time(),
-            ]);
-            if (empty($r['ok'])) {
-                error_log('[daily report] ' . $date . ' attempt ' . $attempts . ': ' . ($r['error'] ?? 'send failed'));
-            }
-            return $r;
+            return $p === null ? $r : $r + ['poc' => $p];
         } finally {
             flock($lock, LOCK_UN);
             fclose($lock);
         }
     }
 
-    /** Contents of storage/daily_report_last.json ([] before the first run). */
+    /**
+     * One due-check + send for one report (main or POC), with its own state file:
+     * at most MAX_ATTEMPTS per date, RETRY_EVERY between failures. Null = nothing due.
+     */
+    private static function attempt(string $dir, string $file, string $date, callable $fn, string $label): ?array
+    {
+        $st   = self::readState($dir . '/' . $file);
+        $same = ($st['date'] ?? '') === $date;
+        if ($same && !empty($st['ok'])) {
+            return null;
+        }
+        $attempts = $same ? (int) ($st['attempts'] ?? 0) : 0;
+        if ($same && ($attempts >= self::MAX_ATTEMPTS || (time() - (int) ($st['last_try'] ?? 0)) < self::RETRY_EVERY)) {
+            return null;
+        }
+        $attempts++;
+        // Claim the attempt before the (slow) build so a crash still counts.
+        self::saveState($dir, ['date' => $date, 'sent_at' => $st['sent_at'] ?? null, 'ok' => false,
+            'error' => 'in progress', 'recipients' => [], 'attempts' => $attempts, 'last_try' => time()], $file);
+        try {
+            $r = $fn();
+        } catch (Throwable $e) {
+            $r = ['ok' => false, 'date' => $date, 'recipients' => [], 'error' => 'exception: ' . $e->getMessage()];
+        }
+        self::saveState($dir, [
+            'date' => $date, 'sent_at' => !empty($r['ok']) ? date('c') : null, 'ok' => !empty($r['ok']),
+            'error' => !empty($r['ok']) ? '' : (string) ($r['error'] ?? 'send failed'),
+            'recipients' => array_values((array) ($r['recipients'] ?? [])), 'attempts' => $attempts, 'last_try' => time(),
+        ], $file);
+        if (empty($r['ok'])) {
+            error_log('[' . $label . '] ' . $date . ' attempt ' . $attempts . ': ' . ($r['error'] ?? 'send failed'));
+        }
+        return $r;
+    }
+
+    /**
+     * Contents of storage/daily_report_last.json ([] before the first run), plus
+     * 'poc' = storage/daily_report_poc_last.json when the POC mail has run.
+     */
     public static function status(array $config): array
     {
-        $f = self::storageDir($config) . '/' . self::STATE;
+        $dir = self::storageDir($config);
+        $st  = self::readState($dir . '/' . self::STATE);
+        $poc = self::readState($dir . '/' . self::POC_STATE);
+        return $poc ? $st + ['poc' => $poc] : $st;
+    }
+
+    /** Contents of storage/daily_report_poc_last.json ([] before the first run). */
+    public static function pocStatus(array $config): array
+    {
+        return self::readState(self::storageDir($config) . '/' . self::POC_STATE);
+    }
+
+    private static function readState(string $f): array
+    {
         clearstatcache(true, $f);
         $st = is_file($f) ? json_decode((string) @file_get_contents($f), true) : null;
         return is_array($st) ? $st : [];
+    }
+
+    private static function pocEnabled(array $config): bool
+    {
+        $rep = $config['reports'] ?? [];
+        return !in_array($rep['poc_enabled'] ?? true, [false, 0, '0', 'off', 'false'], true) && self::pocRecipients($config) !== [];
+    }
+
+    /** @return string[] */
+    private static function pocRecipients(array $config): array
+    {
+        require_once __DIR__ . '/Mailer.php';
+        $rep = $config['reports'] ?? [];
+        return Mailer::parseList(array_key_exists('poc_recipients', $rep) ? $rep['poc_recipients'] : self::POC_DEFAULT, 10);
     }
 
     // ── Build + send ─────────────────────────────────────────
@@ -149,11 +221,17 @@ final class DailyReport
         require_once __DIR__ . '/Mailer.php';
         $rcpt = Mailer::parseList($to ?: (($config['reports']['recipients'] ?? []) ?: ($config['mail']['to'] ?? [])), 30);
 
+        $t0      = microtime(true);
         $data    = self::collect($config, $pdo, $date);
-        $summary = self::summarize($data, $date);
+        $collectMs = (int) round(1000 * (microtime(true) - $t0));
         $pdfs    = [];
         $errors  = [];
         foreach (self::KINDS as $k) {
+            if ($k === 'health') {
+                // Performance numbers as late as possible: collection time + peak memory so far.
+                $data['health']['perf']['collect_ms'] = $collectMs;
+                $data['health']['perf']['peak_mem']   = memory_get_peak_usage(true);
+            }
             try {
                 $pdfs[$k] = self::render($k, $data[$k] ?? [], $date);
             } catch (Throwable $e) {
@@ -161,19 +239,35 @@ final class DailyReport
                 error_log('[daily report] ' . $k . ' PDF: ' . $e->getMessage());
             }
         }
+        $csv = null;
+        try {
+            $csv = self::attendanceCsv($data['attendance'] ?? [], $date);
+        } catch (Throwable $e) {
+            $errors[] = 'attendance CSV: ' . $e->getMessage();
+            error_log('[daily report] attendance CSV: ' . $e->getMessage());
+        }
+        $data['health']['perf']['build_ms'] = (int) round(1000 * (microtime(true) - $t0));
+        $data['health']['perf']['peak_mem'] = memory_get_peak_usage(true);
+        $summary = self::summarize($data, $date);
 
-        if ($dry) {
-            return ['ok' => true, 'dry' => true, 'date' => $date, 'recipients' => $rcpt, 'summary' => $summary,
-                    'pdfs' => array_map('strlen', $pdfs)] + ($errors ? ['errors' => $errors] : []);
-        }
-        if (!$rcpt) {
-            return ['ok' => false, 'date' => $date, 'recipients' => [], 'error' => 'no report recipients configured'];
-        }
         $attach = [];
         foreach ($pdfs as $k => $bytes) {
             $attach[] = ['name' => sprintf(self::FILES[$k], $date), 'bytes' => $bytes, 'mime' => 'application/pdf'];
         }
-        $html    = self::emailHtml($summary, $date, count($attach), $errors);
+        if ($csv !== null) {
+            $attach[] = ['name' => self::csvName($date), 'bytes' => $csv, 'mime' => 'text/csv'];
+        }
+        if ($dry) {
+            return ['ok' => true, 'dry' => true, 'date' => $date, 'recipients' => $rcpt, 'summary' => $summary,
+                    'pdfs' => array_map('strlen', $pdfs),
+                    'attachments' => array_map(static fn ($a) => ['name' => $a['name'], 'bytes' => strlen($a['bytes'])], $attach),
+                    'poc' => ['enabled' => self::pocEnabled($config), 'recipients' => self::pocRecipients($config)]]
+                + ($errors ? ['errors' => $errors] : []);
+        }
+        if (!$rcpt) {
+            return ['ok' => false, 'date' => $date, 'recipients' => [], 'error' => 'no report recipients configured'];
+        }
+        $html    = self::emailHtml($summary, $date, count($pdfs), $errors, $csv !== null);
         $subject = 'Kian Joo VisionAI — Daily report ' . date('j M Y', strtotime($date));
         $mailer  = new Mailer($config['mail'] ?? []);
         $ok      = $mailer->send($subject, $html, $rcpt, $attach);
@@ -222,6 +316,367 @@ final class DailyReport
         return sprintf(self::FILES[$kind] ?? 'KJ_Report_%s.pdf', self::cleanDate($date));
     }
 
+    /** File name of the attendance sheet CSV. */
+    public static function csvName(string $date): string
+    {
+        return 'Attendance_' . self::cleanDate($date) . '.csv';
+    }
+
+    /** File name of the POC KPI PDF. */
+    public static function pocFileName(string $date): string
+    {
+        return 'POC_KPI_' . self::cleanDate($date) . '.pdf';
+    }
+
+    /** The attendance sheet CSV for one day (built from the database). */
+    public static function attendanceCsvFor(array $config, PDO $pdo, string $date): string
+    {
+        $date = self::cleanDate($date);
+        return self::attendanceCsv(self::guard(static fn () => self::collectAttendance($config, $pdo, $date)), $date);
+    }
+
+    // ── POC KPI report (separate e-mail) ─────────────────────
+
+    /**
+     * Build the POC KPI report for $date (PDF + summary) and e-mail it to the POC
+     * recipients only (reports.poc_recipients, default azri@weststar-engineering.com).
+     * $dry = build only, nothing sent.
+     * @param string[]|null $to explicit recipients (null = configured POC recipients)
+     */
+    public static function sendPoc(array $config, PDO $pdo, string $date, ?array $to = null, bool $dry = false): array
+    {
+        $date = self::cleanDate($date);
+        @set_time_limit(150);
+        require_once __DIR__ . '/Mailer.php';
+        $rcpt = $to ? Mailer::parseList($to, 10) : self::pocRecipients($config);
+        $t0   = microtime(true);
+        $d    = self::guard(static fn () => self::collectPoc($config, $pdo, $date));
+        $errors = [];
+        $pdf  = null;
+        try {
+            $pdf = self::renderPoc($d, $date);
+        } catch (Throwable $e) {
+            $errors[] = 'POC KPI PDF: ' . $e->getMessage();
+            error_log('[POC KPI report] PDF: ' . $e->getMessage());
+        }
+        $summary = self::pocSummary($d);
+        $attach  = $pdf !== null ? [['name' => self::pocFileName($date), 'bytes' => $pdf, 'mime' => 'application/pdf']] : [];
+        $buildMs = (int) round(1000 * (microtime(true) - $t0));
+        if ($dry) {
+            return ['ok' => true, 'dry' => true, 'date' => $date, 'recipients' => $rcpt, 'summary' => $summary, 'build_ms' => $buildMs,
+                    'attachments' => array_map(static fn ($a) => ['name' => $a['name'], 'bytes' => strlen($a['bytes'])], $attach)]
+                + ($errors ? ['errors' => $errors] : []);
+        }
+        if (!$rcpt) {
+            return ['ok' => false, 'date' => $date, 'recipients' => [], 'error' => 'no POC report recipients configured'];
+        }
+        $html    = self::pocEmailHtml($summary, $date, $pdf !== null, $errors);
+        $subject = 'Kian Joo VisionAI — POC KPI report ' . date('j M Y', strtotime($date));
+        $mailer  = new Mailer($config['mail'] ?? []);
+        $ok      = $mailer->send($subject, $html, $rcpt, $attach);
+        $out = ['ok' => $ok, 'date' => $date, 'recipients' => $rcpt, 'attachments' => count($attach)];
+        if (!$ok) {
+            $out['error'] = $mailer->lastError !== '' ? $mailer->lastError : 'send failed';
+        } elseif ($errors) {
+            $out['warnings'] = $errors;
+        }
+        return $out;
+    }
+
+    /** Scorecard (cumulative), test cases with live evidence (24 h / 7 d), AI accuracy (day / 7 d), KPI rows. */
+    private static function collectPoc(array $config, PDO $pdo, string $date): array
+    {
+        require_once __DIR__ . '/PocScorecard.php';
+        require_once __DIR__ . '/AiMetrics.php';
+        require_once __DIR__ . '/Database.php';
+        $sc    = new PocScorecard(WsdSettings::dirOf($config));
+        $saved = $sc->load();
+        $comp  = $sc->compute($saved);
+        $store = new EventStore($pdo, $config);
+        $live1 = self::guard(static fn () => PocScorecard::live($pdo, $config, $store, 1));
+        $live7 = self::guard(static fn () => PocScorecard::live($pdo, $config, $store, 7));
+        $from7 = date('Y-m-d', strtotime($date . ' -6 days'));
+        $ai    = new AiMetrics($pdo, $config, $store);
+        $slim  = static function (array $s): array {
+            if (isset($s['error'])) {
+                return $s;
+            }
+            return ['from' => $s['from'] ?? '', 'to' => $s['to'] ?? '', 'modules' => (array) ($s['modules'] ?? []),
+                    'overall' => (array) ($s['overall'] ?? []), 'face' => (array) ($s['face'] ?? []), 'truncated' => !empty($s['truncated'])];
+        };
+        $aiDay = $slim(self::guard(static fn () => $ai->summary(['from' => $date, 'to' => $date])));
+        $ai7   = $slim(self::guard(static fn () => $ai->summary(['from' => $from7, 'to' => $date])));
+        $tests = [];
+        foreach (PocScorecard::TESTS as [$id, $area, $case, $exp, $crit]) {
+            $t = (array) ($saved['tests'][$id] ?? []);
+            $tests[] = [
+                'id' => $id, 'area' => $area, 'case' => $case, 'expected' => $exp, 'criteria' => $crit,
+                'result' => (string) ($t['result'] ?? ''), 'score' => isset($t['score']) && $t['score'] !== null ? (int) $t['score'] : null,
+                'actual' => (string) ($t['actual'] ?? ''), 'tested_at' => (string) ($t['tested_at'] ?? ''),
+                'live1' => isset($live1['error']) ? null : ($live1[$id] ?? null),
+                'live7' => isset($live7['error']) ? null : ($live7[$id] ?? null),
+            ];
+        }
+        return [
+            'computed' => $comp, 'tests' => $tests, 'aiDay' => $aiDay, 'ai7' => $ai7, 'from7' => $from7,
+            'liveError' => isset($live1['error']) ? (string) $live1['error'] : (isset($live7['error']) ? (string) $live7['error'] : ''),
+            'report' => (array) ($saved['report'] ?? []), 'updated_at' => (string) ($saved['updated_at'] ?? ''), 'updated_by' => (string) ($saved['updated_by'] ?? ''),
+            'kpis' => self::pocKpis($comp, $tests, $aiDay, $ai7),
+        ];
+    }
+
+    /**
+     * KPI rows: [kpi, target, day, to (7 d / cumulative), result PASS|FAIL|NO DATA|INFO, ref].
+     * Targets from docs/POC_TEST_PLAN.md (FR-01 ≥ 95 %, PPE ≥ 90 %, ≥ 100 face / ≥ 30
+     * reviewed samples per module) and the scorecard bands (average ≥ 3.0 = acceptable).
+     */
+    public static function pocKpis(array $comp, array $tests, array $aiDay, array $ai7): array
+    {
+        $mod = static function (array $ai, string $m): ?array {
+            if (isset($ai['error'])) {
+                return null;
+            }
+            foreach ((array) ($ai['modules'] ?? []) as $x) {
+                if (($x['module'] ?? '') === $m) {
+                    return $x;
+                }
+            }
+            return null;
+        };
+        $prec = static function (?array $x): string {
+            if ($x === null) {
+                return 'n/a';
+            }
+            return ($x['precision'] === null ? '—' : $x['precision'] . ' %') . ' (' . (int) ($x['reviewed'] ?? 0) . ' reviewed)';
+        };
+        $rows = [];
+        $add = static function (string $kpi, string $target, string $day, string $to, ?bool $pass, string $ref = '', bool $info = false) use (&$rows): void {
+            $rows[] = ['kpi' => $kpi, 'target' => $target, 'day' => $day, 'to' => $to, 'ref' => $ref,
+                       'result' => $info ? 'INFO' : ($pass === null ? 'NO DATA' : ($pass ? 'PASS' : 'FAIL'))];
+        };
+
+        $fd = $mod($aiDay, 'face');
+        $f7 = $mod($ai7, 'face');
+        $add('Face recognition precision', '≥ 95 %', $prec($fd), $prec($f7),
+            $f7 && $f7['precision'] !== null ? (float) $f7['precision'] >= 95 : null, 'FR-01 · criteria 1, 29');
+        $add('Wrong-employee matches (face false positives)', '0', $fd ? (string) (int) $fd['fp'] : 'n/a', $f7 ? (string) (int) $f7['fp'] : 'n/a',
+            $f7 && (int) $f7['reviewed'] > 0 ? (int) $f7['fp'] === 0 : null, 'FR-01');
+        $pd = $mod($aiDay, 'ppe');
+        $p7 = $mod($ai7, 'ppe');
+        $add('PPE classification precision', '≥ 90 %', $prec($pd), $prec($p7),
+            $p7 && $p7['precision'] !== null ? (float) $p7['precision'] >= 90 : null, 'PPE-01 / PPE-02 · criteria 17, 18');
+        $add('Face samples reviewed', '≥ 100', $fd ? (string) (int) $fd['reviewed'] : 'n/a', $f7 ? (string) (int) $f7['reviewed'] : 'n/a',
+            $f7 ? (int) $f7['reviewed'] >= 100 : null, 'Methodology §3');
+        $others = isset($ai7['error']) ? [] : array_values(array_filter((array) ($ai7['modules'] ?? []), static fn ($x) => ($x['module'] ?? '') !== 'face'));
+        $othersDay = isset($aiDay['error']) ? [] : array_values(array_filter((array) ($aiDay['modules'] ?? []), static fn ($x) => ($x['module'] ?? '') !== 'face'));
+        $okMods = count(array_filter($others, static fn ($x) => (int) ($x['reviewed'] ?? 0) >= 30));
+        $add('Modules with ≥ 30 reviewed samples', 'all ' . count($others ?: $othersDay), $othersDay ? count(array_filter($othersDay, static fn ($x) => (int) ($x['reviewed'] ?? 0) >= 30)) . ' of ' . count($othersDay) : 'n/a',
+            $others ? $okMods . ' of ' . count($others) : 'n/a', $others ? $okMods === count($others) : null, 'Methodology §3');
+        $od = isset($aiDay['error']) ? null : (array) ($aiDay['overall'] ?? []);
+        $o7 = isset($ai7['error']) ? null : (array) ($ai7['overall'] ?? []);
+        $add('Detections received', '> 0 per day', $od ? number_format((int) ($od['detections'] ?? 0)) : 'n/a', $o7 ? number_format((int) ($o7['detections'] ?? 0)) : 'n/a',
+            $od ? (int) ($od['detections'] ?? 0) > 0 : null, 'Criterion 54 (ingest stability)');
+        $f = static fn ($x) => $x === null ? 'n/a' : (($x['precision'] ?? null) === null ? '—' : $x['precision'] . ' %') . ' P · '
+            . (($x['recall'] ?? null) === null ? '—' : $x['recall'] . ' %') . ' R · ' . (($x['f1'] ?? null) === null ? '—' : $x['f1'] . ' %') . ' F1';
+        $add('Overall precision / recall / F1', 'report', $f($od), $f($o7), null, 'Criterion 29', true);
+        $fmd = isset($aiDay['error']) ? null : ($aiDay['face']['matchRate'] ?? null);
+        $fm7 = isset($ai7['error']) ? null : ($ai7['face']['matchRate'] ?? null);
+        $add('Face match rate (identified / face detections)', 'report', $fmd === null ? '—' : $fmd . ' %', $fm7 === null ? '—' : $fm7 . ' %', null, 'Criterion 1', true);
+
+        $n = count($tests);
+        $ev1 = count(array_filter($tests, static fn ($t) => !empty($t['live1']['ok'])));
+        $ev7 = count(array_filter($tests, static fn ($t) => !empty($t['live7']['ok'])));
+        $haveLive = (bool) array_filter($tests, static fn ($t) => $t['live1'] !== null);
+        $add('Test cases with live system evidence', $n . ' of ' . $n, $haveLive ? $ev1 . ' of ' . $n : 'n/a', $haveLive ? $ev7 . ' of ' . $n : 'n/a',
+            $haveLive ? $ev7 === $n : null, '21 test cases');
+        $passed = count(array_filter($tests, static fn ($t) => $t['result'] === 'Pass'));
+        $failed = count(array_filter($tests, static fn ($t) => $t['result'] === 'Fail'));
+        $recorded = count(array_filter($tests, static fn ($t) => $t['result'] !== '' && $t['result'] !== 'Not Tested'));
+        $add('Test cases passed (recorded result)', $n . ' of ' . $n, '—',
+            $passed . ' pass · ' . $failed . ' fail · ' . ($n - $recorded) . ' not tested', $recorded > 0 ? $passed === $n : null, 'POC Scorecard');
+
+        $o = (array) ($comp['overall'] ?? []);
+        $sc = (array) ($comp['statusCount'] ?? []);
+        $applicable = count((array) ($comp['rows'] ?? [])) - (int) ($sc['N/A'] ?? 0);
+        $scored = count(array_filter((array) ($comp['rows'] ?? []), static fn ($r) => $r['score'] !== null && $r['status'] !== 'N/A'));
+        $add('Criteria scored', $applicable . ' of ' . $applicable, '—', $scored . ' of ' . $applicable, $scored > 0 ? $scored === $applicable : null, '54 weighted criteria');
+        $add('Average score (0–5)', '≥ 3.0 (acceptable)', '—', ($o['avg'] ?? null) === null ? '—' : $o['avg'] . ' · ' . ($o['band'] ?? ''),
+            ($o['avg'] ?? null) === null ? null : (float) $o['avg'] >= 3.0, 'Scoring summary');
+        $add('Weighted score', 'report', '—', ($o['weighted'] ?? 0) . ' of ' . ($o['maxWeighted'] ?? 141) . (($o['pct'] ?? null) !== null ? ' (' . $o['pct'] . ' %)' : ''), null, 'Scoring summary', true);
+        return $rows;
+    }
+
+    /** The numbers used in the POC e-mail body. */
+    public static function pocSummary(array $d): array
+    {
+        if (isset($d['error'])) {
+            return ['error' => (string) $d['error']];
+        }
+        $o = (array) ($d['computed']['overall'] ?? []);
+        $k = (array) ($d['kpis'] ?? []);
+        $cnt = ['PASS' => 0, 'FAIL' => 0, 'NO DATA' => 0, 'INFO' => 0];
+        foreach ($k as $r) {
+            $cnt[$r['result']] = ($cnt[$r['result']] ?? 0) + 1;
+        }
+        $tests = (array) ($d['tests'] ?? []);
+        return [
+            'overall' => ['pct' => $o['pct'] ?? null, 'avg' => $o['avg'] ?? null, 'band' => (string) ($o['band'] ?? ''),
+                          'weighted' => $o['weighted'] ?? 0, 'max' => $o['maxWeighted'] ?? 141],
+            'groups' => array_map(static fn ($g) => ['label' => $g['label'], 'pct' => $g['pct'], 'avg' => $g['avg']], (array) ($d['computed']['groups'] ?? [])),
+            'kpis' => $k, 'counts' => $cnt,
+            'tests' => ['total' => count($tests), 'passed' => count(array_filter($tests, static fn ($t) => $t['result'] === 'Pass')),
+                        'evidence24' => count(array_filter($tests, static fn ($t) => !empty($t['live1']['ok'])))],
+            'liveError' => (string) ($d['liveError'] ?? ''), 'updated_at' => (string) ($d['updated_at'] ?? ''),
+        ];
+    }
+
+    public static function pocEmailHtml(array $s, string $date, bool $attached = true, array $errors = []): string
+    {
+        require_once __DIR__ . '/EmailTemplate.php';
+        $day = date('l, j F Y', strtotime($date));
+        $font = 'font-family:Arial,Helvetica,sans-serif;';
+        $section = static fn (string $t) => '<div style="' . $font . 'font-size:11px;font-weight:bold;letter-spacing:1.5px;color:#868DA8;margin:16px 0 4px;">'
+            . htmlspecialchars(strtoupper($t)) . '</div>';
+        $resColor = ['PASS' => '#199468', 'FAIL' => '#E23434', 'NO DATA' => '#868DA8', 'INFO' => '#525A78'];
+        if (isset($s['error'])) {
+            $html = EmailTemplate::heading('POC KPI report — ' . $day)
+                . EmailTemplate::rows([['Unavailable', (string) $s['error'], '#E23434']]);
+            return EmailTemplate::shell('POC KPI report ' . date('j M Y', strtotime($date)) . ' — could not be built', 'POC KPI', EmailTemplate::COLORS['brand'], $html, '');
+        }
+        $o = $s['overall'];
+        $c = $s['counts'];
+        $head = EmailTemplate::rows([
+            ['Overall score', ($o['pct'] === null ? '—' : $o['pct'] . ' %') . '  (' . $o['weighted'] . ' of ' . $o['max'] . ' weighted)'],
+            ['Average score (0–5)', ($o['avg'] === null ? 'not scored yet' : $o['avg'] . ' · ' . $o['band']), $o['avg'] !== null && $o['avg'] >= 3.0 ? '#199468' : '#E77320'],
+            ['KPIs', $c['PASS'] . ' pass · ' . $c['FAIL'] . ' fail · ' . $c['NO DATA'] . ' no data', $c['FAIL'] > 0 ? '#E23434' : '#199468'],
+            ['Test cases', $s['tests']['passed'] . ' of ' . $s['tests']['total'] . ' passed (recorded) · ' . $s['tests']['evidence24'] . ' with live evidence in the last 24 h'],
+        ]);
+        $th = 'style="' . $font . 'font-size:11px;color:#fff;background:#0E1122;text-align:left;padding:7px 8px;"';
+        $tbl = '<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="border:1px solid #E7EAF4;margin:6px 0 18px;">'
+            . '<tr><td ' . $th . '>KPI</td><td ' . $th . '>Target</td><td ' . $th . '>Previous day</td><td ' . $th . '>Last 7 days / to date</td><td ' . $th . '>Result</td></tr>';
+        foreach ((array) $s['kpis'] as $i => $r) {
+            $bg = $i % 2 ? '#ffffff' : '#FAFBFE';
+            $td = 'style="' . $font . 'font-size:12px;color:#1A2033;padding:7px 8px;border-bottom:1px solid #EEF1F8;background:' . $bg . ';"';
+            $tbl .= '<tr><td ' . $td . '><b>' . htmlspecialchars((string) $r['kpi']) . '</b>'
+                . ($r['ref'] !== '' ? '<br><span style="color:#868DA8;font-size:10.5px;">' . htmlspecialchars((string) $r['ref']) . '</span>' : '') . '</td>'
+                . '<td ' . $td . '>' . htmlspecialchars((string) $r['target']) . '</td>'
+                . '<td ' . $td . '>' . htmlspecialchars((string) $r['day']) . '</td>'
+                . '<td ' . $td . '>' . htmlspecialchars((string) $r['to']) . '</td>'
+                . '<td ' . $td . '><b style="color:' . ($resColor[$r['result']] ?? '#525A78') . '">' . htmlspecialchars((string) $r['result']) . '</b></td></tr>';
+        }
+        $tbl .= '</table>';
+        $groups = [];
+        foreach ((array) $s['groups'] as $g) {
+            $groups[] = [(string) $g['label'], ($g['pct'] === null ? '—' : $g['pct'] . ' %') . ($g['avg'] !== null ? '  · avg ' . $g['avg'] : '')];
+        }
+        $html = EmailTemplate::heading('POC KPI report — ' . $day)
+            . EmailTemplate::sub('POC KPI scorecard status · generated ' . date('Y-m-d H:i') . ' MYT')
+            . $section('Status') . $head
+            . $section('KPI scorecard') . $tbl
+            . ($groups ? $section('Scoring summary') . EmailTemplate::rows($groups) : '')
+            . ($s['liveError'] !== '' ? EmailTemplate::note('Live evidence unavailable: ' . $s['liveError'], 'NOTE') : '')
+            . EmailTemplate::p('Previous day = AI accuracy on ' . htmlspecialchars($day) . ' and live evidence of the last 24 h. Last 7 days = AI accuracy and evidence over 7 days; the scorecard rows are cumulative (as last saved'
+                . ($s['updated_at'] !== '' ? ' ' . htmlspecialchars($s['updated_at']) : '') . ').')
+            . ($attached ? EmailTemplate::p('<b>' . htmlspecialchars(self::pocFileName($date)) . ' attached</b> — KPIs, test cases with evidence, AI accuracy per module and all 54 criteria.') : '')
+            . ($errors ? EmailTemplate::note(implode(' · ', $errors), 'NOT ATTACHED') : '')
+            . '<div style="margin-top:18px">' . EmailTemplate::buttons([['Open Dashboard', EmailTemplate::host() . '/', true]]) . '</div>';
+        return EmailTemplate::shell(
+            'POC KPI ' . date('j M Y', strtotime($date)) . ' — ' . $c['PASS'] . ' pass, ' . $c['FAIL'] . ' fail' . ($o['pct'] !== null ? ', score ' . $o['pct'] . ' %' : ''),
+            'POC KPI REPORT', EmailTemplate::COLORS['brand'], $html,
+            'POC KPI report from <b>Kian Joo VisionAI Monitoring</b>, sent every morning for the previous day to the POC report recipients only.'
+        );
+    }
+
+    public static function renderPoc(array $d, string $date): string
+    {
+        if (isset($d['error'])) {
+            return self::toPdf(self::page('POC KPI Report', $date, self::errorBox((string) $d['error'])), 'landscape');
+        }
+        $s = self::pocSummary($d);
+        $o = $s['overall'];
+        $c = $s['counts'];
+        $resColor = ['PASS' => '#199468', 'FAIL' => '#E23434', 'NO DATA' => '#868DA8', 'INFO' => '#525A78',
+                     'Pass' => '#199468', 'Fail' => '#E23434', 'Partial' => '#D89A16', 'N/A' => '#868DA8', 'Not Tested' => '#868DA8'];
+        $res = static fn (string $r) => ['html' => '<b style="color:' . ($resColor[$r] ?? '#525A78') . '">' . self::h($r !== '' ? $r : 'Not tested') . '</b>'];
+        $body = self::tiles([
+            ['Overall score', $o['pct'] === null ? '—' : $o['pct'] . ' %', '#3826F2', $o['weighted'] . ' / ' . $o['max']],
+            ['Average (0–5)', $o['avg'] === null ? '—' : (string) $o['avg'], '#525A78'],
+            ['KPIs passed', $c['PASS'], '#199468'],
+            ['KPIs failed', $c['FAIL'], '#E23434'],
+            ['No data', $c['NO DATA'], '#868DA8'],
+            ['Tests passed', $s['tests']['passed'] . ' / ' . $s['tests']['total'], '#199468'],
+        ]);
+        $body .= '<p class="muted">' . self::h($o['band'] !== '' ? 'Interpretation: ' . $o['band'] . '. ' : '')
+            . 'Previous day = AI accuracy on the report day and live evidence of the last 24 h; last 7 days = ' . self::h((string) ($d['from7'] ?? '')) . ' to ' . self::h($date)
+            . '; scorecard rows are cumulative' . ($s['updated_at'] !== '' ? ' (last saved ' . self::h($s['updated_at']) . (($d['updated_by'] ?? '') !== '' ? ' by ' . self::h((string) $d['updated_by']) : '') . ')' : '') . '.'
+            . ($s['liveError'] !== '' ? ' Live evidence unavailable: ' . self::h($s['liveError']) . '.' : '') . '</p>';
+
+        $body .= '<h2>KPI scorecard</h2>' . self::table(['KPI', 'Reference', 'Target', 'Previous day', 'Last 7 days / to date', 'Result'],
+            array_map(static fn ($r) => [['html' => '<b>' . self::h((string) $r['kpi']) . '</b>'], (string) $r['ref'], (string) $r['target'],
+                (string) $r['day'], (string) $r['to'], $res((string) $r['result'])], (array) $s['kpis']));
+
+        $grp = [];
+        foreach ((array) ($d['computed']['groups'] ?? []) as $g) {
+            $grp[] = [(string) $g['label'], (string) $g['weight'], (string) $g['weighted'], $g['pct'] === null ? '—' : $g['pct'] . ' %', $g['avg'] === null ? '—' : (string) $g['avg']];
+        }
+        $cat = [];
+        foreach ((array) ($d['computed']['categories'] ?? []) as $g) {
+            $cat[] = [(string) $g['label'], (string) $g['weight'], $g['pct'] === null ? '—' : $g['pct'] . ' %', $g['avg'] === null ? '—' : (string) $g['avg']];
+        }
+        $body .= '<table class="layout"><tr><td style="width:45%;padding-right:8px">'
+            . '<h2>Scoring summary</h2>' . self::table(['Group', 'Weight', 'Weighted', 'Score', 'Avg'], $grp, null, [1, 2, 3, 4], 'small')
+            . '</td><td style="width:55%;padding-left:8px">'
+            . '<h2>By category</h2>' . self::table(['Category', 'Weight', 'Score', 'Avg'], $cat, null, [1, 2, 3], 'small')
+            . '</td></tr></table>';
+
+        $body .= '<h2 class="pb">Test cases (' . count((array) $d['tests']) . ')</h2>';
+        $ev = static fn ($l) => $l === null ? '—' : ['html' => '<b style="color:' . (!empty($l['ok']) ? '#199468' : '#868DA8') . '">' . (!empty($l['ok']) ? '✓ ' : '· ') . '</b>' . self::h((string) ($l['text'] ?? ''))];
+        $body .= self::table(['Test', 'Test case', 'Expected (target)', 'Recorded result', 'Score', 'Live evidence — last 24 h', 'Live evidence — last 7 days'],
+            array_map(static fn ($t) => [
+                ['html' => '<b>' . self::h((string) $t['id']) . '</b>'], $t['area'] . ' — ' . $t['case'], (string) $t['expected'],
+                $res((string) $t['result']), $t['score'] === null ? '—' : $t['score'] . ' / 5', $ev($t['live1']), $ev($t['live7']),
+            ], (array) $d['tests']), null, [4], 'small');
+
+        $aiRows = [];
+        $byMod7 = [];
+        foreach ((array) ($d['ai7']['modules'] ?? []) as $m) {
+            $byMod7[$m['module']] = $m;
+        }
+        $pc = static fn ($v) => $v === null ? '—' : $v . ' %';
+        foreach ((array) ($d['aiDay']['modules'] ?? []) as $m) {
+            $w = $byMod7[$m['module']] ?? [];
+            $aiRows[] = [(string) $m['label'], (string) (int) $m['detections'], (int) $m['tp'] . ' / ' . (int) $m['fp'] . ' / ' . (int) $m['fn'],
+                $pc($m['precision']), $pc($m['recall']), $pc($m['f1']),
+                (string) (int) ($w['detections'] ?? 0), (int) ($w['tp'] ?? 0) . ' / ' . (int) ($w['fp'] ?? 0) . ' / ' . (int) ($w['fn'] ?? 0),
+                $pc($w['precision'] ?? null), $pc($w['recall'] ?? null), $pc($w['f1'] ?? null)];
+        }
+        $body .= '<h2>AI accuracy per module (reviewer verdicts)</h2>';
+        if (isset($d['aiDay']['error']) || isset($d['ai7']['error'])) {
+            $body .= '<p class="muted">AI metrics unavailable: ' . self::h((string) ($d['aiDay']['error'] ?? $d['ai7']['error'])) . '</p>';
+        }
+        $body .= $aiRows ? self::table(['Module', 'Day det.', 'Day TP/FP/FN', 'Precision', 'Recall', 'F1', '7 d det.', '7 d TP/FP/FN', 'Precision', 'Recall', 'F1'],
+            $aiRows, null, [1, 3, 4, 5, 6, 8, 9, 10], 'small') : '<p class="muted">No AI metrics.</p>';
+
+        $body .= '<h2 class="pb">Evaluation criteria (' . count((array) ($d['computed']['rows'] ?? [])) . ')</h2>';
+        $body .= self::table(['No.', 'Category', 'Criterion', 'Weight', 'Score', 'Weighted', 'Status', 'Observation'],
+            array_map(static fn ($r) => [(string) $r['no'], (string) $r['category'], (string) $r['criterion'], (string) $r['weight'],
+                $r['score'] === null ? '—' : (string) $r['score'], (string) $r['weighted'], $res((string) $r['status']),
+                mb_substr((string) $r['observation'], 0, 160)], (array) ($d['computed']['rows'] ?? [])), null, [0, 3, 4, 5], 'small');
+
+        $rep = (array) ($d['report'] ?? []);
+        $narr = [];
+        foreach (['vendor' => 'Vendor', 'summary' => 'Executive summary', 'strengths' => 'Key strengths', 'gaps' => 'Key gaps',
+                  'recommendation' => 'Recommendation', 'prepared_by' => 'Prepared by', 'report_date' => 'Report date'] as $k => $label) {
+            if (trim((string) ($rep[$k] ?? '')) !== '') {
+                $narr[] = [['html' => '<b>' . self::h($label) . '</b>'], ['html' => nl2br(self::h((string) $rep[$k]))]];
+            }
+        }
+        if ($narr) {
+            $body .= '<h2>Final report notes</h2>' . self::table(['Item', 'Text'], $narr);
+        }
+        return self::toPdf(self::page('POC KPI Report', $date, $body), 'landscape');
+    }
+
     // ── Data collection ──────────────────────────────────────
 
     private static function collect(array $config, PDO $pdo, string $date): array
@@ -256,8 +711,12 @@ final class DailyReport
         $store = new EventStore($pdo, $config);
         $att   = (new Attendance($store, $config))->withOvertime(new Overtime($pdo, $config));
         $day   = $att->daily($date, []);
+        $profiles = $store->personProfiles();
+        $pos   = self::positions($pdo, $profiles);
         $rows  = [];
         foreach ((array) ($day['rows'] ?? []) as $r) {
+            $pid = (string) ($r['personId'] ?? '');
+            $ev  = (array) ($r['ot']['evidence'] ?? []);
             $rows[] = [
                 'staffId' => (string) ($r['staffId'] ?? ''), 'name' => (string) ($r['name'] ?? ''),
                 'department' => (string) ($r['department'] ?? ''), 'plant' => (string) ($r['plant'] ?? ''),
@@ -267,9 +726,110 @@ final class DailyReport
                 'hours' => $r['hours'] ?? null, 'status' => (string) ($r['status'] ?? ''),
                 'lateMin' => (int) ($r['lateMin'] ?? 0), 'flags' => (array) ($r['flags'] ?? []),
                 'otMin' => is_array($r['ot'] ?? null) ? Overtime::effective($r['ot']) : 0,
+                // Attendance sheet CSV extras.
+                'personId' => $pid, 'position' => (string) ($pos[$pid] ?? ''),
+                'clockInCam' => (string) ($ev['inCam'] ?? ''), 'clockOutCam' => (string) ($ev['outCam'] ?? ''),
+                'lastSeen' => $r['lastSeen'] ?? null, 'lastLoc' => (string) ($r['lastLoc'] ?? ''),
+                'sightings' => (int) ($r['sightings'] ?? 0), 'plants' => implode(', ', array_map('strval', (array) ($r['plants'] ?? []))),
             ];
         }
-        return ['kpi' => (array) ($day['kpi'] ?? []), 'rows' => $rows, 'enrolled' => count($store->personProfiles())];
+        // Enrolled but switched off in the register (not watch-list entries): listed in the CSV only.
+        $inactive = [];
+        foreach ($profiles as $pid => $p) {
+            if (empty($p['active']) && empty($p['blacklist'])) {
+                $inactive[] = ['staffId' => (string) $p['staffId'], 'name' => (string) $p['name'], 'position' => (string) ($pos[(string) $pid] ?? ''),
+                               'department' => (string) $p['department'], 'plant' => (string) $p['plant'], 'shift' => (string) $p['shift']];
+            }
+        }
+        return ['kpi' => (array) ($day['kpi'] ?? []), 'rows' => $rows, 'enrolled' => count($profiles), 'inactive' => $inactive];
+    }
+
+    /**
+     * person_id → position / designation. person_profiles has no designation column
+     * today: a designation / position / job_title / title column is used when one is
+     * added, else the short one-line "about" note — the same rule the People page uses.
+     * @return array<string, string>
+     */
+    private static function positions(PDO $pdo, array $profiles): array
+    {
+        $out = [];
+        try {
+            foreach ($pdo->query('SELECT * FROM person_profiles')->fetchAll(PDO::FETCH_ASSOC) as $r) {
+                foreach (['designation', 'position', 'job_title', 'jobtitle', 'title'] as $c) {
+                    $v = trim((string) ($r[$c] ?? ''));
+                    if ($v !== '') {
+                        $out[(string) $r['person_id']] = mb_substr($v, 0, 120);
+                        break;
+                    }
+                }
+            }
+        } catch (Throwable $e) {
+            // fall back to the about line below
+        }
+        foreach ($profiles as $pid => $p) {
+            $pid = (string) $pid;
+            $a = trim((string) ($p['about'] ?? ''));
+            if (!isset($out[$pid]) && $a !== '' && mb_strlen($a) <= 48 && !str_contains($a, "\n")) {
+                $out[$pid] = $a;
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * Attendance sheet — one row per enrolled person (active register rows, absent
+     * included, then inactive profiles). UTF-8 with BOM so Excel opens it directly;
+     * text cells starting with = + - @ (or tab / CR) are prefixed with ' (formula injection).
+     */
+    public static function attendanceCsv(array $d, string $date): string
+    {
+        $cell = static function ($v): string {
+            if ($v === null) {
+                return '';
+            }
+            if (is_int($v) || is_float($v)) {
+                return (string) $v;
+            }
+            $s = str_replace(["\r\n", "\r", "\n"], ' ', (string) $v);
+            return preg_match('/^[=+\-@\t]/', $s) ? "'" . $s : $s;
+        };
+        $fh = fopen('php://temp', 'w+');
+        fwrite($fh, "\xEF\xBB\xBF");
+        $put = static function (array $row) use ($fh, $cell): void {
+            fputcsv($fh, array_map($cell, $row), ',', '"', '');
+        };
+        if (isset($d['error'])) {
+            $put(['Attendance for ' . $date . ' could not be built: ' . $d['error']]);
+        } else {
+            $statusTxt = ['present' => 'Present', 'late' => 'Late', 'absent' => 'Absent', 'pending' => 'Not yet in', 'off' => 'Off day'];
+            $flagTxt   = ['missing_out' => 'Missing clock-out', 'early_out' => 'Early clock-out', 'off_day' => 'Worked on off day'];
+            $put(['Date', 'Staff ID', 'Name', 'Position / Designation', 'Department', 'Plant', 'Shift', 'Status', 'Late (min)',
+                  'First detection (in)', 'In location', 'In camera', 'Last detection (out)', 'Out location', 'Out camera',
+                  'Hours', 'Last seen (any camera)', 'Last seen location', 'Sightings', 'Plants visited', 'OT (min)', 'Exceptions']);
+            $rows = (array) ($d['rows'] ?? []);
+            usort($rows, static fn ($a, $b) => [strtolower((string) $a['department']), strtolower((string) $a['name'])]
+                <=> [strtolower((string) $b['department']), strtolower((string) $b['name'])]);
+            $time = static fn ($t) => $t ? (string) $t : '';
+            foreach ($rows as $r) {
+                $put([
+                    $date, $r['staffId'], $r['name'], $r['position'] ?? '', $r['department'], $r['plant'], $r['shift'],
+                    $statusTxt[$r['status']] ?? ucfirst((string) $r['status']), (int) $r['lateMin'],
+                    $time($r['clockIn']), $r['clockInLoc'], $r['clockInCam'] ?? '',
+                    $time($r['clockOut']), $r['clockOutLoc'], $r['clockOutCam'] ?? '',
+                    $r['hours'] === null ? '' : (float) $r['hours'],
+                    $time($r['lastSeen'] ?? null), $r['lastLoc'] ?? '', (int) ($r['sightings'] ?? 0), $r['plants'] ?? '',
+                    (int) $r['otMin'], implode('; ', array_map(static fn ($x) => $flagTxt[$x] ?? (string) $x, (array) $r['flags'])),
+                ]);
+            }
+            foreach ((array) ($d['inactive'] ?? []) as $r) {
+                $put([$date, $r['staffId'], $r['name'], $r['position'], $r['department'], $r['plant'], $r['shift'],
+                      'Inactive (not on register)', '', '', '', '', '', '', '', '', '', '', '', '', '', '']);
+            }
+        }
+        rewind($fh);
+        $out = (string) stream_get_contents($fh);
+        fclose($fh);
+        return $out;
     }
 
     /**
@@ -292,7 +852,7 @@ final class DailyReport
         $st->execute(['f' => $from, 't' => $to]);
 
         $out = ['total' => 0, 'byMod' => [], 'bySev' => array_fill_keys(self::SEV_ORDER, 0), 'byCam' => [], 'byStream' => [],
-                'byStatus' => ['open' => 0, 'ack' => 0, 'resolved' => 0], 'byHour' => array_fill(0, 24, 0),
+                'byStatus' => ['open' => 0, 'ack' => 0, 'resolved' => 0], 'byHour' => array_fill(0, 24, 0), 'bySource' => [],
                 'recognitions' => 0, 'strangers' => 0, 'highCrit' => 0, 'ticketed' => 0, 'incidents' => [], 'incidentsTotal' => 0,
                 'scanned' => 0, 'truncatedScan' => false];
         while ($row = $st->fetch(PDO::FETCH_ASSOC)) {
@@ -326,6 +886,8 @@ final class DailyReport
             $out['byStream'][$streamK]   = ($out['byStream'][$streamK] ?? 0) + 1;
             $out['byStatus'][$inc['status']] = ($out['byStatus'][$inc['status']] ?? 0) + 1;
             $out['byHour'][(int) date('G', $ts)]++;
+            $src = trim((string) ($row['msg_source'] ?? '')) ?: 'unspecified';
+            $out['bySource'][$src] = ($out['bySource'][$src] ?? 0) + 1;
             if (!empty($inc['ticket'])) {
                 $out['ticketed']++;
             }
@@ -354,6 +916,7 @@ final class DailyReport
         $out['truncatedScan'] = $out['scanned'] >= self::MAX_SCAN;
         arsort($out['byMod']);
         arsort($out['byCam']);
+        arsort($out['bySource']);
         // Group repeats into episodes: same camera + module + violation + person, each
         // detection within 10 min of the previous → one row with a count and time span.
         usort($out['incidents'], static fn ($a, $b) => $a['ts'] <=> $b['ts']);
@@ -493,6 +1056,12 @@ final class DailyReport
             return ['OK', 'Connected (' . (string) $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) . ')'];
         });
 
+        // Extended sections (each isolated): performance, storage, detection summary, endpoints.
+        $perf      = self::guard(static fn () => self::collectPerf($pdo, $date));
+        $storage   = self::guard(static fn () => self::collectStorage($config, $pdo, $root));
+        $detect    = self::guard(static fn () => self::collectDetections($config, $pdo, $date, $alerts, $root));
+        $endpoints = self::guard(static fn () => self::probeEndpoints($config));
+
         $add('Detections received', static function () use ($pdo): array {
             $last = (string) ($pdo->query('SELECT MAX(received_at) FROM events')->fetchColumn() ?: '');
             if ($last === '') {
@@ -589,9 +1158,11 @@ final class DailyReport
             return [$fails > 0 ? 'WARN' : 'OK', 'SMTP configured' . ($fails > 0 ? ' · ' . $fails . ' of the last ' . count($tail) . ' sends failed' : '')];
         });
 
-        $add('Database & storage size', static function () use ($config, $pdo): array {
-            require_once __DIR__ . '/Retention.php';
-            $s = (new Retention($pdo, $config))->storage();
+        $add('Database & storage size', static function () use ($storage): array {
+            if (isset($storage['error'])) {
+                throw new RuntimeException((string) $storage['error']);
+            }
+            $s = $storage;
             return ['OK', 'DB ' . self::bytes((int) $s['db_bytes']) . ' · total ' . self::bytes((int) $s['total_bytes'])
                 . ' · ' . number_format((int) $s['events']) . ' events (' . $s['events_per_day'] . '/day)'
                 . ' · retention ' . ((int) $s['retention_days'] > 0 ? (int) $s['retention_days'] . ' days' : 'off')];
@@ -631,6 +1202,42 @@ final class DailyReport
             return [$n > 0 ? 'WARN' : 'OK', $n > 0 ? $n . ' open ticket(s) past SLA' . ($crit ? ' (' . $crit . ' critical)' : '') : 'No open ticket past SLA'];
         });
 
+        $add('Server performance', static function () use ($perf): array {
+            if (isset($perf['error'])) {
+                return ['WARN', 'Not measured: ' . $perf['error']];
+            }
+            $load = $perf['load'] ?? null;
+            $cpus = (int) ($perf['cpus'] ?? 0);
+            $ping = $perf['db_ping_ms'] ?? null;
+            $txt  = 'DB ping ' . ($ping === null ? '—' : $ping . ' ms')
+                . (isset($perf['db_query_ms']) ? ' · day-count query ' . $perf['db_query_ms'] . ' ms' : '')
+                . ($load ? ' · load ' . implode(' / ', $load) . ($cpus ? ' on ' . $cpus . ' CPU' : '') : ' · load average not reported by the host');
+            $hot = $load && $cpus > 0 && (float) $load[1] > 2 * $cpus;
+            $slowDb = $ping !== null && (float) $ping > 250;
+            return [$hot || $slowDb ? 'WARN' : 'OK', $txt . ($hot ? ' — server under heavy load' : '') . ($slowDb ? ' — database slow to answer' : '')];
+        });
+
+        $add('Endpoint availability', static function () use ($endpoints): array {
+            if (isset($endpoints['error'])) {
+                return ['WARN', 'Not checked: ' . $endpoints['error']];
+            }
+            $list = (array) ($endpoints['list'] ?? []);
+            if (!$list) {
+                return ['WARN', 'No endpoints configured to check'];
+            }
+            $down = array_values(array_filter($list, static fn ($e) => $e['status'] !== 'OK'));
+            $selfDown = array_filter($down, static fn ($e) => !empty($e['self']));
+            $txt = (count($list) - count($down)) . ' of ' . count($list) . ' endpoints up';
+            if (!$down) {
+                return ['OK', $txt];
+            }
+            // WARN, not FAIL: this report itself runs on the site, so a failed self-probe is
+            // usually the host refusing a loop-back request rather than a real outage.
+            return ['WARN', $txt . ' · down / degraded: '
+                . implode(', ', array_map(static fn ($e) => $e['name'] . ' (' . $e['detail'] . ')', array_slice($down, 0, 8)))
+                . ($selfDown ? ' — the self-check may be blocked by the host (loop-back request)' : '')];
+        });
+
         $rank = ['OK' => 0, 'WARN' => 1, 'FAIL' => 2];
         $overall = 'OK';
         foreach ($checks as $c) {
@@ -639,7 +1246,344 @@ final class DailyReport
             }
         }
         usort($cams, static fn ($a, $b) => strnatcasecmp($a['name'], $b['name']));
-        return ['overall' => $overall, 'checks' => $checks, 'cameras' => $cams, 'at' => date('Y-m-d H:i:s')];
+        return ['overall' => $overall, 'checks' => $checks, 'cameras' => $cams, 'at' => date('Y-m-d H:i:s'),
+                'perf' => $perf, 'storage' => $storage, 'detections' => $detect, 'endpoints' => $endpoints];
+    }
+
+    /** PHP / host / database performance as of build time. */
+    private static function collectPerf(PDO $pdo, string $date): array
+    {
+        $ms = static function (callable $fn): float {
+            $t = hrtime(true);
+            $fn();
+            return round((hrtime(true) - $t) / 1e6, 1);
+        };
+        $pings = [];
+        for ($i = 0; $i < 3; $i++) {
+            $pings[] = $ms(static fn () => $pdo->query('SELECT 1')->fetchColumn());
+        }
+        $dayRows = null;
+        $qMs = null;
+        try {
+            $qMs = $ms(static function () use ($pdo, $date, &$dayRows): void {
+                $st = $pdo->prepare('SELECT COUNT(*) FROM events WHERE received_at >= :a AND received_at < :b');
+                $st->execute(['a' => $date . ' 00:00:00', 'b' => date('Y-m-d 00:00:00', strtotime($date . ' +1 day'))]);
+                $dayRows = (int) $st->fetchColumn();
+            });
+        } catch (Throwable $e) {
+            $qMs = null;
+        }
+        $load = function_exists('sys_getloadavg') ? @sys_getloadavg() : false;
+        $cpus = null;
+        $cpuinfo = @is_readable('/proc/cpuinfo') ? (string) @file_get_contents('/proc/cpuinfo') : '';
+        if ($cpuinfo !== '') {
+            $cpus = preg_match_all('/^processor\s*:/m', $cpuinfo) ?: null;
+        }
+        $uptime = null;
+        $up = @is_readable('/proc/uptime') ? (string) @file_get_contents('/proc/uptime') : '';
+        if ($up !== '') {
+            $uptime = (int) (float) $up;
+        }
+        $dbVer = '';
+        try {
+            $dbVer = (string) $pdo->getAttribute(PDO::ATTR_SERVER_VERSION);
+        } catch (Throwable $e) {
+            $dbVer = '';
+        }
+        $opc = null;
+        if (function_exists('opcache_get_status')) {
+            $o = @opcache_get_status(false);
+            $opc = is_array($o) ? !empty($o['opcache_enabled']) : false;
+        }
+        return [
+            'php' => PHP_VERSION, 'sapi' => PHP_SAPI, 'os' => PHP_OS_FAMILY,
+            'memory_limit' => (string) ini_get('memory_limit'), 'max_execution_time' => (string) ini_get('max_execution_time'),
+            'opcache' => $opc, 'curl' => function_exists('curl_init'),
+            'load' => is_array($load) ? array_map(static fn ($v) => round((float) $v, 2), array_slice($load, 0, 3)) : null,
+            'cpus' => $cpus, 'uptime_s' => $uptime,
+            'db_driver' => (string) $pdo->getAttribute(PDO::ATTR_DRIVER_NAME), 'db_version' => mb_substr($dbVer, 0, 60),
+            'db_ping_ms' => round(array_sum($pings) / count($pings), 1), 'db_ping_max_ms' => max($pings),
+            'db_query_ms' => $qMs, 'day_rows' => $dayRows,
+            'peak_mem' => memory_get_peak_usage(true), 'mem_now' => memory_get_usage(true),
+        ];
+    }
+
+    /** Database size (+ largest tables), storage/ and uploads/ folders, disk. */
+    private static function collectStorage(array $config, PDO $pdo, string $root): array
+    {
+        require_once __DIR__ . '/Retention.php';
+        $s = (new Retention($pdo, $config))->storage();
+        $tables = [];
+        if ((string) $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
+            try {
+                $st = $pdo->query('SELECT TABLE_NAME AS n, COALESCE(DATA_LENGTH, 0) + COALESCE(INDEX_LENGTH, 0) AS b, COALESCE(TABLE_ROWS, 0) AS r'
+                    . ' FROM information_schema.TABLES WHERE table_schema = DATABASE() ORDER BY b DESC LIMIT 12');
+                foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $t) {
+                    $tables[] = ['name' => (string) $t['n'], 'bytes' => (int) $t['b'], 'rows' => (int) $t['r']];
+                }
+            } catch (Throwable $e) {
+                $tables = [];
+            }
+        }
+        $fs = self::folderSizes($root);
+        $free = @disk_free_space($root);
+        $tot  = @disk_total_space($root);
+        return [
+            'driver' => (string) ($s['driver'] ?? ''), 'db_bytes' => (int) $s['db_bytes'], 'raw_log_bytes' => (int) $s['raw_log_bytes'],
+            'attachments_bytes' => (int) $s['attachments_bytes'], 'uploads_bytes' => (int) $s['uploads_bytes'],
+            'total_bytes' => (int) $s['total_bytes'], 'events' => (int) $s['events'], 'oldest' => (string) $s['oldest'],
+            'events_per_day' => $s['events_per_day'], 'retention_days' => (int) $s['retention_days'],
+            'projected_bytes' => (int) $s['projected_bytes'], 'projection_days' => (int) $s['projection_days'],
+            'tables' => $tables, 'folders' => $fs['folders'], 'folders_total' => $fs['total'], 'partial' => $fs['partial'],
+            'disk_free' => $free === false ? null : (int) $free, 'disk_total' => $tot === false ? null : (int) $tot,
+        ];
+    }
+
+    /**
+     * storage/ broken down by sub-folder (files at its top level grouped by kind) +
+     * uploads/. Bounded: at most 200 000 files / 15 s walked, else partial = true.
+     */
+    private static function folderSizes(string $root): array
+    {
+        $budget = ['files' => 200000, 'until' => microtime(true) + 15, 'partial' => false];
+        $walk = static function (string $dir) use (&$budget): array {
+            $n = 0;
+            $c = 0;
+            try {
+                $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($dir, FilesystemIterator::SKIP_DOTS));
+                foreach ($it as $f) {
+                    if ($f->isFile()) {
+                        $n += (int) $f->getSize();
+                        $c++;
+                    }
+                    if (--$budget['files'] <= 0 || ($c % 500 === 0 && microtime(true) > $budget['until'])) {
+                        $budget['partial'] = true;
+                        break;
+                    }
+                }
+            } catch (Throwable $e) {
+                // unreadable folder: count what was seen
+            }
+            return [$n, $c];
+        };
+        $groups = [];
+        $addTo = static function (string $label, int $bytes, int $files) use (&$groups): void {
+            $groups[$label] ??= ['label' => $label, 'bytes' => 0, 'files' => 0];
+            $groups[$label]['bytes'] += $bytes;
+            $groups[$label]['files'] += $files;
+        };
+        $names = ['attachments' => 'Ticket / incident attachments', 'sessions' => 'Login sessions', 'reports' => 'Saved reports',
+                  'kiosk' => 'Kiosk captures', 'live_snap' => 'Live snapshots', 'live_relay' => 'Live relay cache',
+                  'thumbs' => 'Thumbnails', 'pdf_fonts' => 'PDF font cache', 'proofs' => 'Proof images'];
+        $sd = $root . '/storage';
+        foreach (is_dir($sd) ? (scandir($sd) ?: []) : [] as $e) {
+            if ($e === '.' || $e === '..' || $budget['partial']) {
+                continue;
+            }
+            $p = $sd . '/' . $e;
+            if (is_dir($p)) {
+                [$b, $c] = $walk($p);
+                $addTo('storage/' . $e . (isset($names[$e]) ? ' — ' . $names[$e] : ''), $b, $c);
+                continue;
+            }
+            $b = (int) @filesize($p);
+            $label = match (true) {
+                (bool) preg_match('/\.log(\.\d+)?$/', $e)            => 'storage — logs (*.log)',
+                str_starts_with($e, 'events.jsonl')                   => 'storage — raw event log (events.jsonl*)',
+                (bool) preg_match('/\.sqlite(-wal|-shm)?$/', $e)       => 'storage — SQLite database',
+                (bool) preg_match('/\.(json|lock|ver|tmp)$/', $e)      => 'storage — state / cache files',
+                default                                               => 'storage — other files',
+            };
+            $addTo($label, $b, 1);
+        }
+        if (is_dir($root . '/uploads') && !$budget['partial']) {
+            [$b, $c] = $walk($root . '/uploads');
+            $addTo('uploads/ — photos, floor plans', $b, $c);
+        }
+        $list = array_values($groups);
+        usort($list, static fn ($x, $y) => $y['bytes'] <=> $x['bytes']);
+        return ['folders' => $list, 'total' => array_sum(array_column($list, 'bytes')), 'partial' => $budget['partial']];
+    }
+
+    /** Detection summary of the report day: alerts breakdown + checks / verdicts per module. */
+    private static function collectDetections(array $config, PDO $pdo, string $date, array $alerts, string $root): array
+    {
+        $a = $date . ' 00:00:00';
+        $b = date('Y-m-d 00:00:00', strtotime($date . ' +1 day'));
+        $rows = static function (string $sql) use ($pdo, $a, $b): ?array {
+            try {
+                $st = $pdo->prepare($sql);
+                $st->execute(['a' => $a, 'b' => $b]);
+                return $st->fetchAll(PDO::FETCH_NUM);
+            } catch (Throwable $e) {
+                return null;   // table missing on this install
+            }
+        };
+        $out = [];
+        if (!isset($alerts['error'])) {
+            $hours = (array) ($alerts['byHour'] ?? []);
+            $peak = $hours && max($hours) > 0 ? (int) array_search(max($hours), $hours, true) : null;
+            $out += [
+                'total' => (int) ($alerts['total'] ?? 0), 'byMod' => (array) ($alerts['byMod'] ?? []), 'bySev' => (array) ($alerts['bySev'] ?? []),
+                'byCam' => array_slice((array) ($alerts['byCam'] ?? []), 0, 15, true), 'cameras' => count((array) ($alerts['byCam'] ?? [])),
+                'bySource' => (array) ($alerts['bySource'] ?? []), 'byHour' => $hours, 'peakHour' => $peak,
+                'recognitions' => (int) ($alerts['recognitions'] ?? 0), 'strangers' => (int) ($alerts['strangers'] ?? 0),
+            ];
+        } else {
+            $out['alertsError'] = (string) $alerts['error'];
+        }
+        $ppe = $rows("SELECT COUNT(*), SUM(CASE WHEN missing IS NOT NULL AND missing <> '' THEN 1 ELSE 0 END) FROM ppe_checks WHERE checked_at >= :a AND checked_at < :b");
+        if ($ppe) {
+            $out['ppe'] = ['checks' => (int) $ppe[0][0], 'violations' => (int) ($ppe[0][1] ?? 0)];
+        }
+        // AI-verified vs rejected: AI PPE checks by status, zone verdicts by module.
+        $verify = [];
+        foreach ([
+            'AI PPE check (status)'     => 'SELECT status, COUNT(*) FROM ppe_ai_checks WHERE created_at >= :a AND created_at < :b GROUP BY status',
+            'Restricted area (verdict)' => "SELECT COALESCE(verdict, ''), COUNT(*) FROM restricted_events WHERE detected_at >= :a AND detected_at < :b GROUP BY COALESCE(verdict, '')",
+            'Forklift (verdict)'        => "SELECT COALESCE(verdict, ''), COUNT(*) FROM forklift_events WHERE detected_at >= :a AND detected_at < :b GROUP BY COALESCE(verdict, '')",
+            'Behaviour (verdict)'       => "SELECT COALESCE(verdict, ''), COUNT(*) FROM behaviour_events WHERE started_at >= :a AND started_at < :b GROUP BY COALESCE(verdict, '')",
+        ] as $label => $sql) {
+            $r = $rows($sql);
+            if ($r) {
+                $m = [];
+                foreach ($r as [$k, $n]) {
+                    $m[(string) $k !== '' ? (string) $k : 'unreviewed'] = (int) $n;
+                }
+                arsort($m);
+                $verify[$label] = $m;
+            }
+        }
+        $out['verify'] = $verify;
+        try {
+            require_once __DIR__ . '/VaiEvents.php';
+            if (VaiEvents::enabled($config)) {
+                $st = VaiEvents::state($root . '/storage');
+                $ls = (array) ($st['last_stats'] ?? []);
+                $out['vaiPull'] = ['last_run' => (int) ($st['last_run'] ?? 0), 'last_ok' => (int) ($st['last_ok'] ?? 0),
+                                   'stored' => (int) ($ls['stored'] ?? 0), 'seen' => (int) ($ls['seen'] ?? 0)];
+            }
+        } catch (Throwable $e) {
+            // optional
+        }
+        return $out;
+    }
+
+    /** Public URL safe to print: scheme://host[:port]/path — no user info, query or fragment. */
+    private static function safeUrl(string $url): string
+    {
+        $p = parse_url(trim($url));
+        if (!is_array($p) || empty($p['host'])) {
+            return '';
+        }
+        $scheme = strtolower((string) ($p['scheme'] ?? 'https'));
+        if (!in_array($scheme, ['http', 'https'], true)) {
+            return '';
+        }
+        return $scheme . '://' . $p['host'] . (isset($p['port']) ? ':' . (int) $p['port'] : '') . (string) ($p['path'] ?? '');
+    }
+
+    /** [name, url, ca file, self] for the dashboard itself + every configured upstream. */
+    private static function endpointList(array $config): array
+    {
+        $self = self::safeUrl((string) ($config['app']['url'] ?? '')) ?: 'https://kianjoo.weststar-dev.com';
+        $list = [['Dashboard API (this site)', rtrim($self, '/') . '/api/health', '', true]];
+        $vaiOn = (string) ($config['detection']['source'] ?? '') === 'vai';
+        $cands = [
+            ['Vision AI API', (string) ($config['vai']['base'] ?? ''), (string) ($config['vai']['ca_file'] ?? '')],
+            ['TM One Vision AI' . ($vaiOn ? ' (detection source)' : ''), (string) ($config['vai_tmone']['base'] ?? ''), ''],
+            ['SenseStudio API', (string) ($config['sense_api']['base'] ?? ''), ''],
+            ['Foundry relay', (string) ($config['dashboard_relay']['base'] ?? ''), (string) ($config['dashboard_relay']['ca_file'] ?? '')],
+            ['Live bridge (go2rtc)', (string) (($config['live']['api_base'] ?? '') ?: ($config['live']['stream_base'] ?? '')), ''],
+            ['MediaMTX WebRTC', (string) ($config['live']['webrtc_base'] ?? ''), ''],
+        ];
+        $seen = [strtolower($list[0][1]) => true];
+        foreach ($cands as [$name, $url, $ca]) {
+            $u = self::safeUrl($url);
+            if ($u === '' || isset($seen[strtolower($u)])) {
+                continue;
+            }
+            $seen[strtolower($u)] = true;
+            $list[] = [$name, $u, $ca, false];
+        }
+        return $list;
+    }
+
+    /**
+     * Time one GET per endpoint, all in parallel (connect 4 s, total PROBE_S). No
+     * credentials are sent. Any HTTP answer from an upstream = reachable (an API
+     * base often answers 401 / 404); 5xx = degraded; the dashboard's own
+     * /api/health must answer 200. A TLS certificate the host does not trust still
+     * proves the server answered (self-signed relay / proxy).
+     */
+    private static function probeEndpoints(array $config): array
+    {
+        $list = self::endpointList($config);
+        if (!function_exists('curl_multi_init')) {
+            throw new RuntimeException('cURL is not available on this host');
+        }
+        $mh = curl_multi_init();
+        $hs = [];
+        foreach ($list as $i => [$name, $url, $ca]) {
+            $ch = curl_init($url);
+            $got = 0;
+            curl_setopt_array($ch, [
+                CURLOPT_RETURNTRANSFER => false, CURLOPT_HEADER => false, CURLOPT_FOLLOWLOCATION => false,
+                CURLOPT_CONNECTTIMEOUT => 4, CURLOPT_TIMEOUT => self::PROBE_S, CURLOPT_NOSIGNAL => true,
+                CURLOPT_USERAGENT => 'KJ-DailyReport/1.0 (health probe)', CURLOPT_HTTPHEADER => ['Accept: */*'],
+                CURLOPT_SSL_VERIFYPEER => true, CURLOPT_SSL_VERIFYHOST => 2,
+                // Discard the body; stop after 64 KB (a stream endpoint never ends).
+                CURLOPT_WRITEFUNCTION => static function ($c, string $chunk) use (&$got): int {
+                    $got += strlen($chunk);
+                    return $got > 65536 ? 0 : strlen($chunk);
+                },
+            ]);
+            if ($ca !== '' && is_file($ca)) {
+                curl_setopt($ch, CURLOPT_CAINFO, $ca);
+            }
+            curl_multi_add_handle($mh, $ch);
+            $hs[$i] = $ch;
+        }
+        $res = [];
+        $deadline = microtime(true) + self::PROBE_S + 3;
+        do {
+            $st = curl_multi_exec($mh, $running);
+            while ($info = curl_multi_info_read($mh)) {
+                $res[spl_object_id($info['handle'])] = (int) $info['result'];
+            }
+            if ($running && $st === CURLM_OK) {
+                curl_multi_select($mh, 0.5);
+            }
+        } while ($running && $st === CURLM_OK && microtime(true) < $deadline);
+        while ($info = curl_multi_info_read($mh)) {
+            $res[spl_object_id($info['handle'])] = (int) $info['result'];
+        }
+        $certErr = [35, 51, 53, 54, 58, 59, 60, 64, 66, 77, 80, 82, 83, 90, 91];
+        $out = [];
+        foreach ($list as $i => [$name, $url, , $isSelf]) {
+            $ch   = $hs[$i];
+            $err  = $res[spl_object_id($ch)] ?? 28;   // unfinished at the deadline = timeout
+            $code = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+            $ms   = (int) round(1000 * (float) curl_getinfo($ch, CURLINFO_TOTAL_TIME));
+            $ttfb = (int) round(1000 * (float) curl_getinfo($ch, CURLINFO_STARTTRANSFER_TIME));
+            if ($code > 0 && ($err === 0 || $err === 23)) {
+                $ok = $isSelf ? $code === 200 : $code < 500;
+                $status = $ok ? 'OK' : ($isSelf ? 'FAIL' : 'WARN');
+                $detail = 'HTTP ' . $code . ($ok ? '' : ($code >= 500 ? ' server error' : ' unexpected'));
+            } elseif (in_array($err, $certErr, true) && !$isSelf) {
+                $status = 'OK';
+                $detail = 'answered · TLS certificate not trusted by this host';
+            } else {
+                $status = 'FAIL';
+                $detail = $err === 28 ? 'timeout after ' . self::PROBE_S . ' s' : 'unreachable: ' . curl_strerror($err);
+            }
+            $out[] = ['name' => $name, 'url' => $url, 'self' => (bool) $isSelf, 'status' => $status, 'code' => $code,
+                      'ms' => $ms, 'ttfb_ms' => $ttfb, 'detail' => $detail];
+            curl_multi_remove_handle($mh, $ch);
+            curl_close($ch);
+        }
+        curl_multi_close($mh);
+        return ['list' => $out, 'at' => date('Y-m-d H:i:s')];
     }
 
     // ── Summary + e-mail body ────────────────────────────────
@@ -682,12 +1626,77 @@ final class DailyReport
                 'issues' => array_values(array_map(static fn ($c) => ['name' => $c['name'], 'status' => $c['status'], 'detail' => $c['detail']],
                     array_filter((array) ($h['checks'] ?? []), static fn ($c) => ($c['status'] ?? 'OK') !== 'OK'))),
                 'checks' => count((array) ($h['checks'] ?? [])),
+                'perf' => self::perfSummary((array) ($h['perf'] ?? [])),
+                'storage' => self::storageSummary((array) ($h['storage'] ?? [])),
+                'detections' => self::detectSummary((array) ($h['detections'] ?? [])),
+                'endpoints' => isset($h['endpoints']['error']) ? ['error' => (string) $h['endpoints']['error']]
+                    : array_map(static fn ($e) => ['name' => $e['name'], 'status' => $e['status'], 'code' => $e['code'], 'ms' => $e['ms'], 'detail' => $e['detail']],
+                        (array) ($h['endpoints']['list'] ?? [])),
             ],
         ];
     }
 
+    private static function perfSummary(array $p): array
+    {
+        if (!$p || isset($p['error'])) {
+            return ['error' => (string) ($p['error'] ?? 'not measured')];
+        }
+        return [
+            'php' => 'PHP ' . $p['php'] . ' (' . $p['sapi'] . ', ' . $p['os'] . ')' . (($p['opcache'] ?? null) ? ' · OPcache on' : (($p['opcache'] ?? null) === false ? ' · OPcache off' : '')),
+            'memory' => 'peak ' . self::bytes((int) ($p['peak_mem'] ?? 0)) . ' of limit ' . $p['memory_limit'],
+            'load' => !empty($p['load']) ? implode(' / ', $p['load']) . ' (1 / 5 / 15 min)' . (!empty($p['cpus']) ? ' · ' . $p['cpus'] . ' CPU' : '') : 'not reported by the host',
+            'uptime' => isset($p['uptime_s']) ? self::ago((int) $p['uptime_s']) : '',
+            'db' => strtoupper((string) $p['db_driver']) . ($p['db_version'] !== '' ? ' ' . $p['db_version'] : '') . ' · ping ' . $p['db_ping_ms'] . ' ms'
+                . ($p['db_query_ms'] !== null ? ' · day query ' . $p['db_query_ms'] . ' ms (' . number_format((int) $p['day_rows']) . ' rows)' : ''),
+            'build' => isset($p['build_ms']) ? round($p['build_ms'] / 1000, 1) . ' s' : (isset($p['collect_ms']) ? round($p['collect_ms'] / 1000, 1) . ' s (data)' : ''),
+        ];
+    }
+
+    private static function storageSummary(array $s): array
+    {
+        if (!$s || isset($s['error'])) {
+            return ['error' => (string) ($s['error'] ?? 'not measured')];
+        }
+        $top = array_slice((array) ($s['folders'] ?? []), 0, 4);
+        return [
+            'db' => self::bytes((int) $s['db_bytes']) . ' · ' . number_format((int) $s['events']) . ' events (' . $s['events_per_day'] . '/day)'
+                . ' · retention ' . ((int) $s['retention_days'] > 0 ? (int) $s['retention_days'] . ' days' : 'off'),
+            'files' => self::bytes((int) $s['folders_total']) . ' in storage/ + uploads/' . (!empty($s['partial']) ? ' (partial count)' : ''),
+            'top' => implode(' · ', array_map(static fn ($f) => preg_replace('/ — .*$/', '', (string) $f['label']) . ' ' . self::bytes((int) $f['bytes']), $top)),
+            'disk' => $s['disk_free'] !== null ? self::bytes((int) $s['disk_free']) . ' free' . ($s['disk_total'] ? ' of ' . self::bytes((int) $s['disk_total'])
+                . ' (' . round(100 * (1 - $s['disk_free'] / max(1, $s['disk_total']))) . '% used)' : '') : 'not reported by the host',
+            'projected' => self::bytes((int) $s['projected_bytes']) . ' at ' . (int) $s['projection_days'] . ' days',
+        ];
+    }
+
+    private static function detectSummary(array $d): array
+    {
+        if (!$d || isset($d['error'])) {
+            return ['error' => (string) ($d['error'] ?? 'not available')];
+        }
+        $mods = [];
+        foreach ((array) ($d['byMod'] ?? []) as $m => $n) {
+            $mods[] = (self::MOD_LABELS[$m] ?? ucfirst((string) $m)) . ' ' . $n;
+        }
+        $cams = [];
+        foreach (array_slice((array) ($d['byCam'] ?? []), 0, 3, true) as $c => $n) {
+            $cams[] = $c . ' ' . $n;
+        }
+        $ver = [];
+        foreach ((array) ($d['verify'] ?? []) as $label => $m) {
+            $ver[] = preg_replace('/ \(.*\)$/', '', (string) $label) . ': ' . implode(', ', array_map(static fn ($k, $v) => $k . ' ' . $v, array_keys($m), $m));
+        }
+        return [
+            'total' => (int) ($d['total'] ?? 0), 'cameras' => (int) ($d['cameras'] ?? 0),
+            'modules' => implode(' · ', $mods), 'topCams' => implode(' · ', $cams),
+            'peak' => isset($d['peakHour']) && $d['peakHour'] !== null ? sprintf('%02d:00–%02d:59 (%d)', $d['peakHour'], $d['peakHour'], (int) ($d['byHour'][$d['peakHour']] ?? 0)) : '',
+            'ppe' => isset($d['ppe']) ? $d['ppe']['checks'] . ' checks · ' . $d['ppe']['violations'] . ' non-compliant' : '',
+            'verify' => implode(' | ', $ver),
+        ];
+    }
+
     /** HTML body (lib/EmailTemplate.php). */
-    public static function emailHtml(array $s, string $date, int $attached = 4, array $errors = []): string
+    public static function emailHtml(array $s, string $date, int $attached = 4, array $errors = [], bool $csv = false): string
     {
         require_once __DIR__ . '/EmailTemplate.php';
         $section = static fn (string $t) => '<div style="font-family:Arial,Helvetica,sans-serif;font-size:11px;'
@@ -727,6 +1736,52 @@ final class DailyReport
         if (count($hRows) === 1) {
             $hRows[] = ['Checks', 'All ' . (int) ($h['checks'] ?? 0) . ' checks passed', '#199468'];
         }
+        $opt = static fn (array $rows) => array_values(array_filter($rows, static fn ($r) => $r !== null && (string) $r[1] !== ''));
+
+        $dt = (array) ($h['detections'] ?? []);
+        $dHtml = !$dt ? '' : (isset($dt['error']) ? $err((string) $dt['error']) : EmailTemplate::rows($opt([
+            ['Detections', $dt['total'] . ' from ' . $dt['cameras'] . ' camera(s)'],
+            ['By module', (string) $dt['modules']],
+            ['Busiest cameras', (string) $dt['topCams']],
+            ['Peak hour', (string) $dt['peak']],
+            ['PPE checks', (string) $dt['ppe']],
+            ['AI-verified / verdicts', mb_substr((string) $dt['verify'], 0, 300)],
+        ])));
+        $pf = (array) ($h['perf'] ?? []);
+        $pHtml = !$pf ? '' : (isset($pf['error']) ? $err((string) $pf['error']) : EmailTemplate::rows($opt([
+            ['Runtime', (string) $pf['php']],
+            ['Memory', (string) $pf['memory']],
+            ['Load average', (string) $pf['load']],
+            ['Server uptime', (string) $pf['uptime']],
+            ['Database', (string) $pf['db']],
+            ['Report build time', (string) $pf['build']],
+        ])));
+        $sg = (array) ($h['storage'] ?? []);
+        $sHtml = !$sg ? '' : (isset($sg['error']) ? $err((string) $sg['error']) : EmailTemplate::rows($opt([
+            ['Database', (string) $sg['db']],
+            ['Files', (string) $sg['files']],
+            ['Largest folders', (string) $sg['top']],
+            ['Disk', (string) $sg['disk']],
+            ['Projected size', (string) $sg['projected']],
+        ])));
+        $ep = $h['endpoints'] ?? null;
+        $eHtml = '';
+        if (is_array($ep) && isset($ep['error'])) {
+            $eHtml = $err((string) $ep['error']);
+        } elseif (is_array($ep) && $ep) {
+            $eHtml = EmailTemplate::rows(array_map(static fn ($e) => [
+                (string) $e['name'],
+                ($e['status'] === 'OK' ? 'UP' : ($e['status'] === 'WARN' ? 'DEGRADED' : 'DOWN')) . ' · ' . $e['detail'] . ' · ' . (int) $e['ms'] . ' ms',
+                self::ST_COLORS[$e['status']] ?? null,
+            ], $ep));
+        }
+        $n = 4;
+        $more = '';
+        foreach ([['Detection summary', $dHtml], ['Server performance', $pHtml], ['Storage', $sHtml], ['Endpoint availability (now)', $eHtml]] as [$t, $x]) {
+            if ($x !== '') {
+                $more .= $section(++$n . ' · ' . $t) . $x;
+            }
+        }
 
         $html = EmailTemplate::heading('Daily report — ' . $day)
             . EmailTemplate::sub('Previous-day summary · generated ' . date('Y-m-d H:i') . ' MYT')
@@ -734,7 +1789,9 @@ final class DailyReport
             . $section('2 · Alerts') . $alHtml
             . $section('3 · Tickets') . $tHtml
             . $section('4 · Server health (now)') . EmailTemplate::rows($hRows)
-            . EmailTemplate::p('<b>' . $attached . ' PDF report' . ($attached === 1 ? '' : 's') . ' attached</b> — attendance, alerts, tickets and server health for ' . htmlspecialchars($day) . '.')
+            . $more
+            . EmailTemplate::p('<b>' . $attached . ' PDF report' . ($attached === 1 ? '' : 's') . ' attached</b> — attendance, alerts, tickets and server health for ' . htmlspecialchars($day) . '.'
+                . ($csv ? ' Plus <b>' . htmlspecialchars(self::csvName($date)) . '</b>: the full attendance sheet (every enrolled person, position, first / last detection time).' : ''))
             . ($errors ? EmailTemplate::note(implode(' · ', $errors), 'NOT ATTACHED') : '')
             . '<div style="margin-top:18px">' . EmailTemplate::buttons([['Open Dashboard', EmailTemplate::host() . '/', true]]) . '</div>';
         return EmailTemplate::shell(
@@ -975,6 +2032,8 @@ final class DailyReport
             (string) $c['detail'],
         ], $checks));
 
+        $body .= self::renderHealthExtra($d);
+
         $cams = (array) ($d['cameras'] ?? []);
         if ($cams) {
             $body .= '<h2>Cameras — detections on the report day</h2>' . self::table(['Camera', 'Serial', 'Status', 'Detections'], array_map(static fn ($c) => [
@@ -984,6 +2043,145 @@ final class DailyReport
             ], $cams), null, [3]);
         }
         return self::toPdf(self::page('Server Health Check', $date, $body), 'portrait');
+    }
+
+    /** Endpoints, performance, storage and detection-summary sections of the health PDF. */
+    private static function renderHealthExtra(array $d): string
+    {
+        $body = '';
+        $chip = static fn (string $st, string $txt) => ['html' => '<span class="chip" style="background:' . (self::ST_COLORS[$st] ?? '#525A78') . '">' . self::h($txt) . '</span>'];
+        $na = static fn (string $what, $x) => '<p class="muted">' . self::h($what) . ' unavailable: ' . self::h((string) ($x['error'] ?? 'no data')) . '</p>';
+
+        $ep = (array) ($d['endpoints'] ?? []);
+        if ($ep) {
+            $body .= '<h2>Endpoint availability</h2>';
+            $body .= isset($ep['error']) ? $na('Endpoint checks', $ep) : self::table(['Endpoint', 'URL (no credentials)', 'Status', 'HTTP', 'Latency', 'Detail'],
+                array_map(static fn ($e) => [
+                    ['html' => '<b>' . self::h((string) $e['name']) . '</b>'], (string) $e['url'],
+                    $chip((string) $e['status'], $e['status'] === 'OK' ? 'UP' : ($e['status'] === 'WARN' ? 'DEGRADED' : 'DOWN')),
+                    $e['code'] ? (string) $e['code'] : '—', (int) $e['ms'] . ' ms', (string) $e['detail'],
+                ], (array) ($ep['list'] ?? [])), null, [3, 4], 'small')
+                . '<p class="muted">One GET per endpoint at ' . self::h((string) ($ep['at'] ?? '')) . ', ' . self::PROBE_S . ' s timeout, no credentials sent. '
+                . 'An upstream answering any HTTP status counts as reachable; this site\'s /api/health must answer 200.</p>';
+        }
+
+        $p = (array) ($d['perf'] ?? []);
+        if ($p) {
+            $body .= '<h2>Server performance</h2>';
+            if (isset($p['error'])) {
+                $body .= $na('Performance', $p);
+            } else {
+                $rows = [
+                    ['PHP', 'PHP ' . $p['php'] . ' · ' . $p['sapi'] . ' · ' . $p['os'] . (($p['curl'] ?? true) ? '' : ' · cURL missing')],
+                    ['OPcache', $p['opcache'] === null ? 'Not available' : ($p['opcache'] ? 'Enabled' : 'Disabled')],
+                    ['Memory', 'Peak ' . self::bytes((int) $p['peak_mem']) . ' (now ' . self::bytes((int) $p['mem_now']) . ') · memory_limit ' . $p['memory_limit']
+                        . ' · max_execution_time ' . $p['max_execution_time'] . ' s'],
+                    ['Load average', !empty($p['load']) ? implode(' / ', $p['load']) . ' (1 / 5 / 15 min)' . (!empty($p['cpus']) ? ' on ' . $p['cpus'] . ' CPU' : '') : 'Not reported by the host'],
+                    ['Server uptime', isset($p['uptime_s']) ? self::ago((int) $p['uptime_s']) : 'Not reported by the host'],
+                    ['Database', strtoupper((string) $p['db_driver']) . ($p['db_version'] !== '' ? ' ' . $p['db_version'] : '')],
+                    ['DB latency', 'SELECT 1: avg ' . $p['db_ping_ms'] . ' ms, max ' . $p['db_ping_max_ms'] . ' ms'
+                        . ($p['db_query_ms'] !== null ? ' · day event count: ' . $p['db_query_ms'] . ' ms (' . number_format((int) $p['day_rows']) . ' rows)' : '')],
+                    ['Report build', (isset($p['collect_ms']) ? 'data collected in ' . round($p['collect_ms'] / 1000, 1) . ' s' : '—')
+                        . (isset($p['build_ms']) ? ' · total ' . round($p['build_ms'] / 1000, 1) . ' s' : '')],
+                ];
+                $body .= self::table(['Metric', 'Value'], $rows);
+            }
+        }
+
+        $s = (array) ($d['storage'] ?? []);
+        if ($s) {
+            $body .= '<h2>Storage of the system data</h2>';
+            if (isset($s['error'])) {
+                $body .= $na('Storage', $s);
+            } else {
+                $used = ($s['disk_free'] !== null && $s['disk_total']) ? round(100 * (1 - $s['disk_free'] / max(1, $s['disk_total']))) . '% used' : '';
+                $body .= self::tiles([
+                    ['Database', self::bytes((int) $s['db_bytes']), '#3826F2', strtoupper((string) $s['driver'])],
+                    ['Files (storage + uploads)', self::bytes((int) $s['folders_total']), '#525A78', !empty($s['partial']) ? 'partial' : ''],
+                    ['Disk free', $s['disk_free'] !== null ? self::bytes((int) $s['disk_free']) : '—', '#199468', $used],
+                    ['Events stored', number_format((int) $s['events']), '#525A78', $s['events_per_day'] . '/day'],
+                ]);
+                $body .= '<p class="muted">Oldest event ' . self::h((string) ($s['oldest'] ?: '—')) . ' · retention '
+                    . ((int) $s['retention_days'] > 0 ? (int) $s['retention_days'] . ' days' : 'off') . ' · projected '
+                    . self::bytes((int) $s['projected_bytes']) . ' at ' . (int) $s['projection_days'] . ' days · raw event log '
+                    . self::bytes((int) $s['raw_log_bytes']) . '.</p>';
+                $left = '<h2>Folders</h2>' . (($s['folders'] ?? []) ? self::table(['Folder', 'Files', 'Size'],
+                    array_map(static fn ($f) => [(string) $f['label'], number_format((int) $f['files']), self::bytes((int) $f['bytes'])], array_slice((array) $s['folders'], 0, 20)),
+                    null, [1, 2], 'small') : '<p class="muted">No folders read.</p>');
+                $right = '<h2>Largest database tables</h2>' . (($s['tables'] ?? []) ? self::table(['Table', 'Rows (est.)', 'Size'],
+                    array_map(static fn ($t) => [(string) $t['name'], number_format((int) $t['rows']), self::bytes((int) $t['bytes'])], (array) $s['tables']),
+                    null, [1, 2], 'small') : '<p class="muted">Per-table sizes are reported for MySQL only.</p>');
+                $body .= '<table class="layout"><tr><td style="width:56%;padding-right:8px">' . $left . '</td><td style="width:44%;padding-left:8px">' . $right . '</td></tr></table>';
+            }
+        }
+
+        $x = (array) ($d['detections'] ?? []);
+        if ($x) {
+            $body .= '<h2>Detection summary (report day)</h2>';
+            if (isset($x['error'])) {
+                $body .= $na('Detection summary', $x);
+            } else {
+                if (isset($x['alertsError'])) {
+                    $body .= '<p class="muted">Detections unavailable: ' . self::h((string) $x['alertsError']) . '</p>';
+                } else {
+                    $total = max(1, (int) $x['total']);
+                    $sev = (array) ($x['bySev'] ?? []);
+                    $body .= self::tiles([
+                        ['Detections', (int) $x['total'], '#3826F2'],
+                        ['Cameras', (int) $x['cameras'], '#525A78'],
+                        ['Critical / high', (int) ($sev['critical'] ?? 0) + (int) ($sev['high'] ?? 0), '#E23434'],
+                        ['Recognitions', (int) $x['recognitions'], '#199468'],
+                        ['Strangers', (int) $x['strangers'], '#E77320'],
+                        ['Peak hour', $x['peakHour'] === null ? '—' : sprintf('%02d:00', $x['peakHour']), '#525A78'],
+                    ]);
+                    $mods = [];
+                    foreach ((array) $x['byMod'] as $m => $n) {
+                        $mods[] = [self::MOD_LABELS[$m] ?? ucfirst((string) $m), (string) $n, round(100 * $n / $total) . '%'];
+                    }
+                    $srcs = [];
+                    foreach ((array) $x['bySource'] as $k => $n) {
+                        $srcs[] = [(string) $k, (string) $n];
+                    }
+                    $cams = [];
+                    foreach ((array) $x['byCam'] as $c => $n) {
+                        $cams[] = [(string) $c, (string) $n, round(100 * $n / $total) . '%'];
+                    }
+                    $body .= '<table class="layout"><tr><td style="width:50%;padding-right:8px">'
+                        . '<h2>Per module</h2>' . ($mods ? self::table(['Module', 'Count', 'Share'], $mods, null, [1, 2], 'small') : '<p class="muted">None.</p>')
+                        . '<h2>Per source</h2>' . ($srcs ? self::table(['Message source', 'Count'], array_slice($srcs, 0, 10), null, [1], 'small') : '<p class="muted">None.</p>')
+                        . '</td><td style="width:50%;padding-left:8px">'
+                        . '<h2>Per camera (top 15)</h2>' . ($cams ? self::table(['Camera', 'Count', 'Share'], $cams, (int) $x['cameras'], [1, 2], 'small') : '<p class="muted">None.</p>')
+                        . '</td></tr></table>';
+                    $hours = (array) ($x['byHour'] ?? []);
+                    if (array_sum($hours) > 0) {
+                        $max = max(1, max($hours));
+                        $cells = $labels = '';
+                        for ($i = 0; $i < 24; $i++) {
+                            $n = (int) ($hours[$i] ?? 0);
+                            $cells .= '<td class="bar"><div class="num">' . ($n ?: '') . '</div><div style="height:' . max(1, (int) round(60 * $n / $max)) . 'px;background:' . ($n ? '#3826F2' : '#E2E5F1') . '"></div></td>';
+                            $labels .= '<td class="bl">' . sprintf('%02d', $i) . '</td>';
+                        }
+                        $body .= '<h2>Per hour</h2><table class="hours"><tr>' . $cells . '</tr><tr>' . $labels . '</tr></table>';
+                    }
+                }
+                $ver = [];
+                if (isset($x['ppe'])) {
+                    $ver[] = ['PPE checks', $x['ppe']['checks'] . ' checks · ' . $x['ppe']['violations'] . ' non-compliant'
+                        . ($x['ppe']['checks'] ? ' · ' . round(100 * ($x['ppe']['checks'] - $x['ppe']['violations']) / $x['ppe']['checks'], 1) . '% compliant' : '')];
+                }
+                foreach ((array) ($x['verify'] ?? []) as $label => $m) {
+                    $ver[] = [(string) $label, implode(' · ', array_map(static fn ($k, $v) => $k . ': ' . $v, array_keys($m), $m))];
+                }
+                if (isset($x['vaiPull'])) {
+                    $v = $x['vaiPull'];
+                    $ver[] = ['Vision AI pull', 'last run ' . ($v['last_run'] ? date('Y-m-d H:i', $v['last_run']) : 'never') . ' · last success '
+                        . ($v['last_ok'] ? date('Y-m-d H:i', $v['last_ok']) : 'never') . ' · last run stored ' . $v['stored'] . ' of ' . $v['seen']];
+                }
+                $body .= '<h2>AI-verified vs rejected</h2>' . ($ver ? self::table(['Check', 'Result on the report day'], $ver)
+                    : '<p class="muted">No AI checks or zone verdicts recorded on the report day.</p>');
+            }
+        }
+        return $body;
     }
 
     // ── HTML / PDF helpers ───────────────────────────────────
@@ -1125,9 +2323,9 @@ final class DailyReport
         return $raw !== '' ? dirname($raw) : dirname(__DIR__) . '/storage';
     }
 
-    private static function saveState(string $dir, array $st): void
+    private static function saveState(string $dir, array $st, string $file = self::STATE): void
     {
-        $f = $dir . '/' . self::STATE;
+        $f = $dir . '/' . $file;
         $tmp = $f . '.' . getmypid() . '.tmp';
         if (@file_put_contents($tmp, json_encode($st, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)) !== false) {
             @rename($tmp, $f);

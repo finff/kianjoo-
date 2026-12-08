@@ -633,8 +633,12 @@ $config['reports'] = [
         ? $app['report_frequency'] : 'off',
     'hour'       => max(0, min(23, (int) ($app['report_hour'] ?? 8))),
     'recipients' => Mailer::parseList($app['report_recipients'] ?? [], 30) ?: ($config['mail']['to'] ?? []),
+    // POC KPI report (lib/DailyReport.php sendPoc): a separate e-mail in the same daily run,
+    // ONLY to these addresses (app setting poc_report_recipients, default azri).
+    'poc_recipients' => Mailer::parseList($app['poc_report_recipients'] ?? [], 10) ?: ['azri@weststar-engineering.com'],
+    'poc_enabled'    => !in_array($app['poc_report_enabled'] ?? true, [false, 0, '0', 'false', 'off'], true),
     // Daily report (lib/DailyReport.php): previous day's attendance / alerts / tickets / server
-    // health as 4 PDFs + summary, e-mailed to the recipients above. On by default, 08:00.
+    // health as 4 PDFs + attendance CSV + summary, e-mailed to the recipients above. On by default, 08:00.
     'daily_enabled' => !in_array($app['daily_report_enabled'] ?? true, [false, 0, '0', 'false', 'off'], true),
     'daily_hour'    => max(0, min(23, (int) ($app['daily_report_hour'] ?? 8))),
 ];

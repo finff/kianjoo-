@@ -3160,7 +3160,7 @@ try {
         }
     }
 
-    // POST /report/daily {date?, dry?, to?[]}  → build (dry) or send the daily report now
+    // POST /report/daily {date?, dry?, to?[], poc?}  → build (dry) or send the daily report (poc: the POC KPI report) now
     //      [provision token, or signed in + settings]
     // GET  /report/daily/pdf?kind=attendance|alerts|tickets|health&date=  → one PDF inline [read token]
     if ($route === '/report/daily' || $route === '/report/daily/pdf') {
@@ -3198,6 +3198,9 @@ try {
         $date = (string) ($in['date'] ?? '');
         $date = preg_match('/^\d{4}-\d{2}-\d{2}$/', $date) ? $date : date('Y-m-d', strtotime('-1 day'));
         $to   = !empty($in['to']) ? Mailer::parseList($in['to'], 10) : null;
+        if (!empty($in['poc'])) {   // POC KPI report (default recipients: reports.poc_recipients)
+            Response::ok(['report' => DailyReport::sendPoc($config, $pdo, $date, $to ?: null, !empty($in['dry']))]);
+        }
         Response::ok(['report' => DailyReport::send($config, $pdo, $date, $to ?: null, !empty($in['dry']))]);
     }
 
