@@ -45,6 +45,7 @@ final class VaiEvents
     private array $vaiPeople = [];
     /** Forklift AI checks left in this run. */
     private int $verifyLeft = 0;
+    private int $ppeLeft = 0;      // PPE AI checks left this run (own budget: forklift checks must not starve PPE / faces)
     /** Why the last verify returned null: 'budget' (checks used up this run — retry, never store unverified), or an AI / image problem. */
     private string $verifyErr = '';
 
@@ -159,7 +160,7 @@ final class VaiEvents
     private function verifyPpe(array $r, array $items): ?array
     {
         $this->verifyErr = '';
-        if ($this->verifyLeft <= 0 || !$items) {
+        if ($this->ppeLeft <= 0 || !$items) {
             $this->verifyErr = 'budget';
             return null;
         }
@@ -176,7 +177,7 @@ final class VaiEvents
             $this->verifyErr = 'image unavailable';
             return null;
         }
-        $this->verifyLeft--;
+        $this->ppeLeft--;
         $img = is_array($r['detect'] ?? null) ? ImageTool::cropBox($raw, $r['detect'], 1.5) : null;
         $img ??= ImageTool::forVision($raw, 'image/jpeg', 1024);
         $props = [];
@@ -306,7 +307,9 @@ final class VaiEvents
             // Forklift AI filter: on unless switched off (vai_forklift_ai), and the AI is usable.
             $fkFilter = !empty($this->config['vai_events']['forklift_ai'])
                 && ($this->config['ai']['source'] ?? 'claude') !== 'off';
-            $this->verifyLeft = self::VERIFY_MAX;
+            // Backfill reads a whole day: allow more AI checks per call so the backlog clears in fewer calls.
+            $this->verifyLeft = $since !== null ? 3 * self::VERIFY_MAX : self::VERIFY_MAX;
+            $this->ppeLeft    = $since !== null ? 3 * self::VERIFY_MAX : self::VERIFY_MAX;
             // PPE AI filter: items whose VAI "missing" verdict the AI double-checks (Settings → AI Engine).
             $ppeItems = ($this->config['ai']['source'] ?? 'claude') !== 'off'
                 ? (array) ($this->config['vai_events']['ppe_ai_items'] ?? []) : [];
@@ -399,7 +402,12 @@ final class VaiEvents
                             $ask = $ev ? array_values(array_intersect($ev['missing'], $ppeItems)) : [];
                             if ($ask) {
                                 $aiPpe = $this->verifyPpe($r, $ask);
-                                if ($aiPpe === null) {
+                                // Face Recognition (attendance) is never held back for a PPE check: store it now,
+                                // PPE unverified, so check-ins are not lost behind the AI queue.
+                                $isFace = (bool) preg_match('/face/i', (string) ($tpl['name'] ?? ''));
+                                if ($aiPpe === null && $isFace) {
+                                    $aiPpe = ['worn' => [], 'missing' => $ask, 'unverified' => true, 'reason' => 'Face event — PPE not AI-checked'];
+                                } elseif ($aiPpe === null) {
                                     if ($this->verifyErr === 'budget' || $now - $ts < self::VERIFY_WAIT) {
                                         $pendTs = $pendTs === null ? $ts : min($pendTs, $ts);   // retry next run
                                         $out['ppe_pending'] = ($out['ppe_pending'] ?? 0) + 1;
@@ -423,6 +431,9 @@ final class VaiEvents
                             }
                             if ($aiPpe !== null) {
                                 $p['vai']['aiPpe'] = $aiPpe;
+                            }
+                            if ($since !== null) {
+                                $p['_backfill'] = true;   // late import: no alert e-mail / escalation (EventStore)
                             }
                             $store->store($p, null, 'vai', $p['personId'] !== '' ? 'face' : 'body');
                             $row['stored']++;

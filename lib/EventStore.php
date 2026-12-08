@@ -326,7 +326,15 @@ final class EventStore
             $this->forwardWestarAI($payload);
             // One alert per episode: a detection that joined an open episode is
             // already covered by the alert its first detection raised.
-            if (!$joined) {
+            if (!empty($payload['_backfill'])) {
+                // Late import of an earlier detection (VAI backfill): visible on the dashboard, but no
+                // alert e-mail now and no escalation chain (esc_level at max, esc_min 0 = not really escalated).
+                try {
+                    $this->pdo->prepare('UPDATE events SET esc_level = 3, esc_min = 0 WHERE id = :id')->execute(['id' => $eventId]);
+                } catch (Throwable $e) {
+                    error_log('[backfill] esc mark: ' . $e->getMessage());
+                }
+            } elseif (!$joined) {
                 $this->notifyIfSevere($row, $decoded['map']);
                 // Human review (lib/ReviewQueue.php): a new episode whose own
                 // detection score is below the configured threshold (off by default).
