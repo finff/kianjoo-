@@ -369,6 +369,7 @@ final class VaiEvents
                             continue;
                         }
                         $new++;
+                        $row['new'] = ($row['new'] ?? 0) + 1;
                         if ($dry) {
                             continue;
                         }
