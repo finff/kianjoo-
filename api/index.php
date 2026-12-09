@@ -3301,6 +3301,10 @@ try {
                 }
             }
             if (!empty($in['role']) && isset(Auth::roles()[$in['role']])) {
+                // Only the admin may change anyone's role (managers can still edit names, passwords, status).
+                if ($in['role'] !== $u['role'] && !Auth::isTopAdmin($me)) {
+                    Response::error("Only an admin can change a user's role.", 403);
+                }
                 if ((int) $u['id'] === (int) $me['id'] && $u['role'] === 'admin' && $in['role'] !== 'admin') {
                     Response::error('You cannot remove your own admin role.', 422);
                 }
@@ -3334,6 +3338,9 @@ try {
                 Response::error('Username and a password of 8+ characters are required.', 422);
             }
             $role = isset(Auth::roles()[$in['role'] ?? '']) ? $in['role'] : 'operator';
+            if (!Auth::isTopAdmin($me)) {
+                $role = 'user';   // only the admin assigns roles — non-admins create employee (staff app) logins
+            }
             if (!Auth::isTopAdmin($me) && in_array(strtolower((string) $role), ['admin', 'superadmin'], true)) {
                 Response::error('Only an admin can create admin accounts.', 403);
             }

@@ -1505,7 +1505,7 @@
       var hidden = userMatches(u) ? '' : ' hidden';
       return '<tr data-kjs-urow="' + u.id + '"' + hidden + '><td><button type="button" class="kjs-click kjs-cell-main" data-kj-modal="kjs-user:' + u.id + '"><span class="kj-avatar kjs-avatar">' + esc(initials(u.name || u.username)) + '</span>' +
         '<span><span class="kjs-cell-name">' + esc(u.name) + '</span> ' + (u.isMe ? chip('you', 'primary') : '') + '<div class="kjs-cell-sub">@' + esc(u.username) + (u.email ? ' · ' + esc(u.email) : '') + '</div></span></button></td>' +
-        '<td><select class="kj-select kjs-role-select" data-kjs-act="u-role" data-arg="' + u.id + '" aria-label="Role of ' + esc(u.username) + '">' +
+        '<td><select class="kj-select kjs-role-select" data-kjs-act="u-role" data-arg="' + u.id + '" aria-label="Role of ' + esc(u.username) + '"' + (isTopAdmin() ? '' : ' disabled title="Only an admin can change roles"') + '>' +
           roles.concat(roles.indexOf(u.role) < 0 ? [u.role] : []).map(function (r) { return '<option value="' + esc(r) + '"' + (r === u.role ? ' selected' : '') + '>' + esc(r) + '</option>'; }).join('') + '</select></td>' +
         '<td>' + sw('u-active', !!u.active, u.id, (u.active ? 'Deactivate ' : 'Activate ') + u.username, u.isMe) + '</td>' +
         '<td>' + linkBtn(u) + '</td>' +
@@ -2519,6 +2519,7 @@
     }
     if (t.getAttribute('data-kjs-act') === 'u-role') {
       var u = userById(t.getAttribute('data-arg')), v = t.value; if (!u || u.role === v) return;
+      if (!isTopAdmin()) { toast('Only an admin can change roles', 'warn'); paintSection(); return; }
       umPost('/users/' + u.id, { role: v }, 'Role updated — ' + u.username + ' is now ' + v).catch(function () { paintSection(); });
     }
   }
@@ -2594,7 +2595,8 @@
           body: '<div class="kjs-modal-form">' + field('Username', '<input class="kj-input" data-f="username" autocomplete="off" placeholder="staff number or name">', 'Use the staff ID to auto-link the employee record.') +
             field('Display name', '<input class="kj-input" data-f="display_name" autocomplete="off">') + field('E-mail', '<input class="kj-input" type="email" data-f="email" autocomplete="off">') +
             field('Password', '<input class="kj-input" type="password" data-f="password" autocomplete="new-password">', 'At least 8 characters.') +
-            field('Role', '<select class="kj-select" data-f="role">' + roles.map(function (r) { return '<option value="' + esc(r) + '"' + (r === 'operator' ? ' selected' : '') + '>' + esc(r) + '</option>'; }).join('') + '</select>') + '</div>',
+            (isTopAdmin() ? field('Role', '<select class="kj-select" data-f="role">' + roles.map(function (r) { return '<option value="' + esc(r) + '"' + (r === 'operator' ? ' selected' : '') + '>' + esc(r) + '</option>'; }).join('') + '</select>')
+              : field('Role', '<select class="kj-select" data-f="role" disabled><option value="user" selected>user</option></select>', 'New logins start as employee (staff app). Only an admin can change roles.')) + '</div>',
           foot: '<button type="button" class="kj-btn kj-btn-secondary" data-kj-close>Cancel</button>' + mh.btn('ok', 'Create user', 'user-plus', 'kj-btn-primary'),
           actions: { ok: function (c) {
             var v = function (k) { var el = c.body.querySelector('[data-f="' + k + '"]'); return el ? String(el.value || '').trim() : ''; };
