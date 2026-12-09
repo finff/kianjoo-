@@ -215,7 +215,8 @@
             '<input type="search" class="kj-input" placeholder="Name or staff ID" autocomplete="off" data-mv-q value="' + esc(S.q) + '" aria-label="Find a person">' +
             (S.q ? '<button type="button" class="kj-btn kj-btn-ghost kj-btn-icon kj-btn-sm" data-mv-act="clear-q" aria-label="Clear">' + ico('x') + '</button>' : '') +
           '</div><div class="mv-results" data-mv-results></div>' +
-          (p ? personCard(p, true) : '') + '</div>'
+          '<input type="file" accept="image/jpeg,image/png,image/webp" hidden data-mv-photo-file>' +
+          (p ? personCard(p, true) : '') + '<div data-mv-photo>' + photoBlock() + '</div></div>'
       : '<div class="mv-sec"><div class="mv-sec-title kj-row"><span>My movement</span><span class="kj-spacer"></span>' + resetLink() + '</div>' + (p ? personCard(p, false) : '<div class="kj-help">Your own detections on the factory cameras.</div>') + '</div>';
     box.innerHTML = search +
       '<div class="mv-sec"><label class="mv-sec-title" for="mv-date">Date</label>' +
@@ -258,8 +259,9 @@
   function paintReset() { var b = q('[data-mv-reset]'); if (b) b.hidden = isDefault(); }
   function summaryCard(p, sm) {
     if (!p && S.viewer) {
-      return '<div class="mv-summary is-empty">' + emptyBox({ lottie: 'face-scan', icon: 'scan-face', title: 'Pick a person',
-        text: 'Search by name or staff ID to replay where they went today.' }) + '</div>';
+      return '<div class="mv-summary is-empty"><div class="mv-drop' + (S.photo && S.photo.busy ? ' is-busy' : '') + '" data-mv-drop role="button" tabindex="0" aria-label="Find a person by photo: drop, paste or click to upload a face photo">' +
+        emptyBox({ lottie: 'face-scan', icon: 'scan-face', title: 'Drop a photo or click to upload',
+          text: 'Or paste one (Ctrl+V). The face is matched against employees and strangers, and the best match is picked. You can also search by name or staff ID above.' }) + '</div></div>';
     }
     if (S.pathBusy && !S.path) return '<div class="mv-summary"><span class="kj-skel kj-skel-title"></span><span class="kj-skel kj-skel-line"></span><span class="kj-skel kj-skel-line is-mid"></span><span class="kj-skel kj-skel-line is-short"></span></div>';
     var plan = S.plans && S.plans.find(function (x) { return x.id === sm.last_floorplan_id; });
@@ -312,15 +314,99 @@
       var box = q('[data-mv-results]'); if (box) { box.classList.add('is-open'); box.innerHTML = '<div class="kj-help mv-results-none">' + esc(e.message || 'Search failed') + '</div>'; }
     });
   }
+  /* ── find by photo (drop / paste / upload → SenseStudio 1:N, employees + strangers) ── */
+  function photoBlock() {
+    var ph = S.photo; if (!ph) return '';
+    var head = '<div class="mv-photo-head">' + (ph.preview ? '<img class="mv-photo-thumb" src="' + esc(ph.preview) + '" alt="Uploaded photo">' : '') +
+      '<span class="mv-photo-title">' + (ph.busy ? 'Searching employees and strangers…' : 'Photo search') + '</span><span class="kj-spacer"></span>' +
+      (ph.busy ? '' : '<button type="button" class="kj-btn kj-btn-ghost kj-btn-sm" data-mv-act="photo-again">' + ico('upload') + 'Another photo</button>' +
+        '<button type="button" class="kj-btn kj-btn-ghost kj-btn-icon kj-btn-sm" data-mv-act="photo-close" aria-label="Close photo search">' + ico('x') + '</button>') + '</div>';
+    if (ph.busy) return '<div class="mv-photo">' + head + '<span class="kj-skel kj-skel-line"></span><span class="kj-skel kj-skel-line is-mid"></span></div>';
+    if (ph.error) return '<div class="mv-photo">' + head + '<div class="kj-help mv-photo-err">' + esc(ph.error) + '</div></div>';
+    var list = ph.matches || [];
+    if (!list.length) return '<div class="mv-photo">' + head + '<div class="kj-help">' + esc(ph.note || 'No employee or stranger matched this face.') + '</div></div>';
+    var msg = ph.sel >= 0 ? (list.length > 1 ? 'Not the right person? Pick another match:' : '')
+      : 'No confident match. Closest faces:';
+    return '<div class="mv-photo">' + head + (msg ? '<div class="mv-results-label">' + esc(msg) + '</div>' : '') +
+      '<div class="kj-list">' + list.map(function (m, i) {
+        var kind = m.known ? ('Employee' + (m.staff_id ? ' · ' + m.staff_id : '')) : 'Stranger';
+        return '<button type="button" class="kj-list-item mv-result' + (i === ph.sel ? ' is-active' : '') + '" data-mv-photo-pick="' + i + '"' + (i === ph.sel ? ' aria-current="true"' : '') + '>' + avatar(m.photo, m.name) +
+          '<span class="kj-list-main"><span class="kj-list-title kj-truncate">' + esc(m.name || ('#' + m.person_id)) + '</span>' +
+          '<span class="kj-list-sub kj-truncate">' + esc(kind + (m.last_seen ? ' · last seen ' + String(m.last_seen).slice(0, 16) : '')) + '</span></span>' +
+          '<span class="mv-photo-score' + (m.confident ? ' is-hi' : '') + '" title="Match confidence">' + Math.round(N(m.score)) + '%</span></button>';
+      }).join('') + '</div></div>';
+  }
+  function paintPhoto() {
+    var b = q('[data-mv-photo]'); if (b) b.innerHTML = photoBlock();
+    var d = q('[data-mv-drop]'); if (d) d.classList.toggle('is-busy', !!(S.photo && S.photo.busy));
+  }
+  function shrinkImage(file) {   // ≤ 1280 px JPEG: smaller upload, same face; falls back to the original file
+    return new Promise(function (res) {
+      var url = URL.createObjectURL(file), img = new Image();
+      img.onload = function () {
+        var k = Math.min(1, 1280 / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+        var cv = document.createElement('canvas'); cv.width = Math.round(img.naturalWidth * k); cv.height = Math.round(img.naturalHeight * k);
+        try { cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height); } catch (e) { URL.revokeObjectURL(url); res(file); return; }
+        URL.revokeObjectURL(url);
+        if (!cv.toBlob) { res(file); return; }
+        cv.toBlob(function (b) { res(b || file); }, 'image/jpeg', 0.9);
+      };
+      img.onerror = function () { URL.revokeObjectURL(url); res(file); };
+      img.src = url;
+    });
+  }
+  function photoSearch(file) {
+    if (!S || !S.viewer || !file) return;
+    if (!/^image\/(jpeg|png|webp)$/i.test(file.type || '')) { toast('Use a JPG, PNG or WEBP photo', 'warning'); return; }
+    if (S.photo && S.photo.preview) URL.revokeObjectURL(S.photo.preview);
+    var seq = (S.photoSeq = (S.photoSeq || 0) + 1);
+    S.photo = { busy: true, preview: URL.createObjectURL(file), matches: null, sel: -1 };
+    paintPhoto();
+    shrinkImage(file).then(function (blob) {
+      var fd = new FormData(); fd.append('file', blob, 'face.jpg');
+      return post('/movement/photo-search', fd);
+    }).then(function (d) {
+      if (!S || seq !== S.photoSeq) return;
+      S.photo.busy = false; S.photo.matches = d.matches || []; S.photo.note = d.note || '';
+      if (S.photo.matches.length && S.photo.matches[0].confident) pickPhotoMatch(0);
+      else paintPhoto();
+    }).catch(function (e) {
+      if (!S || seq !== S.photoSeq) return;
+      S.photo.busy = false; S.photo.error = e.message || 'Photo search failed';
+      paintPhoto();
+    });
+  }
+  /** Select a photo match like a picker hit; replays the day they were last seen (as Strangers › Show on floor plan does). */
+  function pickPhotoMatch(i) {
+    var m = S.photo && (S.photo.matches || [])[i]; if (!m) return;
+    S.photo.sel = i;
+    var day = m.last_seen ? String(m.last_seen).slice(0, 10) : '';
+    if (/^\d{4}-\d{2}-\d{2}$/.test(day) && day !== S.date) { S.date = day; S.from = 0; S.to = 1439; S.cursor = null; }
+    pickPerson({ person_id: m.person_id, name: m.name, staff_id: m.staff_id, department: m.department, photo: m.photo, known: m.known }, true);
+  }
+  function closePhoto() {
+    if (S.photo && S.photo.preview) URL.revokeObjectURL(S.photo.preview);
+    S.photo = null; S.photoSeq = (S.photoSeq || 0) + 1;
+  }
+  function openPhotoPicker() { var fi = q('[data-mv-photo-file]'); if (fi) { fi.value = ''; fi.click(); } }
+  function onPaste(ev) {
+    if (!S || !S.viewer || !S.el || !document.contains(S.el) || !ev.clipboardData) return;
+    var items = ev.clipboardData.items || [], f = null;
+    for (var i = 0; i < items.length && !f; i++) if (items[i].kind === 'file' && /^image\//.test(items[i].type)) f = items[i].getAsFile();
+    if (!f) return;
+    ev.preventDefault();
+    photoSearch(f);
+  }
   /** Deselect the person (viewer tier); `all` also resets date → today, time → all day. Keeps the floor plan. */
   function clearPerson(all) {
     stopPlay(); S.active = -1; S.cursor = null;
-    if (S.viewer) { S.person = null; S.q = ''; S.results = null; S.pathSeq++; S.pathBusy = false; S.pathErr = ''; }
+    if (S.viewer) { closePhoto(); S.person = null; S.q = ''; S.results = null; S.pathSeq++; S.pathBusy = false; S.pathErr = ''; }
     if (all) { S.date = todayStr(); S.from = 0; S.to = 1439; clearTimeout(S.rT); }
     renderSide();
     loadPath();
   }
-  function pickPerson(p) {
+  function pickPerson(p, fromPhoto) {
+    if (!fromPhoto) closePhoto();
     S.person = p; S.q = ''; S.results = null;
     stopPlay(); S.active = -1;
     renderSide();
@@ -939,6 +1025,9 @@
       if (isPlan || i === S.active) { activate(i, { scroll: false }); openStop(i); } else activate(i);
       return;
     }
+    var pp = t.closest('[data-mv-photo-pick]');
+    if (pp) { pickPhotoMatch(N(pp.getAttribute('data-mv-photo-pick'))); return; }
+    if (t.closest('[data-mv-drop]')) { if (!(S.photo && S.photo.busy)) openPhotoPicker(); return; }
     var pick = t.closest('[data-mv-pick]');
     if (pick) { var p = (S.results || [])[N(pick.getAttribute('data-mv-pick'))]; if (p) pickPerson(p); return; }
     var unp = t.closest('[data-mv-unplaced]');
@@ -977,6 +1066,8 @@
       case 'restart': stopPlay(); S.active = -1; S.cursor = null; paintTrail(); paintPins(); paintTimeline(); return;
       case 'clear-person': clearPerson(false); var qi = q('[data-mv-q]'); if (qi) qi.focus(); return;
       case 'reset-filters': clearPerson(true); return;
+      case 'photo-again': openPhotoPicker(); return;
+      case 'photo-close': closePhoto(); paintPhoto(); return;
       case 'clear-q': S.q = ''; S.results = null; renderSide(); var inp = q('[data-mv-q]'); if (inp) inp.focus(); return;
       case 'range': {
         var k = a.getAttribute('data-mv-range-key'), now = new Date(), nm = now.getHours() * 60 + now.getMinutes();
@@ -1023,6 +1114,7 @@
     if (t.matches('[data-mv-edit]')) { setEdit(t.checked); return; }
     if (t.matches('[data-mv-heat-toggle]')) { setHeat(t.checked); return; }
     if (t.matches('[data-mv-file="new"]')) { upload(t.files && t.files[0]); return; }
+    if (t.matches('[data-mv-photo-file]')) { photoSearch(t.files && t.files[0]); return; }
   }
   function onFocusIn(ev) {
     var t = ev.target;
@@ -1031,6 +1123,7 @@
   function onKey(ev) {
     var t = ev.target; if (!S || !(t instanceof Element)) return;
     if (t.matches('[data-mv-q]') && ev.key === 'Enter' && S.results && S.results.length) { ev.preventDefault(); pickPerson(S.results[0]); return; }
+    if (t.matches('[data-mv-drop]') && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); openPhotoPicker(); return; }
     if (t.matches('[data-mv-q]') && ev.key === 'Escape') { S.results = null; renderResults(null); return; }
     if (t.matches('[data-mv-track]') && (ev.key === 'ArrowRight' || ev.key === 'ArrowLeft')) { ev.preventDefault(); stopPlay(); activate((S.active < 0 ? 0 : S.active) + (ev.key === 'ArrowRight' ? 1 : -1), { scroll: false }); return; }
     if (t.matches('tr[data-mv-stop], tr[data-mv-unplaced]') && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); t.click(); }
@@ -1054,9 +1147,18 @@
     ev.dataTransfer.effectAllowed = 'copy';
     var cv = q('[data-mv-canvas]'); if (cv) cv.classList.add('is-drop');
   }
-  function onDragOver(ev) { if (S && S.edit && ev.target instanceof Element && ev.target.closest('[data-mv-canvas]')) { ev.preventDefault(); if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'copy'; } }
+  function isFileDrag(ev) { var ty = ev.dataTransfer && ev.dataTransfer.types; return !!ty && Array.prototype.indexOf.call(ty, 'Files') >= 0; }
+  function onDragOver(ev) {
+    var dz = S && S.viewer && ev.target instanceof Element && ev.target.closest('[data-mv-drop]');
+    if (dz && isFileDrag(ev)) { ev.preventDefault(); ev.dataTransfer.dropEffect = 'copy'; dz.classList.add('is-over'); return; }
+    var o = S && q('.mv-drop.is-over'); if (o) o.classList.remove('is-over');
+    dragOverCanvas(ev);
+  }
+  function dragOverCanvas(ev) { if (S && S.edit && ev.target instanceof Element && ev.target.closest('[data-mv-canvas]')) { ev.preventDefault(); if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'copy'; } }
   function onDrop(ev) {
     var cv = q('[data-mv-canvas]'); if (cv) cv.classList.remove('is-drop');
+    var dz = S && S.viewer && ev.target instanceof Element && ev.target.closest('[data-mv-drop]');
+    if (dz && isFileDrag(ev)) { ev.preventDefault(); dz.classList.remove('is-over'); var fs = ev.dataTransfer.files; if (fs && fs[0]) photoSearch(fs[0]); return; }
     if (!S || !S.edit || !(ev.target instanceof Element) || !ev.target.closest('[data-mv-canvas]')) return;
     var v = ev.dataTransfer && ev.dataTransfer.getData('text/plain');
     if (!v || v.indexOf('kj-cam:') !== 0) return;
@@ -1064,6 +1166,7 @@
     placeCamera(v.slice(7), pctFromEvent(ev));
   }
   function onDragEnd() { var cv = q('[data-mv-canvas]'); if (cv) cv.classList.remove('is-drop'); }
+  function onDragLeave(ev) { var dz = ev.target instanceof Element && ev.target.closest('[data-mv-drop]'); if (dz && !(ev.relatedTarget instanceof Element && dz.contains(ev.relatedTarget))) dz.classList.remove('is-over'); }
   function onDocClick(ev) {
     if (!S) return;
     var box = q('[data-mv-results]');
@@ -1478,7 +1581,7 @@
 
   /* ── mount / unmount ───────────────────────────────────────────────────── */
   var LISTEN = [['click', onClick], ['input', onInput], ['change', onChange], ['focusin', onFocusIn], ['keydown', onKey],
-    ['pointerdown', onPointerDown], ['dragstart', onDragStart], ['dragover', onDragOver], ['drop', onDrop], ['dragend', onDragEnd]];
+    ['pointerdown', onPointerDown], ['dragstart', onDragStart], ['dragover', onDragOver], ['drop', onDrop], ['dragend', onDragEnd], ['dragleave', onDragLeave]];
   function mountPlayback(el, app) {
     ensureCss(); registerModals();
     if (S) unmountPlayback();
@@ -1486,6 +1589,7 @@
     renderShell();
     LISTEN.forEach(function (l) { el.addEventListener(l[0], l[1]); });
     document.addEventListener('click', onDocClick);
+    document.addEventListener('paste', onPaste);
     window.addEventListener('resize', onResize);
     renderSide(); paintAll();
     var pend = PENDING; PENDING = null;
@@ -1500,7 +1604,9 @@
     clearInterval(S.heatT); clearTimeout(S.qT); clearTimeout(S.rT);
     LISTEN.forEach(function (l) { S.el.removeEventListener(l[0], l[1]); });
     document.removeEventListener('click', onDocClick);
+    document.removeEventListener('paste', onPaste);
     window.removeEventListener('resize', onResize);
+    closePhoto();
     S = null;
   }
 

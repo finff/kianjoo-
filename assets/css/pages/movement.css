@@ -59,6 +59,20 @@
 .mv-reset[hidden] { display: none; }
 .mv-reset .kj-ico { width: 14px; height: 14px; }
 
+/* find by photo: drop zone + matches */
+.mv-drop { border: 2px dashed var(--kj-border); border-radius: var(--kj-r-md); cursor: pointer; transition: border-color var(--kj-dur-fast), background var(--kj-dur-fast); }
+.mv-drop:hover, .mv-drop.is-over { border-color: var(--kj-primary); background: var(--kj-primary-soft); }
+.mv-drop:focus-visible { outline: 2px solid var(--kj-primary); outline-offset: 2px; }
+.mv-drop.is-busy { opacity: .6; cursor: progress; }
+.mv-photo { display: flex; flex-direction: column; gap: var(--kj-s-2); margin-top: var(--kj-s-2); border: 1px solid var(--kj-border); border-radius: var(--kj-r-md); padding: var(--kj-s-2); background: var(--kj-surface); }
+.mv-photo-head { display: flex; align-items: center; gap: var(--kj-s-2); min-width: 0; }
+.mv-photo-thumb { width: 36px; height: 36px; border-radius: var(--kj-r-sm); object-fit: cover; flex: none; }
+.mv-photo-title { font-size: var(--kj-fs-sm); font-weight: var(--kj-fw-semi); }
+.mv-photo-err { color: var(--kj-danger); }
+.mv-photo .mv-result.is-active { background: var(--kj-primary-soft); }
+.mv-photo-score { flex: none; font-size: var(--kj-fs-xs); font-weight: var(--kj-fw-bold); padding: 2px 8px; border-radius: var(--kj-r-full); background: var(--kj-bg-subtle); color: var(--kj-text-2); }
+.mv-photo-score.is-hi { background: var(--kj-success-soft); color: var(--kj-success); }
+
 /* date + range */
 .mv-date { position: relative; display: flex; align-items: center; }
 .mv-date > .kj-ico { position: absolute; left: 10px; color: var(--kj-text-3); pointer-events: none; }

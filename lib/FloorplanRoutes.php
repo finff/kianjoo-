@@ -22,6 +22,8 @@
  *   GET  /movement/path?person_id=&date=&from=&to=&gap=&floorplan_id=                 [supervisor+ + view: anyone; staff: own only]
  *   GET  /movement/occupancy?minutes=&floorplan_id=                                   [supervisor+ + view]
  *   GET  /movement/people?q=&limit=               person picker                       [supervisor+ + view]
+ *   POST /movement/photo-search                   multipart "file" face photo → ranked employees + strangers
+ *                                                 (SenseStudio 1:N, Target + Passer; image not kept) [supervisor+ + view]
  *   GET  /movement/thumb/{event_id}               small WebP snapshot                 [supervisor+ + view; staff: own events]
  *
  * Hidden objects answer 404 (staff asking for someone else's path / thumb).
@@ -36,7 +38,7 @@ if (!defined('APP_ROOT')) {
 }
 
 $fpFirst = $seg[0] ?? '';
-$fpMove  = ['path', 'occupancy', 'people', 'thumb', 'camera'];
+$fpMove  = ['path', 'occupancy', 'people', 'thumb', 'camera', 'photo-search'];
 if (!($fpFirst === 'floorplans' || ($fpFirst === 'movement' && in_array($seg[1] ?? '', $fpMove, true)))) {
     return;   // not ours
 }
@@ -98,6 +100,28 @@ try {
     // ── /movement/* ─────────────────────────────────────────
     if ($fpFirst === 'movement') {
         $sub = (string) $seg[1];
+        if ($sub === 'photo-search') {
+            AiGuard::demand($fpP, 'supervisor', 'view');
+            if ($method !== 'POST') {
+                Response::error('POST a multipart form with field "file".', 405);
+            }
+            $file = $_FILES['file'] ?? null;
+            if (!is_array($file) || ($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK || !is_uploaded_file((string) $file['tmp_name'])) {
+                Response::error('Upload a face photo as multipart field "file".', 422);
+            }
+            if ((int) $file['size'] > 6 * 1024 * 1024) {
+                Response::error('Max image size 6 MB.', 413);
+            }
+            $info = @getimagesize((string) $file['tmp_name']);
+            if (!$info || !in_array($info['mime'] ?? '', ['image/jpeg', 'image/png', 'image/webp'], true)) {
+                Response::error('Only JPG, PNG or WEBP images can be searched.', 422);
+            }
+            $res = $fp->photoSearch((string) $file['tmp_name']);
+            if (empty($res['ok'])) {
+                Response::json(['ok' => false, 'error' => $res['error'] ?? 'Search failed', 'matches' => []], 502);
+            }
+            Response::ok(['matches' => $res['matches'], 'note' => $res['note'] ?? null]);
+        }
         if ($method !== 'GET') {
             Response::error('Use GET.', 405);
         }

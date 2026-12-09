@@ -630,6 +630,100 @@ final class Floorplans
         return $out;
     }
 
+    /**
+     * Find a person by face photo (Movement › Floor plan drop zone): a 1:N
+     * search of the uploaded image against SenseStudio's enrolled library
+     * ('Target') AND its stranger library ('Passer') — the same existing,
+     * lockout-guarded SenseApi::searchFaceByImage call that Movement ›
+     * Strangers "Find by photo" uses (one cached login; a failed login is held
+     * for 10 min and never retried, so this cannot lock the account). A
+     * Passer id is exactly the person_id our detections carry, so a hit can be
+     * replayed directly. The image is only read from PHP's upload temp file
+     * (deleted at request end) — nothing is stored.
+     *
+     * @return array{ok:bool, error?:string, matches:array, note?:?string}
+     */
+    public function photoSearch(string $file): array
+    {
+        $sa = (array) ($this->config['sense_api'] ?? []);
+        if (empty($sa['base']) || empty($sa['account']) || empty($sa['password'])) {
+            return ['ok' => false, 'error' => 'Face search needs SenseStudio (Settings › Cameras & RTSP).', 'matches' => []];
+        }
+        require_once __DIR__ . '/SenseApi.php';
+        require_once __DIR__ . '/Strangers.php';
+        $api  = new SenseApi($sa, dirname(__DIR__) . '/storage');
+        $hits = [];
+        $errs = [];
+        foreach (['Target', 'Passer'] as $type) {
+            if ($api->loginBlocked()) {
+                break;
+            }
+            try {
+                $r = $api->searchFaceByImage($file, $type, 5, 0.3);
+            } catch (Throwable $e) {
+                $errs[] = $e->getMessage();
+                continue;
+            }
+            if (empty($r['ok'])) {
+                $errs[] = (string) ($r['error'] ?? $r['msg'] ?? 'no answer');
+                continue;
+            }
+            foreach ((array) ($r['data'] ?? []) as $m) {
+                $raw = is_array($m) ? trim((string) ($m['personID'] ?? $m['personId'] ?? '')) : '';
+                if ($raw === '' || !preg_match('/^[A-Za-z0-9_.:-]{1,64}$/', $raw)) {
+                    continue;
+                }
+                $score = (float) ($m['score'] ?? 0);
+                $pct   = $score <= 1 ? $score * 100 : $score;
+                $id    = $this->canonical($raw);
+                if ($id === $raw) {   // a stranger id merged into another stranger (Strangers "merge with…")
+                    $st = $this->pdo->prepare('SELECT canonical_id FROM stranger_aliases WHERE alias_id = :a LIMIT 1');
+                    try {
+                        $st->execute(['a' => $raw]);
+                        $c  = (string) ($st->fetchColumn() ?: '');
+                        $id = $c !== '' ? $this->canonical($c) : $id;
+                    } catch (Throwable $e) {
+                        // stranger tables not migrated
+                    }
+                }
+                if (!isset($hits[$id]) || $pct > $hits[$id]['score']) {
+                    $hits[$id] = ['id' => $id, 'score' => $pct];
+                }
+            }
+        }
+        if (!$hits && $errs) {
+            $why = $api->loginBlocked() ? 'SenseStudio sign-in is failing (held for 10 min to avoid an account lock)' : $errs[0];
+            return ['ok' => false, 'error' => 'Face search failed — ' . $why, 'matches' => []];
+        }
+        usort($hits, static fn ($a, $b) => $b['score'] <=> $a['score']);
+        $store = new EventStore($this->pdo, $this->config);
+        $since = date('Y-m-d H:i:s', time() - 31 * 86400);
+        $out   = [];
+        foreach (array_slice($hits, 0, 4) as $h) {
+            $p   = $this->person($h['id']);
+            $ids = $this->idsFor($h['id']);
+            $in  = implode(',', array_fill(0, count($ids), '?'));
+            $last = null;
+            $face = null;
+            try {
+                $st = $this->pdo->prepare("SELECT received_at, trigger_img_url FROM events WHERE person_id IN ({$in}) AND received_at >= ? ORDER BY received_at DESC LIMIT 1");
+                $st->execute(array_merge($ids, [$since]));
+                if ($ev = $st->fetch()) {
+                    $last = (string) $ev['received_at'];
+                    $face = $store->fullUrl(((string) ($ev['trigger_img_url'] ?? '')) ?: null);
+                }
+            } catch (Throwable $e) {
+                // keep the hit without its last sighting
+            }
+            if (!$p['known'] && !$p['photo'] && $face) {
+                $p['photo'] = $face;
+            }
+            $out[] = $p + ['score' => round($h['score'], 1), 'confident' => $h['score'] >= 75, 'last_seen' => $last];
+        }
+        return ['ok' => true, 'matches' => $out,
+                'note' => $out ? null : 'No employee or stranger matched this face.'];
+    }
+
     // ── Movement path ───────────────────────────────────────
 
     /**
