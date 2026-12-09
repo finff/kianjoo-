@@ -24,6 +24,8 @@
  */
 (function () {
   'use strict';
+  /** Camera → its location name (Plant 1 Gate, Oven …), else the camera id. */
+  function camLbl(c) { return c ? ((window.KJPages && window.KJPages.camLabel) ? window.KJPages.camLabel(c) : String(c)) : ''; }
 
   /* ── constants ─────────────────────────────────────────── */
   var STATUSES = ['new', 'ack', 'in_progress', 'resolved', 'closed'];
@@ -778,7 +780,7 @@
       var sig = keys.join('|');
       if (sel.getAttribute('data-sig') === sig) return;
       sel.setAttribute('data-sig', sig);
-      sel.innerHTML = '<option value="">Camera</option>' + keys.map(function (c) { return '<option value="' + esc(c) + '">' + esc(c) + '</option>'; }).join('');
+      sel.innerHTML = '<option value="">Camera</option>' + keys.map(function (c) { return '<option value="' + esc(c) + '">' + esc(camLbl(c) !== c ? camLbl(c) + ' (' + c + ')' : c) + '</option>'; }).join('');
       sel.value = this._filters.camera;
     },
     /** "All clear" banner — only when the merged open count (tickets + incidents) is exactly 0. */
@@ -968,7 +970,7 @@
     cardHtml: function (t, worker) {
       var ex = this._enrich[t.id] || {};
       var canDrag = worker && (TRANSITIONS[t.status] || []).length > 0;
-      var where = [t.camera, t.location].filter(Boolean).join(' · ') || CATS[t.category] || '';
+      var where = [camLbl(t.camera), t.location].filter(Boolean).join(' · ') || CATS[t.category] || '';
       return '<article class="kj-tk-card is-p-' + esc(t.priority) + (canDrag ? ' is-draggable' : '') + '" data-tk-card="' + t.id + '" data-kj-modal="' + esc(spec('ticket', t.id)) + '"' +
           (canDrag ? ' draggable="true"' : '') + ' aria-label="' + esc(t.ticket_no + ' ' + t.title) + '">' +
         '<div class="kj-tk-card-top"><span class="kj-tk-no">' + esc(t.ticket_no || ('#' + t.id)) + '</span>' +
@@ -1267,7 +1269,7 @@
       var media = img
         ? '<div class="kj-tk-proof" data-kj-modal="' + esc(spec('image', img.url)) + '" data-kj-seed=\'' + esc(JSON.stringify({ label: t.ticket_no + ' proof' })) + '\'>' +
             '<img src="' + esc(img.url) + '" alt="Detection proof" loading="lazy">' +
-            (t.camera ? '<span class="kj-tk-proof-tag is-tl">' + esc(t.camera + (t.location ? ' · ' + t.location : '')) + '</span>' : '') +
+            (t.camera ? '<span class="kj-tk-proof-tag is-tl">' + esc(camLbl(t.camera) + (t.location ? ' · ' + t.location : '')) + '</span>' : '') +
             '<span class="kj-tk-proof-tag is-tr">' + esc(fmtHM(t.event_last_at || img.created_at)) + '</span>' +
             (tag ? '<span class="kj-tk-proof-tag is-bl is-warn">' + ico('hard-hat') + esc(tag) + '</span>' : '') +
             '<span class="kj-tk-proof-zoom">' + ico('maximize-2') + '</span></div>'
@@ -1284,7 +1286,7 @@
         media + more +
         '<div class="kj-tk-evrow"><div><div class="kj-section-title">' + ico('git-commit-vertical') + ' Event timeline</div>' + tl + '</div>' +
           H.kv([
-            ['Camera', t.camera ? H.link('camera', t.camera, t.camera) : '—', true],
+            ['Camera', t.camera ? H.link('camera', t.camera, camLbl(t.camera) !== t.camera ? camLbl(t.camera) + ' (' + t.camera + ')' : t.camera) : '—', true],
             ['Duration', fmtDur(t.event_duration_s)],
             ['Detections', t.detection_count != null ? String(t.detection_count) : '—'],
             meta.event_uuid ? ['Event', H.link('event', meta.event_uuid, 'Open detection'), true] : null,
@@ -1599,7 +1601,7 @@
       title: n.title, kicker: 'Incident ticket ' + (n.ticket || '') + (count > 1 ? ' · ×' + count : ''), icon: 'ticket', tone: n.sev === 'critical' || n.sev === 'high' ? 'danger' : 'warn',
       body: '<div class="kj-grid-2">' + H.media(n.image || n.imageBk, n.title) + '<div class="kj-card">' + H.kv([
           ['Ticket', n.ticket || '—'], ['Status', status],
-          ['Camera', n.camera ? H.link('camera', n.camera, n.camera) : '—', true],
+          ['Camera', n.camera ? H.link('camera', n.camera, camLbl(n.camera) !== n.camera ? camLbl(n.camera) + ' (' + n.camera + ')' : n.camera) : '—', true],
           ['Zone', n.zone || n.location || '—'], ['Detected', first ? fmtStamp(first) : H.fmtTime(n.ts)],
           count > 1 ? ['Last seen', fmtStamp(last) + ' · ' + fmtDur(grp.duration_s)] : null,
           ['Person', n.personId ? H.link('person', n.personId, n.person || ('#' + n.personId)) : (n.person || '—'), true],
@@ -1727,7 +1729,7 @@
       return '<button type="button" class="kjr-li' + (on ? ' is-on' : '') + '" role="option" aria-selected="' + on + '" data-rv-sel="' + x.id + '">' +
         (x.image ? '<img class="kjr-li-thumb" src="' + esc(x.image) + '" alt="" loading="lazy">' : '<span class="kjr-li-thumb is-none">' + ico('image-off') + '</span>') +
         '<span class="kjr-li-main"><span class="kjr-li-title">' + esc(x.title || 'Detection') + '</span>' +
-          '<span class="kjr-li-sub">' + esc([x.camera, x.location, ago(x.last_seen_at || x.created_at)].filter(Boolean).join(' · ')) + '</span></span>' +
+          '<span class="kjr-li-sub">' + esc([camLbl(x.camera), x.location, ago(x.last_seen_at || x.created_at)].filter(Boolean).join(' · ')) + '</span></span>' +
         '<span class="kj-chip kjr-conf is-' + this.tone(x) + '">' + esc(this.pct(x.confidence)) + '</span></button>';
     },
     tone: function (x) { var c = Number(x.confidence) || 0; return c >= 0.5 ? 'warn' : c >= 0.35 ? 'orange' : 'danger'; },
@@ -1774,7 +1776,7 @@
         this.items.map(function (x) {
           var v = V[x.status] || [humanize(x.status), ''];
           return '<tr><td>' + (x.image ? '<button type="button" class="kjt-thumb" data-kj-modal="' + esc(spec('image', x.image)) + '"><img src="' + esc(x.image) + '" alt="" loading="lazy"></button>' : '<span class="kjt-thumb is-none">' + ico('image-off') + '</span>') + '</td>' +
-            '<td><span class="kjt-title">' + esc(x.title || 'Detection') + '</span><span class="kjt-sub">' + esc([x.camera, x.location].filter(Boolean).join(' · ')) + (x.human_note ? ' · “' + esc(x.human_note) + '”' : '') + '</span></td>' +
+            '<td><span class="kjt-title">' + esc(x.title || 'Detection') + '</span><span class="kjt-sub">' + esc([camLbl(x.camera), x.location].filter(Boolean).join(' · ')) + (x.human_note ? ' · “' + esc(x.human_note) + '”' : '') + '</span></td>' +
             '<td>' + esc(x.confidence == null ? '—' : Math.round(x.confidence * 100) + '%') + '</td>' +
             '<td>' + chip(v[0], v[1]) + '</td><td>' + esc(x.human_user || '—') + '</td>' +
             '<td><time title="' + esc(fullStamp(x.human_at)) + '">' + esc(ago(x.human_at)) + '</time></td>' +

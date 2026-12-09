@@ -36,6 +36,14 @@ final class NotifyMail
 
     // ── plumbing ─────────────────────────────────────────────
 
+    /** "Plant 1 Gate (CAM01)" — the camera's location name (Settings camera points) when one is set. */
+    private static function camLabel(string $cam): string
+    {
+        $k   = strtolower((string) preg_replace('/[^a-z0-9]+/i', '', $cam));
+        $loc = (string) ((self::$cfg['poc']['cam_locations'] ?? [])[$k] ?? '');
+        return $loc !== '' && strcasecmp($loc, $cam) !== 0 ? $loc . ' (' . $cam . ')' : $cam;
+    }
+
     public static function configure(?array $config): void
     {
         self::$cfg = $config;
@@ -297,7 +305,7 @@ final class NotifyMail
                 ['Priority', strtoupper((string) $t['priority']), $pc],
                 ['Status', $st],
                 ['Category', str_replace('_', ' ', (string) ($t['category'] ?? 'general'))],
-                $worker && !empty($t['camera']) ? ['Camera', (string) $t['camera']] : null,
+                $worker && !empty($t['camera']) ? ['Camera', self::camLabel((string) $t['camera'])] : null,
                 ['Location', (string) ($t['location'] ?: '—')],
                 ['Response due', (string) ($t['response_due_at'] ?: '—'), !empty($t['response_breached']) ? EmailTemplate::COLORS['critical'] : '#1A2033'],
                 ['Resolution due', (string) ($t['resolution_due_at'] ?: '—'), !empty($t['resolution_breached']) ? EmailTemplate::COLORS['critical'] : '#1A2033'],
