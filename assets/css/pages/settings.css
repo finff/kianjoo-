@@ -314,3 +314,8 @@
 /* Network access (Settings → Network access) */
 .kjs-ipa-list { margin: 0; padding-left: 18px; display: grid; gap: 6px; font-size: var(--kj-fs-sm); color: var(--kj-text-2); }
 .kjs-ipa-list code { font-size: 12px; }
+
+/* Long status chips (e.g. daily report SMTP error) wrap inside the card instead of overflowing */
+.kjs-row-text { min-width: 0; }
+.kjs-chip-wrap { max-width: 100%; }
+.kjs-chip-wrap .kj-chip { white-space: normal; height: auto; max-width: 100%; line-height: 1.4; padding-top: 4px; padding-bottom: 4px; overflow-wrap: anywhere; word-break: break-word; }

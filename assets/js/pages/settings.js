@@ -2222,10 +2222,11 @@
     var y = new Date(Date.now() - 86400000), p2 = function (n) { return (n < 10 ? '0' : '') + n; };
     var yd = y.getFullYear() + '-' + p2(y.getMonth() + 1) + '-' + p2(y.getDate());
     var link = function (k, l) { return '<a class="kj-btn kj-btn-ghost kj-btn-sm" target="_blank" rel="noopener" href="' + esc(base + '/report/daily/pdf?kind=' + k + '&date=' + yd + (tok ? '&token=' + encodeURIComponent(tok) : '')) + '">' + ico('file-text') + '<span>' + l + '</span></a>'; };
-    var last = ds.date ? (ds.ok ? chip('Last sent: ' + ds.date + ' report at ' + String(ds.sent_at || '').replace('T', ' ').slice(0, 16), 'success') : chip('Last attempt failed (' + ds.date + '): ' + String(ds.error || '').slice(0, 80), 'danger')) : chip('Not sent yet', '');
+    var last = ds.date ? (ds.ok ? chip('Last sent: ' + ds.date + ' report at ' + String(ds.sent_at || '').replace('T', ' ').slice(0, 16), 'success') : chip('Last attempt failed (' + ds.date + '): ' + String(ds.error || '').slice(0, 160), 'danger')) : chip('Not sent yet', '');
+    last = '<div class="kjs-chip-wrap"' + attr('title', ds.error || '') + '>' + last + '</div>';
     return '<div class="kjs-rows" style="margin-top:12px">' +
-      row('file-stack', 'Daily report — previous day, 4 PDFs',
-        'Every day at ' + p2(h) + ':00: attendance, alerts, tickets and server health for the previous day as PDF attachments, with a summary in the e-mail, to the recipients above.',
+      row('file-stack', 'Daily report — previous day, 4 PDFs + attendance CSV',
+        'Every day at ' + p2(h) + ':00: attendance, alerts, tickets and server health for the previous day as PDF attachments plus the attendance sheet (CSV), with a summary in the e-mail, to the recipients above.',
         sw('dr-on', on, null, 'Daily report'), last) +
       '</div><div class="kjs-btns">' +
         '<select class="kj-select" data-kjs-local="dr-hour" aria-label="Daily report hour" style="width:auto">' + [6, 7, 8, 9, 10].map(function (x) { return '<option value="' + x + '"' + (x === +h ? ' selected' : '') + '>' + p2(x) + ':00</option>'; }).join('') + '</select>' +
