@@ -304,12 +304,24 @@
     var prof = (st.people && st.people.profiles) || {};
     return Object.prototype.hasOwnProperty.call(prof, e.personId);
   }
+  /**
+   * Every id a camera's detections can be stored under: live stream label (hcpkjcam6), serial,
+   * device id / name (CAM06) and the CAMnn form of the stream's trailing number.
+   */
+  function camKeys(c, stream) {
+    var out = [];
+    [stream, c && c.stream, c && c.serial, c && c.did, c && c.id, c && c.name, c && c.fleetName].forEach(function (x) { x = up(x); if (x && out.indexOf(x) < 0) out.push(x); });
+    var m = /(\d+)$/.exec(String(stream || (c && c.stream) || ''));
+    if (m) { var k = 'CAM' + (m[1].length < 2 ? '0' : '') + m[1]; if (out.indexOf(k) < 0) out.push(k); }
+    return out;
+  }
   function camModel(a, c) {
     var st = (a && a.state) || {};
     var stream = c.stream || '';
     var key = stream || low(c.id);
     var u = up(stream || c.id);
-    var evs = (st.events || []).filter(function (e) { return up(e.camera) === u || (c.serial && up(e.camera) === up(c.serial)); });
+    var ks = camKeys(c, stream || c.id);
+    var evs = (st.events || []).filter(function (e) { return ks.indexOf(up(e.camera)) >= 0; });
     var locs = (st.appCfg && st.appCfg.cam_locations) || {};
     var zone = locs[low(stream)] || locs[stream] || (c.zone && c.zone !== '—' ? c.zone : '') || 'Unassigned';
     var devName = c.name || u;
@@ -320,7 +332,8 @@
     try { vsrc = (stream && online) ? a.videoSrc(stream) : ''; } catch (e) { vsrc = ''; }
     try { still = !vsrc && !!stream && online && a.hasStill(stream); } catch (e) { still = false; }
     var byCam = st.byCam || {};
-    var count = byCam[u] != null ? N(byCam[u]) : evs.length;
+    var bk = ks.filter(function (k) { return byCam[k] != null; })[0];
+    var count = bk ? N(byCam[bk]) : evs.length;
     var last = evs.reduce(function (m, e) { var t = tsOf(e.ts); return t > m ? t : m; }, 0);
     var nob = false;
     try { nob = online && !!stream && a.notOnBridge(stream); } catch (e) { nob = false; }
@@ -1072,7 +1085,7 @@
         var supervisor = ['admin', 'superadmin', 'manager', 'supervisor'].indexOf(window.KJPages ? window.KJPages.role() : '') >= 0 || !(window.TMNS && window.TMNS.user);
         return Promise.all([
           // Detections are stored under the camera serial (cam06), live video under its stream label (hcpkjcam6).
-          h.soft(h.api('/events/latest/' + enc(low((c && c.serial) || stream)))),
+          h.soft(h.api('/events/latest/' + enc(low(camKeys(c, stream).filter(function (k) { return /^CAM\d+$/.test(k); })[0] || (c && c.serial) || stream)))),
           supervisor ? h.soft(h.api('/movement/camera/' + enc(low(stream)), { limit: 8 })) : Promise.resolve(null),
           canMonitors() ? h.soft(h.api('/monitors')) : Promise.resolve(null)
         ]).then(function (r) {
@@ -1091,7 +1104,7 @@
         var a = app(), st = (a && a.state) || {};
         var c = d.c, key = up(d.stream);
         var m = camModel(a || { state: {} , videoSrc: function () { return ''; }, hasStill: function () { return false; }, notOnBridge: function () { return false; } }, c);
-        var keys = [key, up(c.serial), up(c.did)].filter(Boolean);
+        var keys = camKeys(c, d.stream);
         var evs = (st.events || []).filter(function (e) { return keys.indexOf(up(e.camera)) >= 0; }).map(h.normEvent)
           .sort(function (x, y) { return tsOf(y.ts) - tsOf(x.ts); });
         var still = (d.latest && (d.latest.imageBk || d.latest.image)) || c.img || null;

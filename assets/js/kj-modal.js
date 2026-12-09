@@ -635,12 +635,14 @@
     },
     render: function (ctx, d) {
       var c = d.c, key = String(d.stream).toUpperCase();
-      var keys = [key, String(c.serial || '').toUpperCase(), String(c.did || '').toUpperCase()].filter(Boolean);
+      var keys = [key, c.serial, c.did, c.name, c.fleetName].map(function (x) { return String(x || '').toUpperCase(); }).filter(Boolean);
+      var dm = /(\d+)$/.exec(String(d.stream || '')); if (dm) keys.push('CAM' + (dm[1].length < 2 ? '0' : '') + dm[1]);
       var evs = (st().events || []).filter(function (e) { return keys.indexOf(String(e.camera || '').toUpperCase()) >= 0; }).map(normEvent);
       var online = c.online !== false;
       var still = (d.latest && (d.latest.imageBk || d.latest.image)) || c.img || null;
       var name = c.name || c.fleetName || key;
-      var count24 = (st().byCam || {})[key];
+      var bc = st().byCam || {}, bk = keys.filter(function (k) { return bc[k] != null; })[0];
+      var count24 = bk ? bc[bk] : undefined;
       var open_ = evs.filter(function (e) { return e.status === 'open'; }).length;
       var a = app();
       return {
