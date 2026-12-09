@@ -826,7 +826,8 @@
           var cam = String(p.camera_id || '').toLowerCase(), state = cam in on ? (on[cam] ? 'on' : 'off') : 'unk';
           if (state === 'on') nOn++; else if (state === 'off') nOff++;
           var n = ppl[p.id] || 0, x = Math.max(0, Math.min(100, N(p.x_pct))), y = Math.max(0, Math.min(100, N(p.y_pct)));
-          var lbl = (p.label || cam) + ' · ' + (state === 'on' ? 'online' : state === 'off' ? 'offline' : 'no live status') + (n ? ' · ' + n + ' people' : '');
+          var cid = String(p.camera_name || cam).toUpperCase();
+          var lbl = (p.label || cam) + (p.label && String(p.label).toUpperCase() !== cid ? ' (' + cid + ')' : '') + ' · ' + (state === 'on' ? 'online' : state === 'off' ? 'offline' : 'no live status') + (n ? ' · ' + n + ' people' : '');
           return '<button type="button" class="kj-dwfp-pin is-' + state + '"' + dvars({ x: x.toFixed(2) + '%', y: y.toFixed(2) + '%' }) +
             (p.camera_id ? modalAttr('camera', p.camera_id, { name: p.label, location: p.location }) : navAttr('movement')) + ' aria-label="' + esc(lbl) + '" title="' + esc(lbl) + '">' +
             (n ? '<span class="kj-dwfp-n">' + n + '</span>' : '') + '</button>';

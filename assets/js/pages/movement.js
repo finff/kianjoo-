@@ -396,7 +396,7 @@
       var dets = vis.reduce(function (t, w) { return t + (N(w.count) || 1); }, 0);
       var cls = 'mv-pin' + (hot ? ' is-active' : '') + (p.camera_known === false ? ' is-unknown' : '') + (p.live ? ' is-live' : '') +
         (hasPath ? (vis.length ? ' is-visited' : ' is-dim') : '');
-      var title = (p.label || p.camera_id || 'Camera') + (p.location ? ' · ' + p.location : '') +
+      var title = pinTip(p) +
         (vis.length ? ' — seen ' + vis.length + (vis.length === 1 ? ' time' : ' times') + ' (' + dets + ' detections): ' +
           vis.map(function (w) { return tHM(w.first_seen) + (w.last_seen && tHM(w.last_seen) !== tHM(w.first_seen) ? '–' + tHM(w.last_seen) : ''); }).join(', ') : '');
       return '<button type="button" class="' + cls + '" data-mv-pin="' + p.id + '" data-x="' + N(p.x_pct) + '" data-y="' + N(p.y_pct) + '" title="' + esc(title) + '"' +
@@ -406,6 +406,14 @@
         (S.edit ? '<span class="mv-pin-grip">' + ico('move') + '</span>' : '') + '</button>';
     }).join('');
     position(box);
+  }
+  /** Pin tooltip: label (= location name by default) + the camera id, so admins can still tell the device. */
+  function pinTip(p) {
+    var lbl = p.label || p.camera_id || 'Camera', bits = [lbl];
+    if (p.location && p.location !== lbl) bits.push(p.location);
+    var id = p.camera_name || (p.camera_id ? String(p.camera_id).toUpperCase() : '');
+    if (id && id !== lbl) bits.push(id);
+    return bits.join(' · ');
   }
   /** Apply data-x/data-y (0–100 %) as CSS custom properties. */
   function position(root) {
@@ -1405,9 +1413,9 @@
         var p = d.pin;
         return {
           title: p.label || p.camera_id, kicker: 'Camera pin · ' + d.plan.name, icon: 'map-pin',
-          body: '<div class="kj-field"><label class="kj-label" for="mv-pin-label">Label on the plan</label><input id="mv-pin-label" class="kj-input" maxlength="120" value="' + esc(p.label || '') + '" data-mv-pin-label>' +
-              '<div class="kj-help">Leave empty to use the camera name.</div></div>' +
-            '<div class="kj-card">' + H.kv([['Camera', p.camera_id], ['Location', p.location], ['Position', N(p.x_pct).toFixed(1) + '%, ' + N(p.y_pct).toFixed(1) + '%'],
+          body: '<div class="kj-field"><label class="kj-label" for="mv-pin-label">Label on the plan</label><input id="mv-pin-label" class="kj-input" maxlength="120" value="' + esc(p.label_custom != null ? p.label_custom : (p.label || '')) + '" placeholder="' + esc(p.location || p.camera_name || '') + '" data-mv-pin-label>' +
+              '<div class="kj-help">Leave empty to use the camera’s location name (or the camera name when it has none).</div></div>' +
+            '<div class="kj-card">' + H.kv([['Camera', p.camera_name && p.camera_name.toLowerCase() !== String(p.camera_id).toLowerCase() ? p.camera_name + ' (' + p.camera_id + ')' : p.camera_id], ['Location', p.location], ['Position', N(p.x_pct).toFixed(1) + '%, ' + N(p.y_pct).toFixed(1) + '%'],
               ['Status', p.camera_known === false ? 'Camera removed from config' : (p.live ? 'Live source available' : 'No live source')]]) + '</div>',
           foot: H.btn('del', 'Remove pin', 'trash-2', 'kj-btn-danger') + H.btn('live', 'Live view', 'video', 'kj-btn-secondary') + H.btn('save', 'Save', 'check', 'kj-btn-primary'),
           actions: {

@@ -351,23 +351,64 @@ final class Floorplans
         return $out;
     }
 
+    /**
+     * Location name of a camera (Settings → cam_locations): exact stream label first, then any
+     * key that names the same camera (cam06 / hcpkjcam6 / CAM6 → cam6).
+     */
+    public function locationOf(string $cam): string
+    {
+        $c = $this->cameraCatalog()[strtolower($cam)] ?? null;
+        if ($c !== null && (string) $c['location'] !== '') {
+            return (string) $c['location'];
+        }
+        $want = self::camKey($cam);
+        foreach ($this->config['poc']['cam_locations'] ?? [] as $k => $loc) {
+            if ((string) $loc !== '' && self::camKey((string) $k) === $want) {
+                return (string) $loc;
+            }
+        }
+        return '';
+    }
+
+    /**
+     * What a pin shows on the plan: the admin's custom label when it is a real name; otherwise
+     * (empty, or just the camera id / device name again, e.g. "CAM06") the camera's location
+     * name, falling back to the device name.
+     */
+    private function pinLabel(string $stored, string $cam, string $name, string $location): string
+    {
+        $stored = trim($stored);
+        if ($stored !== '') {
+            $k = self::camKey($stored);
+            $idLike = $k === self::camKey($cam) || ($name !== '' && $k === self::camKey($name));
+            if (!$idLike || $location === '') {
+                return $stored;
+            }
+        }
+        return $location !== '' ? $location : ($name !== '' ? $name : strtoupper($cam));
+    }
+
     private function pinShape(array $p, bool $redact = false): array
     {
-        $cam = (string) $p['camera_id'];
-        $c   = $this->cameraCatalog()[$cam] ?? null;
+        $cam  = (string) $p['camera_id'];
+        $c    = $this->cameraCatalog()[$cam] ?? null;
+        $name = (string) ($c['name'] ?? strtoupper($cam));
+        $loc  = $this->locationOf($cam);
         $out = [
             'id'           => (int) $p['id'],
             'floorplan_id' => (int) $p['floorplan_id'],
             'camera_id'    => $cam,
             'x_pct'        => round((float) $p['x_pct'], 3),
             'y_pct'        => round((float) $p['y_pct'], 3),
-            'label'        => (string) (($p['label'] ?? '') ?: ($c['name'] ?? strtoupper($cam))),
-            'location'     => (string) ($c['location'] ?? ''),
+            'label'        => $this->pinLabel((string) ($p['label'] ?? ''), $cam, $name, $loc),
+            'label_custom' => (string) ($p['label'] ?? ''),   // what the admin typed (pin editor); '' = automatic
+            'camera_name'  => $name,                            // device name / id, secondary info under the label
+            'location'     => $loc,
             'camera_known' => $c !== null,   // false = camera since removed from config
             'live'         => (bool) ($c['live'] ?? false),
         ];
         if ($redact) {
-            unset($out['camera_id'], $out['camera_known'], $out['live']);
+            unset($out['camera_id'], $out['camera_known'], $out['live'], $out['label_custom']);
         }
         return $out;
     }
@@ -772,7 +813,7 @@ final class Floorplans
                 'seq'        => 0,
                 'camera_id'  => $r['cam'],
                 'camera_name'=> (string) ($catRow['name'] ?? strtoupper($r['cam'])),
-                'location'   => (string) ($catRow['location'] ?? ''),
+                'location'   => (string) ($catRow['location'] ?? '') ?: $this->locationOf($r['cam']),
                 'first_seen' => $r['first_seen'],
                 'last_seen'  => $r['last_seen'],
                 'dwell_s'    => max(0, $r['last_ts'] - $r['first_ts']),
@@ -794,7 +835,8 @@ final class Floorplans
             $wp['floorplan_name'] = $hit['plan_name'];
             $wp['x_pct']          = round((float) $p['x_pct'], 3);
             $wp['y_pct']          = round((float) $p['y_pct'], 3);
-            $wp['label']          = (string) (($p['label'] ?? '') ?: $wp['camera_name']);
+            $wp['label']          = $this->pinLabel((string) ($p['label'] ?? ''), (string) $p['camera_id'], $wp['camera_name'],
+                                                    $wp['location'] !== '' ? $wp['location'] : $this->locationOf((string) $p['camera_id']));
             $wp['also_on']        = $hit['also_on'];
             $waypoints[] = $wp;
             $fp = $wp['floorplan_id'];
