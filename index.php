@@ -203,6 +203,8 @@ $inject = '<script>window.TMNS=' . json_encode([
     'api'   => '/api',
     'token' => $readToken,
     'build' => $build,
+    // Camera → location name (Settings camera points) for every page, e.g. cam05 → "Waste Area - Plant 1".
+    'camLocs' => (object) ($config['poc']['cam_locations'] ?? []),
     'user'  => [
         'name'  => $user['name'],
         'username' => $user['username'],

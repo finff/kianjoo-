@@ -277,7 +277,7 @@
   function camLoc(cam) {
     var k = String(cam || '').toLowerCase().replace(/[^a-z0-9]+/g, ''); if (!k) return '';
     var st = (S.app && S.app.state) || (window.KJApp && window.KJApp.state) || {};
-    var locs = (st.appCfg && st.appCfg.cam_locations) || {};
+    var locs = (st.appCfg && st.appCfg.cam_locations) || (window.TMNS && window.TMNS.camLocs) || {};
     var v = locs[k];
     if (!v) {
       var f = (st.fleet || []).find(function (c) { return [c.stream, c.serial, c.did, c.name].some(function (x) { return x != null && String(x).toLowerCase().replace(/[^a-z0-9]+/g, '') === k; }); });

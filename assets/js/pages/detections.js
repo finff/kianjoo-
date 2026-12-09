@@ -42,7 +42,8 @@
   (function injectCss() {
     if (document.getElementById('kjd-css')) return;
     var l = document.createElement('link');
-    l.id = 'kjd-css'; l.rel = 'stylesheet'; l.href = ASSET.base + 'css/pages/detections.css' + ASSET.q;
+    l.id = 'kjd-css'; l.rel = 'stylesheet'; var bs = (window.TMNS && window.TMNS.build) ? 'b=' + encodeURIComponent(String(window.TMNS.build).slice(0, 12)) : '';
+    l.href = ASSET.base + 'css/pages/detections.css' + (ASSET.q ? ASSET.q + (bs ? '&' + bs : '') : (bs ? '?' + bs : ''));   // build stamp: CSS-only deploys reach browsers
     (document.head || document.documentElement).appendChild(l);
   })();
 
