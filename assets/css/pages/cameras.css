@@ -235,3 +235,7 @@ div.kjc-hchip, span.kjc-hchip { cursor: default; height: 28px; padding: 0 10px; 
   .kjc-divider { display: none; }
   .kjc-fp-stage { min-width: 480px; }
 }
+
+/* Camera modal: detection-type tabs above "Recent detections on this camera" */
+.kjc-dtabs { display: flex; flex-wrap: wrap; width: fit-content; max-width: 100%; margin-bottom: var(--kj-s-2); }
+.kjc-dtabs .kj-tab { white-space: nowrap; }

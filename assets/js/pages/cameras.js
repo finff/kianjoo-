@@ -1065,6 +1065,28 @@
       '<span class="kjc-mon-text">VisionAI monitoring</span><span class="kjc-mon-chips">' + chips + '</span>' + ico('chevron-right') + '</button>');
   }
 
+  /* ── camera modal: detection-type tabs (labels match the Detections page) ── */
+  var DET_TYPES = {
+    ppe: 'PPE', face: 'Face & body', behaviour: 'Behaviour', forklift: 'Forklift',
+    intr: 'Restricted area', fire: 'Fire & smoke', cleaning: 'Cleaning', other: 'Other'
+  };
+  var DET_ORDER = ['ppe', 'face', 'behaviour', 'forklift', 'intr', 'fire', 'cleaning'];
+  var DET_TAB = {};   // camera -> last chosen tab (survives a refresh of the same modal)
+  function detKey(e) {
+    var m = low((e && e.mod) || '');
+    if (m === 'restricted') m = 'intr';
+    return m || 'other';
+  }
+  function detLabel(k) { return DET_TYPES[k] || (k.charAt(0).toUpperCase() + k.slice(1)); }
+  function detTypes(list) {
+    var n = {};
+    list.forEach(function (e) { var k = detKey(e); n[k] = (n[k] || 0) + 1; });
+    return Object.keys(n).sort(function (x, y) {
+      var a = DET_ORDER.indexOf(x), b = DET_ORDER.indexOf(y);
+      return (a < 0 ? 99 : a) - (b < 0 ? 99 : b) || (x < y ? -1 : 1);
+    }).map(function (k) { return { key: k, label: detLabel(k), n: n[k] }; });
+  }
+
   function registerCameraModal() {
     var M = window.KJModal;
     if (!M || registerCameraModal.done) return;
@@ -1113,8 +1135,25 @@
           return '<button type="button" class="kj-list-item" data-kj-modal="' + esc(spec('person', r.person_id)) + '">' + thumb +
             '<div class="kj-list-main"><div class="kj-list-title kj-truncate">' + esc(r.name || r.person_id) + '</div><div class="kj-list-sub">' + esc(h.fmtTime(r.time) + ' · ' + ago(r.time)) + '</div></div>' + ico('chevron-right') + '</button>';
         }).join('') + '</div>' : '';
-        var dets = evs.length ? '<div class="kj-list">' + evs.slice(0, 8).map(h.eventRow).join('') + '</div>'
-          : (d.latest ? '<div class="kj-list">' + h.eventRow(d.latest) + '</div>' : h.empty('radar', 'No recent detections', 'Nothing detected on this camera in the live window.'));
+        // Recent detections, filterable by type. Tabs list only the types present on this camera;
+        // switching re-renders just the list slot, so the live <video> above is never recreated.
+        var pool = evs.length ? evs : (d.latest ? [d.latest] : []);
+        var types = detTypes(pool);
+        var camId = low(c.stream || d.stream);
+        var want = DET_TAB[camId] || 'all';
+        if (want !== 'all' && !types.some(function (t) { return t.key === want; })) want = 'all';
+        var detList = function (k) {
+          var rows = k === 'all' ? pool : pool.filter(function (e) { return detKey(e) === k; });
+          if (rows.length) return '<div class="kj-list">' + rows.slice(0, 8).map(h.eventRow).join('') + '</div>';
+          return k === 'all' ? h.empty('radar', 'No recent detections', 'Nothing detected on this camera in the live window.')
+            : h.empty('radar', 'No ' + detLabel(k) + ' detections', 'None of this type on this camera in the live window.');
+        };
+        var dets = (types.length ? '<div class="kj-tabs kjc-dtabs" role="tablist" aria-label="Detection type">' +
+            [{ key: 'all', label: 'All', n: pool.length }].concat(types).map(function (t) {
+              return '<button type="button" class="kj-tab" role="tab" data-kj-action="dettype" data-f="' + esc(t.key) + '" aria-selected="' + (t.key === want) + '">' +
+                esc(t.label) + ' · ' + esc(h.fmtN(t.n)) + '</button>';
+            }).join('') + '</div>' : '') +
+          '<div data-kj-slot="dets" role="tabpanel">' + detList(want) + '</div>';
         var nav = 'cameras/view/' + enc(low(c.stream || d.stream));
         return {
           title: name, kicker: 'Camera · ' + key + (loc ? ' · ' + loc : ''), icon: 'cctv', tone: m.online ? 'success' : 'danger',
@@ -1130,7 +1169,15 @@
               ['Live source', m.vsrc ? (/\.m3u8/i.test(m.vsrc) ? 'HLS' : (m.vsrc.indexOf('relay:') === 0 ? 'Server RTSP relay' : 'Live bridge (MP4)')) : (m.still ? 'Snapshots' : 'None')]]) + '</div>'),
           foot: '<button type="button" class="kj-btn kj-btn-secondary" data-kj-nav="cameras/floorplan">' + ico('map-pinned') + 'Floor plan</button>' +
             '<button type="button" class="kj-btn kj-btn-primary" data-kj-nav="' + esc(nav) + '">' + ico('external-link') + 'Open camera page</button>',
-          actions: {},
+          actions: {
+            dettype: function (cx, el) {
+              var k = el.getAttribute('data-f') || 'all';
+              DET_TAB[camId] = k;
+              cx.body.querySelectorAll('.kjc-dtabs .kj-tab').forEach(function (t) { t.setAttribute('aria-selected', String(t === el)); });
+              var slot = cx.body.querySelector('[data-kj-slot="dets"]');
+              if (slot) slot.innerHTML = detList(k);
+            }
+          },
           mount: function (cx) {
             trackIn(cx.body);
             try { if (a && a.mountVideos) a.mountVideos(); } catch (e) { /* the 1 s loop starts it */ }
