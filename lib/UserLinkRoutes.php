@@ -35,6 +35,10 @@ if (isset($seg[1]) && $seg[1] !== '') {
 }
 
 if ($method === 'POST') {
+    require_once APP_ROOT . '/lib/Auth.php';
+    if (!Auth::isTopAdmin(['role' => (string) ($ulP['role'] ?? '')])) {
+        Response::error('Only an admin can manage user accounts.', 403);
+    }
     $raw = file_get_contents('php://input') ?: '';
     $in  = json_decode($raw, true);
     $in  = is_array($in) ? $in : $_POST;

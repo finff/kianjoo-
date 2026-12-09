@@ -3226,6 +3226,11 @@ try {
         Auth::ensureSeedAdmin($pdo);
         $me  = $paU !== null ? $paU + ['id' => 0] : Auth::user();
         $in  = json_decode(file_get_contents('php://input') ?: '', true) ?: $_POST;
+        // Accounts (create / edit / password / active / delete) are configured by the admin only;
+        // managers keep read access (user lists elsewhere in the app).
+        if ($method === 'POST' && $route !== '/roles' && !Auth::isTopAdmin($me)) {
+            Response::error('Only an admin can manage user accounts.', 403);
+        }
 
         if ($route === '/roles') {
             if ($method === 'POST') {

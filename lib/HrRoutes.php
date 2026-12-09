@@ -178,6 +178,10 @@ try {
     if ($sub === 'balances') {
         if ($method === 'POST') {
             AiGuard::demand($p, 'admin', 'users');
+            require_once APP_ROOT . '/lib/Auth.php';
+            if (!Auth::isTopAdmin(['role' => (string) ($p['role'] ?? '')])) {
+                Response::error('Only an admin can set leave allowances.', 403);
+            }
             $in = $hrBody();
             $uid = (int) ($in['user_id'] ?? 0);
             $chk = $hrPdo->prepare('SELECT id FROM users WHERE id = :id');

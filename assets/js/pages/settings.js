@@ -58,7 +58,7 @@
       title: 'Alert rules', sub: 'Which detections e-mail or Telegram whom, how often, and when.' },
     { key: 'roles', label: 'Roles & Permissions', icon: 'shield-check', perm: 'users', top: true,
       title: 'Roles & Permissions', sub: 'What each role may do — and which pages and widgets it gets.' },
-    { key: 'users', label: 'Users', icon: 'user-round', perm: 'users', aliases: ['users'],
+    { key: 'users', label: 'Users', icon: 'user-round', perm: 'users', aliases: ['users'], top: true,
       title: 'Users', sub: 'Sign-in accounts, roles, the employee each login belongs to, and leave allowances.' },
     { key: 'integrations', label: 'Integrations', icon: 'puzzle', top: true,
       title: 'Integrations', sub: 'Enterprise API key, outbound webhooks, alert channels and the system e-mail server.' },
@@ -475,7 +475,7 @@
     var users = S.data.users;
     var tiles = '<div class="kjs-kpis">' +
       tile('cctv', fleet.length ? on + ' / ' + fleet.length : '—', 'Cameras online', fleet.length && on === fleet.length ? 'success' : 'warn', 'settings/cameras') +
-      (canUsers() ? tile('users', users ? users.filter(function (u) { return u.active; }).length + ' / ' + users.length : '…', 'Active users', '', 'settings/users') : '') +
+      (isTopAdmin() ? tile('users', users ? users.filter(function (u) { return u.active; }).length + ' / ' + users.length : '…', 'Active users', '', 'settings/users') : '') +
       tile('sparkles', st ? (st.ai_source === 'off' ? 'Off' : 'On') : '…', 'AI source', st && st.ai_source === 'off' ? 'danger' : 'purple', 'settings/ai') +
       tile('ticket', '4 tiers', 'SLA policy', 'orange', 'settings/tickets') + '</div>';
     if (!st && S.err.settings) return sec(m, '', tiles + errBox('settings', 'settings'));

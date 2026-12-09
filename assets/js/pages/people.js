@@ -746,7 +746,7 @@
       '<div class="kj-list-main"><div class="kj-list-title">Sign-in account</div>' +
       '<div class="kj-list-sub">Link or review this employee’s sign-in account under Settings → Users' +
       (p.staffId ? ' (staff ID “' + esc(p.staffId) + '”)' : '') + '.</div></div>' +
-      (can('users') ? '<button type="button" class="kj-btn kj-btn-ghost kj-btn-sm" data-kj-nav="settings/users">Users</button>' : '') + '</div></div>';
+      ((window.KJPages && /^(admin|superadmin)$/.test(window.KJPages.role())) ? '<button type="button" class="kj-btn kj-btn-ghost kj-btn-sm" data-kj-nav="settings/users">Users</button>' : '') + '</div></div>';
     var acts = '<div class="kj-row-wrap kjp-dacts">' +
       '<button type="button" class="kj-btn kj-btn-secondary kj-btn-sm" data-kjp-dact="edit">' + ico('pencil') + '<span>Edit profile</span></button>' +
       '<button type="button" class="kj-btn kj-btn-secondary kj-btn-sm" data-kjp-dact="journey">' + ico('route') + '<span>Movement journey</span></button>' +
