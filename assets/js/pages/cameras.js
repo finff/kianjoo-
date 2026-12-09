@@ -312,6 +312,9 @@
     var evs = (st.events || []).filter(function (e) { return up(e.camera) === u || (c.serial && up(e.camera) === up(c.serial)); });
     var locs = (st.appCfg && st.appCfg.cam_locations) || {};
     var zone = locs[low(stream)] || locs[stream] || (c.zone && c.zone !== '—' ? c.zone : '') || 'Unassigned';
+    var devName = c.name || u;
+    // Title = the camera's location name (Settings → camera points) when one is set; the device name moves to the footer.
+    var named = zone !== 'Unassigned' && low(zone) !== low(devName);
     var online = c.online !== false;
     var vsrc = '', still = false;
     try { vsrc = (stream && online) ? a.videoSrc(stream) : ''; } catch (e) { vsrc = ''; }
@@ -322,7 +325,7 @@
     var nob = false;
     try { nob = online && !!stream && a.notOnBridge(stream); } catch (e) { nob = false; }
     return {
-      key: key, stream: stream, id: c.id || u, name: c.name || u, zone: zone, online: online, vsrc: vsrc, still: still,
+      key: key, stream: stream, id: c.id || u, name: named ? zone : devName, devName: devName, zone: zone, online: online, vsrc: vsrc, still: still,
       img: c.still ? null : (c.img || null), rtsp: low(c.rtsp), count: count, open: evs.filter(function (e) { return e.status === 'open' && !routineFace(st, e); }).length,
       last: last, notOnBridge: nob, serial: c.serial || '', direct: !!c.direct
     };
@@ -447,7 +450,7 @@
 
   function tileFoot(t) {
     return '<span class="kjc-foot-item">' + ico('video') + '<span class="kj-truncate">' + esc(t.id) + '</span></span>' +
-      '<span class="kjc-foot-item">' + ico('map-pin') + '<span class="kj-truncate">' + esc(t.zone) + '</span></span>' +
+      '<span class="kjc-foot-item">' + ico(t.name === t.zone ? 'cctv' : 'map-pin') + '<span class="kj-truncate">' + esc(t.name === t.zone ? t.devName : t.zone) + '</span></span>' +
       '<span class="kjc-foot-item kjc-foot-time">' + ico('clock') + '<span class="kj-truncate">' + esc(t.last ? ago(t.last) : 'No detections') + '</span></span>';
   }
 
@@ -1090,7 +1093,7 @@
         var evs = (st.events || []).filter(function (e) { return up(e.camera) === key; }).map(h.normEvent)
           .sort(function (x, y) { return tsOf(y.ts) - tsOf(x.ts); });
         var still = (d.latest && (d.latest.imageBk || d.latest.image)) || c.img || null;
-        var name = c.name || (d.mv && d.mv.live && d.mv.live.name) || key;
+        var name = (m.name !== m.devName ? m.name : '') || c.name || (d.mv && d.mv.live && d.mv.live.name) || key;
         var live = d.mv && d.mv.live;
         var loc = (live && live.location) || (m.zone !== 'Unassigned' ? m.zone : '') || c.plant || c.loc || '';
         var recent = (d.mv && d.mv.recent) || [];
