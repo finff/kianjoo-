@@ -402,7 +402,10 @@
         if (key.includes("-") && !(kind === "x-import" && (key.startsWith("aria-") || key.startsWith("data-"))))
           key = kebabToCamel(key);
       } else {
-        if (key === "class") key = "className";
+        // dc-value: the value of a date / time input bound with {{ }} — a literal value="{{ … }}"
+        // makes the browser log "does not conform to the required format" while parsing the template.
+        if (key === "dc-value") key = "value";
+        else if (key === "class") key = "className";
         else if (key === "for") key = "htmlFor";
         else if (key.startsWith("on"))
           key = EVENT_MAP[key] || "on" + key[2].toUpperCase() + key.slice(3);

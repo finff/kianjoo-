@@ -270,8 +270,28 @@
       emptyState(o) + '</div>';
   }
 
+  /**
+   * Location name of a camera (Settings → camera points, e.g. CAM09 → "Conventional Oven Exit"),
+   * matched by its Vision AI / SenseStudio key (cam09) or its live-video key (hcpkjcam9); '' when unmapped.
+   */
+  function camLoc(cam) {
+    var k = String(cam || '').toLowerCase().replace(/[^a-z0-9]+/g, ''); if (!k) return '';
+    var st = (S.app && S.app.state) || (window.KJApp && window.KJApp.state) || {};
+    var locs = (st.appCfg && st.appCfg.cam_locations) || {};
+    var v = locs[k];
+    if (!v) {
+      var f = (st.fleet || []).find(function (c) { return [c.stream, c.serial, c.did, c.name].some(function (x) { return x != null && String(x).toLowerCase().replace(/[^a-z0-9]+/g, '') === k; }); });
+      if (f) v = locs[String(f.stream || '').toLowerCase()] || locs[String(f.serial || '').toLowerCase()];
+    }
+    v = String(v || '');
+    return v && v.toLowerCase().replace(/[^a-z0-9]+/g, '') !== k ? v : '';
+  }
+  /** What to show for a camera: its location name, else the camera id. */
+  function camLabel(cam) { return camLoc(cam) || String(cam || ''); }
+
   var api = {
     _ver: 0,
+    camLoc: camLoc, camLabel: camLabel,
     register: register, get: get, list: list, install: install,
     boot: boot, stop: stop, go: go, goLegacy: goLegacy,
     current: function () { return S.active; },

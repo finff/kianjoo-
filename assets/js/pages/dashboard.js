@@ -590,8 +590,8 @@
         el.innerHTML = '<div class="kj-dash-list">' + rows.map(function (e) {
           var tone = sevTone(e.sev);
           var proof = e.image
-            ? '<button type="button" class="kj-dash-proof"' + modalAttr('image', e.image) + ' aria-label="Proof image"><img src="' + esc(e.image) + '" alt="" loading="lazy"><span class="kj-dash-proof-tag">' + esc(e.camera || '') + '</span></button>'
-            : '<button type="button" class="kj-dash-proof is-empty"' + modalAttr('camera', e.camera) + ' aria-label="Camera ' + esc(e.camera) + '">' + ico('cctv') + '<span class="kj-dash-proof-tag">' + esc(e.camera || '') + '</span></button>';
+            ? '<button type="button" class="kj-dash-proof"' + modalAttr('image', e.image) + ' aria-label="Proof image"><img src="' + esc(e.image) + '" alt="" loading="lazy"><span class="kj-dash-proof-tag">' + esc((window.KJPages && window.KJPages.camLabel ? window.KJPages.camLabel(e.camera) : e.camera) || '') + '</span></button>'
+            : '<button type="button" class="kj-dash-proof is-empty"' + modalAttr('camera', e.camera) + ' aria-label="Camera ' + esc(e.camera) + '">' + ico('cctv') + '<span class="kj-dash-proof-tag">' + esc((window.KJPages && window.KJPages.camLabel ? window.KJPages.camLabel(e.camera) : e.camera) || '') + '</span></button>';
           return '<div class="kj-dash-item"' + modalAttr('event', e.id) + '>' + proof +
             '<span class="kj-dash-modico is-' + tone + '">' + ico(MOD_ICON[e.mod] || 'triangle-alert') + '</span>' +
             '<span class="kj-dash-item-main"><span class="kj-dash-item-title">' + esc(e.title || 'Detection') + '</span>' +

@@ -1436,12 +1436,18 @@
   }
 
   /** Open the floor-plan playback for a person (optionally on a given day). Used by showPerson and the Strangers tab. */
-  function showOnPlan(p, day) {
-    if (!p) return;
-    window.KJPages.go('movement/playback');
+  var PENDING = null;   // person to show once the playback mounts (opened from another page)
+  function applyShow(p, day) {
     if (!S || !S.viewer) return;
     if (day && /^\d{4}-\d{2}-\d{2}$/.test(day)) { S.date = day; S.from = 0; S.to = 1439; stopPlay(); S.active = -1; S.cursor = null; }
     pickPerson(typeof p === 'object' ? p : { person_id: String(p), name: '#' + p });
+  }
+  function showOnPlan(p, day) {
+    if (!p) return;
+    var here = !!S && S.el && document.contains(S.el);
+    if (!here) PENDING = { p: p, day: day };
+    window.KJPages.go('movement/playback');
+    if (here) applyShow(p, day);
   }
 
   /* ── mount / unmount ───────────────────────────────────────────────────── */
@@ -1456,7 +1462,11 @@
     document.addEventListener('click', onDocClick);
     window.addEventListener('resize', onResize);
     renderSide(); paintAll();
-    loadPlans().then(function () { if (S && !S.viewer) loadPath(); });
+    var pend = PENDING; PENDING = null;
+    loadPlans().then(function () {
+      if (pend && S && S.viewer) { applyShow(pend.p, pend.day); return; }
+      if (S && !S.viewer) loadPath();
+    });
   }
   function unmountPlayback() {
     if (!S) return;

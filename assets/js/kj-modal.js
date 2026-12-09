@@ -314,6 +314,13 @@
     if (!(opts && opts.noHash)) writeHash();
   }
   function close() { if (stack.length) closeLayer(stack[stack.length - 1]); }
+  /** Close the modal and open the Movement floor plan with this person's route (optionally on a given day). */
+  function showOnPlan(pid, name, day) {
+    while (stack.length) closeLayer(stack[stack.length - 1]);
+    var P = window.KJPages, m = P && P.get ? P.get('movement') : null;
+    if (m && m.showPerson) m.showPerson({ person_id: String(pid), name: name || ('#' + pid) }, { date: day });
+    else if (P && P.go) P.go('movement/playback');
+  }
   function closeAll(opts) { while (stack.length) closeLayer(stack[stack.length - 1], { noHash: true }); if (!(opts && opts.noHash)) writeHash(); }
 
   /* ── hash deep-links ───────────────────────────────────── */
@@ -457,7 +464,7 @@
     return '<div class="kj-list-item" data-kj-modal="' + esc(spec('event', e.id)) + '"' + attrSeed(e.raw && e.raw.uuid == null && !appEvent(e.id) ? e.raw : null) + '>' +
       (e.image ? '<img class="kj-thumb" src="' + esc(e.image) + '" alt="" loading="lazy">' : '<span class="kj-thumb kj-stat-ico">' + ico(m[1]) + '</span>') +
       '<div class="kj-list-main"><div class="kj-list-title kj-truncate">' + esc(e.title) + '</div>' +
-      '<div class="kj-list-sub kj-truncate">' + esc([m[0], e.camera, e.zone || e.location, fmtTime(e.ts)].filter(Boolean).join(' · ')) + '</div></div>' +
+      '<div class="kj-list-sub kj-truncate">' + esc([m[0], (window.KJPages && window.KJPages.camLabel ? window.KJPages.camLabel(e.camera) : e.camera), e.zone || e.location, fmtTime(e.ts)].filter(Boolean).join(' · ')) + '</div></div>' +
       (s ? chip(s[0], s[1]) : '') + '</div>';
   }
 
@@ -518,8 +525,9 @@
         title: name, kicker: known ? 'Employee' : 'Tracked person', icon: 'user-round',
         body: hero + tiles + '<div class="kj-grid-2">' + section('Recent detections', evHtml) + section('Movement · last 7 days', jHtml) + '</div>' + gal,
         foot: (a ? btn('journey', 'Movement journey', 'route') + btn('edit', known ? 'Edit profile' : 'Enrol as employee', 'pencil') : '') +
-          btn('day', 'Today’s attendance', 'calendar-check', 'kj-btn-primary'),
+          btn('plan', 'Show on floor plan', 'map') + btn('day', 'Today’s attendance', 'calendar-check', 'kj-btn-primary'),
         actions: {
+          plan: function () { showOnPlan(d.pid, name, today()); },
           journey: viaApp(function (a) { a.openJourney({ personId: d.pid, name: name, staffId: p.staffId || '', photo: photo }); }),
           edit: viaApp(function (a) { a.openProfile({ personId: d.pid, image: photo }); }),
           day: function () { open('attendance-day', today() + '@' + d.pid); }
@@ -565,7 +573,7 @@
       var who = e.personId ? link('person', e.personId, e.person || ('#' + e.personId), { name: e.person }) : esc(e.person || '—');
       var details = kv([
         ['Module', m[0]], ['Severity', s ? chip(s[0], s[1]) : '—', true], ['Status', es ? chip(es[0], es[1], true) : (e.verdict || e.status || '—'), !!es],
-        ['Camera', camId ? link('camera', camId, e.device ? e.device + ' (' + camId + ')' : camId) : '—', true],
+        ['Camera', camId ? link('camera', camId, ((window.KJPages && window.KJPages.camLabel ? window.KJPages.camLabel(camId) : camId) !== camId ? (window.KJPages && window.KJPages.camLabel ? window.KJPages.camLabel(camId) : camId) + ' (' + camId + ')' : (e.device ? e.device + ' (' + camId + ')' : camId))) : '—', true],
         ['Zone / policy', e.zone], ['Location', [e.location, e.plant].filter(Boolean).join(' · ')],
         ['Person', who, true], ['Similarity', e.similarity],
         ['Detected', fmtTime(e.ts)], ['Assignee', e.assignee],
@@ -678,7 +686,7 @@
             statTile('message-square', fmtN(e.log.length), 'Updates', 'primary') + '</div>' +
           '<div class="kj-grid-2">' + media(e.image || e.imageBk, e.title) + '<div class="kj-card">' + kv([
             ['Status', es ? chip(es[0], es[1], true) : e.status, !!es], ['Severity', s ? chip(s[0], s[1]) : '—', true],
-            ['Detection', link('event', e.uuid, 'View event'), true], ['Camera', e.camera ? link('camera', e.camera, e.camera) : '—', true],
+            ['Detection', link('event', e.uuid, 'View event'), true], ['Camera', e.camera ? link('camera', e.camera, (window.KJPages && window.KJPages.camLabel ? window.KJPages.camLabel(e.camera) : e.camera)) : '—', true],
             ['Assignee', e.assignee], ['Raised', e.ticketedTs ? fmtTime(e.ticketedTs) : '—'],
             ['Acknowledged', e.ackedTs ? fmtTime(e.ackedTs) : '—'], ['Resolved', e.resolvedTs ? fmtTime(e.resolvedTs) : '—']]) + '</div></div>' +
           section('Communication', thread) + section('Attachments', files),
@@ -759,8 +767,8 @@
               ['Plants visited', (r.plants || []).join(' → ')], ['Last seen', r.lastSeen ? fmtTime(r.lastSeen) + (r.lastLoc ? ' · ' + r.lastLoc : '') : '—']]) + '</div>') +
             (visits.length ? section('Movement today', '<ol class="kj-timeline">' + visits.slice().reverse().map(function (v) {
               return '<li><b>' + esc(v.location) + '</b><div class="kj-timeline-time">' + esc(fmtHM(v.arrive)) + (v.depart !== v.arrive ? ' → ' + esc(fmtHM(v.depart)) : '') + '</div></li>'; }).join('') + '</ol>') : ''),
-          foot: btn('day', 'Whole day register', 'table-2') + btn('person', 'Person profile', 'user-round', 'kj-btn-primary'),
-          actions: { day: function () { open('attendance-day', x.date); }, person: function () { open('person', x.pid, { name: nm }); } }
+          foot: (visits.length ? btn('plan', 'Show on floor plan', 'map') : '') + btn('day', 'Whole day register', 'table-2') + btn('person', 'Person profile', 'user-round', 'kj-btn-primary'),
+          actions: { plan: function () { showOnPlan(x.pid, nm, x.date); }, day: function () { open('attendance-day', x.date); }, person: function () { open('person', x.pid, { name: nm }); } }
         };
       }
       // Whole-day register with an in-modal status filter.

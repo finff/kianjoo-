@@ -1120,9 +1120,9 @@
         <sc-if value="{{ clTabOverview }}" hint-placeholder-val="{{ true }}">
         <div class="att-bar">
           <span class="sel-lab">From</span>
-          <input class="c665 att-date" type="date" value="{{ clFrom }}" onChange="{{ onClFrom }}">
+          <input class="c665 att-date" type="date" dc-value="{{ clFrom }}" onChange="{{ onClFrom }}">
           <span class="sel-lab">To</span>
-          <input class="c665 att-date" type="date" value="{{ clTo }}" onChange="{{ onClTo }}">
+          <input class="c665 att-date" type="date" dc-value="{{ clTo }}" onChange="{{ onClTo }}">
           <select class="sel" value="{{ clLocSel.value }}" onChange="{{ clLocSel.onChange }}">
             <sc-for list="{{ clLocSel.options }}" as="o" hint-placeholder-count="3"><option value="{{ o.v }}">{{ o.label }}</option></sc-for>
           </select>
@@ -1242,8 +1242,8 @@
                     <select class="sel pfm-sel" value="{{ s.locSel.value }}" onChange="{{ s.locSel.onChange }}">
                       <sc-for list="{{ s.locSel.options }}" as="o" hint-placeholder-count="5"><option value="{{ o.v }}">{{ o.label }}</option></sc-for>
                     </select></div>
-                  <div><div class="c426">START</div><input class="c427" type="time" value="{{ s.start }}" onInput="{{ s.onStart }}"></div>
-                  <div><div class="c426">END</div><input class="c427" type="time" value="{{ s.end }}" onInput="{{ s.onEnd }}"></div>
+                  <div><div class="c426">START</div><input class="c427" type="time" dc-value="{{ s.start }}" onInput="{{ s.onStart }}"></div>
+                  <div><div class="c426">END</div><input class="c427" type="time" dc-value="{{ s.end }}" onInput="{{ s.onEnd }}"></div>
                 </div>
                 <div class="cls-state">
                   <sc-for list="{{ s.enabled }}" as="d" hint-placeholder-count="2">
@@ -1293,9 +1293,9 @@
           <div class="c129">Behaviour analytics <span class="c100">— normal operation, chit-chat / loitering, cleaning activity and abnormal behaviour at the behaviour cameras</span></div>
           <div class="att-bar">
             <span class="sel-lab">From</span>
-            <input class="c665 att-date" type="date" value="{{ behFrom }}" onChange="{{ onBehFrom }}">
+            <input class="c665 att-date" type="date" dc-value="{{ behFrom }}" onChange="{{ onBehFrom }}">
             <span class="sel-lab">To</span>
-            <input class="c665 att-date" type="date" value="{{ behTo }}" onChange="{{ onBehTo }}">
+            <input class="c665 att-date" type="date" dc-value="{{ behTo }}" onChange="{{ onBehTo }}">
             <sc-for list="{{ behRangeTabs }}" as="t" hint-placeholder-count="2">
               <button class="c185 {{ t.cls }}" onClick="{{ t.onClick }}">{{ t.label }}</button>
             </sc-for>
@@ -1345,7 +1345,7 @@
 
         <div class="att-panel">
           <div class="c129">Activity timeline per camera <span class="c100">— minutes per hour by activity on</span>
-            <input class="c665 att-date" type="date" value="{{ behDay }}" onChange="{{ onBehDay }}"></div>
+            <input class="c665 att-date" type="date" dc-value="{{ behDay }}" onChange="{{ onBehDay }}"></div>
           <sc-if value="{{ behNoTimeline }}" hint-placeholder-val="{{ false }}">
             <div class="c100 att-cap">No behaviour camera activity in range.</div>
           </sc-if>
@@ -1406,9 +1406,9 @@
           <div class="c129">Restricted areas <span class="c100">— every entry into a restricted zone is checked against its access rules; unverifiable entries go to review</span></div>
           <div class="att-bar">
             <span class="sel-lab">From</span>
-            <input class="c665 att-date" type="date" value="{{ raFrom }}" onChange="{{ onRaFrom }}">
+            <input class="c665 att-date" type="date" dc-value="{{ raFrom }}" onChange="{{ onRaFrom }}">
             <span class="sel-lab">To</span>
-            <input class="c665 att-date" type="date" value="{{ raTo }}" onChange="{{ onRaTo }}">
+            <input class="c665 att-date" type="date" dc-value="{{ raTo }}" onChange="{{ onRaTo }}">
             <select class="sel" value="{{ raCamSel.value }}" onChange="{{ raCamSel.onChange }}">
               <sc-for list="{{ raCamSel.options }}" as="o" hint-placeholder-count="4"><option value="{{ o.v }}">{{ o.label }}</option></sc-for>
             </select>
@@ -1502,9 +1502,9 @@
           <div class="c129">PPE compliance by area <span class="c100">— every person at an area with a PPE rule is checked; missing items raise a PPE incident and alert</span></div>
           <div class="att-bar ppe-bar">
             <span class="sel-lab">From</span>
-            <input class="c665 att-date" type="date" value="{{ ppeFrom }}" onChange="{{ onPpeFrom }}">
+            <input class="c665 att-date" type="date" dc-value="{{ ppeFrom }}" onChange="{{ onPpeFrom }}">
             <span class="sel-lab">To</span>
-            <input class="c665 att-date" type="date" value="{{ ppeTo }}" onChange="{{ onPpeTo }}">
+            <input class="c665 att-date" type="date" dc-value="{{ ppeTo }}" onChange="{{ onPpeTo }}">
             <select class="sel" value="{{ ppeLocSel.value }}" onChange="{{ ppeLocSel.onChange }}">
               <sc-for list="{{ ppeLocSel.options }}" as="o" hint-placeholder-count="5"><option value="{{ o.v }}">{{ o.label }}</option></sc-for>
             </select>
@@ -1621,7 +1621,7 @@
         <sc-if value="{{ attViewRegister }}" hint-placeholder-val="{{ true }}">
         <div class="att-bar">
           <button class="c185 chip" onClick="{{ regPrevDay }}" title="Previous day">◂</button>
-          <input class="c665 att-date" type="date" value="{{ regDate }}" onChange="{{ onRegDate }}">
+          <input class="c665 att-date" type="date" dc-value="{{ regDate }}" onChange="{{ onRegDate }}">
           <button class="c185 chip" onClick="{{ regNextDay }}" title="Next day">▸</button>
           <button class="c185 chip" onClick="{{ regToday }}">Today</button>
           <select class="sel" value="{{ regDeptSel.value }}" onChange="{{ regDeptSel.onChange }}">
@@ -1765,9 +1765,9 @@
       <div class="c207">
         <div class="att-bar">
           <span class="sel-lab">From</span>
-          <input class="c665 att-date" type="date" value="{{ mvFrom }}" onChange="{{ onMvFrom }}">
+          <input class="c665 att-date" type="date" dc-value="{{ mvFrom }}" onChange="{{ onMvFrom }}">
           <span class="sel-lab">To</span>
-          <input class="c665 att-date" type="date" value="{{ mvTo }}" onChange="{{ onMvTo }}">
+          <input class="c665 att-date" type="date" dc-value="{{ mvTo }}" onChange="{{ onMvTo }}">
           <input class="c665 mv-search" value="{{ mvQ }}" onInput="{{ onMvQ }}" placeholder="Search name or staff ID">
           <button class="c185 {{ mvUnknownCls }}" onClick="{{ toggleMvUnknown }}">Include unknown people</button>
           <button class="c185 chip" onClick="{{ reloadMv }}">⟳ Refresh</button>
@@ -1935,9 +1935,9 @@
           <div class="c129">Forklift monitoring <span class="c100">— forklift / vehicle detections on forklift-zone cameras, judged against each zone's rule</span></div>
           <div class="att-bar">
             <span class="sel-lab">From</span>
-            <input class="c665 att-date" type="date" value="{{ fkFrom }}" onChange="{{ onFkFrom }}">
+            <input class="c665 att-date" type="date" dc-value="{{ fkFrom }}" onChange="{{ onFkFrom }}">
             <span class="sel-lab">To</span>
-            <input class="c665 att-date" type="date" value="{{ fkTo }}" onChange="{{ onFkTo }}">
+            <input class="c665 att-date" type="date" dc-value="{{ fkTo }}" onChange="{{ onFkTo }}">
             <select class="sel" value="{{ fkCamSel.value }}" onChange="{{ fkCamSel.onChange }}">
               <sc-for list="{{ fkCamSel.options }}" as="o" hint-placeholder-count="4"><option value="{{ o.v }}">{{ o.label }}</option></sc-for>
             </select>

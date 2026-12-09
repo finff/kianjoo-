@@ -386,9 +386,9 @@
             : '<span class="kj-chip kjp-dept">No department</span>') +
           facesChip(p) + '</div>' +
         '</div></div>' +
-      '<div class="kjp-card-foot">' + todayChip(p) + '<span class="kjp-sep"></span>' + enrolChip(p) +
-        (can('settings') ? '<span class="kj-spacer"></span><button type="button" class="kj-btn kj-btn-ghost kj-btn-sm kj-btn-icon kjp-danger kjp-card-del" data-kjp-act="delete" data-kjp-val="' + esc(p.personId) + '" title="' + esc('Delete ' + p.name) + '" aria-label="' + esc('Delete employee ' + p.name) + '">' + ico('trash-2') + '</button>' : '') +
-      '</div>' +
+      '<div class="kjp-card-foot">' + todayChip(p) + '<span class="kjp-sep"></span>' + enrolChip(p) + '</div>' +
+      // Delete sits in the card's top-right corner (it used to hug the card edge at the end of the footer).
+      (can('settings') ? '<button type="button" class="kj-btn kj-btn-ghost kj-btn-sm kj-btn-icon kjp-danger kjp-card-del" data-kjp-act="delete" data-kjp-val="' + esc(p.personId) + '" title="' + esc('Delete ' + p.name) + '" aria-label="' + esc('Delete employee ' + p.name) + '">' + ico('trash-2') + '</button>' : '') +
       '</article>';
   }
   function skeletonCards(n) {

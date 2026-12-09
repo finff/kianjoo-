@@ -220,6 +220,8 @@ $html = str_replace(
 
 // Cache-bust the stylesheet so CSS deploys take effect without a manual
 // browser cache clear.
+// The dc-runtime too: the template and the runtime must change together (e.g. dc-value).
+$html = str_replace('src="./support.js"', 'src="./support.js?v=' . (@filemtime(APP_ROOT . '/support.js') ?: time()) . '"', $html);
 $cssVer = @filemtime(APP_ROOT . '/app.css') ?: time();
 $html = str_replace('href="app.css"', 'href="app.css?v=' . $cssVer . '"', $html);
 // Same for the design-system / KJModal assets (assets/css, assets/js, vendor).

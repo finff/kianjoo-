@@ -436,6 +436,8 @@
   function statusChip(status) { var s = EST[status]; return s ? '<span class="kj-chip kj-chip-dot is-' + s[1] + '">' + esc(s[0]) + '</span>' : ''; }
   function camName(cam) {
     var k = up(cam); if (!k) return '';
+    var loc = window.KJPages && window.KJPages.camLoc ? window.KJPages.camLoc(cam) : '';
+    if (loc) return loc;   // the camera's location name (Plant 1 Gate, Oven …)
     var f = (st().fleet || []).find(function (c) { return up(c.stream) === k || up(c.serial) === k || up(c.did) === k; });
     return f && f.name ? f.name : '';
   }
@@ -641,7 +643,7 @@
   }
   function evCard(ev) {
     var m = modOf(ev.mod);
-    var cam = ev.camera ? '<button type="button" class="kjd-cam" title="Open camera ' + esc(camName(ev.camera) || ev.camera) + '" data-kj-modal="' + esc(spec('camera', ev.camera)) + '">' + ico('cctv') + esc(ev.camera) + '</button>' : '';
+    var cam = ev.camera ? '<button type="button" class="kjd-cam" title="Open camera ' + esc(ev.camera) + '" data-kj-modal="' + esc(spec('camera', ev.camera)) + '">' + ico('cctv') + esc(camName(ev.camera) || ev.camera) + '</button>' : '';
     var who = ev.personId ? '<button type="button" class="kj-link" data-kj-modal="' + esc(spec('person', ev.personId)) + '"' + seedAttr({ name: ev.person }) + '>' + esc(ev.person || ('#' + ev.personId)) + '</button>'
       : '<span>' + esc(ev.person || 'Unidentified') + '</span>';
     return '<article class="kjd-ev' + (ev.sev ? ' is-sev-' + esc(ev.sev) : '') + '" data-kj-modal="' + esc(spec('event', ev.id)) + '"' + seedAttr(evSeed(ev)) + ' aria-label="' + esc(m[0] + ': ' + ev.title) + '">' +
@@ -665,7 +667,7 @@
           '<td>' + (ev.image ? '<img class="kjd-tbl-thumb" src="' + esc(ev.image) + '" alt="" loading="lazy">' : '<span class="kjd-tbl-thumb"></span>') + '</td>' +
           '<td><span class="kjd-tbl-type"><span class="kjd-ico-' + m[2] + '">' + ico(m[1]) + '</span>' + esc(m[0]) + '</span></td>' +
           '<td>' + (ev.personId ? '<button type="button" class="kj-link" data-kj-modal="' + esc(spec('person', ev.personId)) + '"' + seedAttr({ name: ev.person }) + '>' + esc(ev.person || ('#' + ev.personId)) + '</button>' : esc(ev.person || 'Unidentified')) + '</td>' +
-          '<td>' + (ev.camera ? '<button type="button" class="kjd-cam" data-kj-modal="' + esc(spec('camera', ev.camera)) + '">' + ico('cctv') + esc(ev.camera) + '</button>' : '—') + '</td>' +
+          '<td>' + (ev.camera ? '<button type="button" class="kjd-cam" title="' + esc(ev.camera) + '" data-kj-modal="' + esc(spec('camera', ev.camera)) + '">' + ico('cctv') + esc(camName(ev.camera) || ev.camera) + '</button>' : '—') + '</td>' +
           '<td>' + esc(ev.zone || '—') + '</td><td class="kj-mono">' + esc(hms(ev.ts)) + (ev.n > 1 ? ' <span class="kjd-tbl-n" title="Detections merged into this incident">' + esc(spanTxt(ev)) + '</span>' : '') + '</td>' +
           '<td>' + sevChip(ev.sev) + '</td><td>' + statusChip(ev.status) + '</td><td>' + (ticketBadge(ev) || '—') + '</td></tr>';
       }).join('') + '</tbody></table></div>';

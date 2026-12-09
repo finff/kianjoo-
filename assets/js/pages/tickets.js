@@ -847,7 +847,7 @@
           ((r.location || counts) ? '<span class="kjt-sub">' + (r.location ? '<span class="kj-truncate">' + esc(r.location) + '</span>' : '') + counts + '</span>' : '') + '</td>' +
         '<td class="kjt-c-priority">' + prioChip(r.priority) + '</td>' +
         '<td class="kjt-c-status">' + statusChip(r.status) + '</td>' +
-        (worker ? '<td class="kjt-c-camera">' + (r.camera ? '<span class="kjt-cam">' + ico('cctv') + '<span class="kj-truncate">' + esc(r.camera) + '</span></span>' : '<span class="kj-muted">—</span>') + '</td>' : '') +
+        (worker ? '<td class="kjt-c-camera">' + (r.camera ? '<span class="kjt-cam">' + ico('cctv') + '<span class="kj-truncate" title="' + esc(r.camera) + '">' + esc((window.KJPages && window.KJPages.camLabel ? window.KJPages.camLabel(r.camera) : r.camera)) + '</span></span>' : '<span class="kj-muted">—</span>') + '</td>' : '') +
         '<td class="kjt-c-assignee">' + asg + '</td>' +
         '<td class="kjt-c-sla">' + sla + '</td>' +
         '<td class="kjt-c-created"><time title="' + esc(fullStamp(r.created_at)) + '">' + esc(ago(r.created_at)) + '</time></td></tr>';
@@ -1754,7 +1754,7 @@
         '<h3 class="kjr-title">' + esc(x.title || 'Detection') + '</h3>' + meter + miss +
         (x.reason ? '<blockquote class="kjr-reason">' + ico(x.source === 'ai' ? 'bot' : 'info') + '<span>' + esc(x.reason) + '</span></blockquote>' : '') +
         '<div class="kjr-facts">' +
-          fact('cctv', 'Camera', x.camera ? '<button type="button" class="kj-link" data-kj-modal="' + esc(spec('camera', x.camera)) + '">' + esc(x.camera) + '</button>' : '—', !!x.camera) +
+          fact('cctv', 'Camera', x.camera ? '<button type="button" class="kj-link" data-kj-modal="' + esc(spec('camera', x.camera)) + '">' + esc((window.KJPages && window.KJPages.camLabel ? window.KJPages.camLabel(x.camera) : x.camera)) + '</button>' : '—', !!x.camera) +
           fact('map-pin', 'Location', x.location) + fact('user-round', 'Person', who, true) +
           fact('clock', 'Detected', fullStamp(x.created_at)) +
           (x.hits > 1 ? fact('history', 'Last seen', fullStamp(x.last_seen_at)) : '') +
