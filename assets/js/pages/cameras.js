@@ -1071,7 +1071,8 @@
         if (a && a._relayFail) { delete a._relayFail[stream]; delete a._relayFail[low(stream)]; }
         var supervisor = ['admin', 'superadmin', 'manager', 'supervisor'].indexOf(window.KJPages ? window.KJPages.role() : '') >= 0 || !(window.TMNS && window.TMNS.user);
         return Promise.all([
-          h.soft(h.api('/events/latest/' + enc(stream))),
+          // Detections are stored under the camera serial (cam06), live video under its stream label (hcpkjcam6).
+          h.soft(h.api('/events/latest/' + enc(low((c && c.serial) || stream)))),
           supervisor ? h.soft(h.api('/movement/camera/' + enc(low(stream)), { limit: 8 })) : Promise.resolve(null),
           canMonitors() ? h.soft(h.api('/monitors')) : Promise.resolve(null)
         ]).then(function (r) {
@@ -1090,7 +1091,8 @@
         var a = app(), st = (a && a.state) || {};
         var c = d.c, key = up(d.stream);
         var m = camModel(a || { state: {} , videoSrc: function () { return ''; }, hasStill: function () { return false; }, notOnBridge: function () { return false; } }, c);
-        var evs = (st.events || []).filter(function (e) { return up(e.camera) === key; }).map(h.normEvent)
+        var keys = [key, up(c.serial), up(c.did)].filter(Boolean);
+        var evs = (st.events || []).filter(function (e) { return keys.indexOf(up(e.camera)) >= 0; }).map(h.normEvent)
           .sort(function (x, y) { return tsOf(y.ts) - tsOf(x.ts); });
         var still = (d.latest && (d.latest.imageBk || d.latest.image)) || c.img || null;
         var name = (m.name !== m.devName ? m.name : '') || c.name || (d.mv && d.mv.live && d.mv.live.name) || key;

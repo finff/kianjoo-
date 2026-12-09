@@ -627,7 +627,7 @@
       var id = String(ctx.id);
       var c = findCamera(id) || ctx.data || {};
       var stream = c.stream || id;
-      return soft(api('/events/latest/' + encodeURIComponent(stream))).then(function (r) {
+      return soft(api('/events/latest/' + encodeURIComponent(String(c.serial || stream).toLowerCase()))).then(function (r) {
         var latest = r && r.event ? normEvent(r.event) : null;
         if (!findCamera(id) && !latest && !(ctx.data && ctx.data.name)) throw new Error('Camera "' + id + '" is not registered');
         return { c: c, stream: stream, latest: latest };
@@ -635,7 +635,8 @@
     },
     render: function (ctx, d) {
       var c = d.c, key = String(d.stream).toUpperCase();
-      var evs = (st().events || []).filter(function (e) { return String(e.camera || '').toUpperCase() === key; }).map(normEvent);
+      var keys = [key, String(c.serial || '').toUpperCase(), String(c.did || '').toUpperCase()].filter(Boolean);
+      var evs = (st().events || []).filter(function (e) { return keys.indexOf(String(e.camera || '').toUpperCase()) >= 0; }).map(normEvent);
       var online = c.online !== false;
       var still = (d.latest && (d.latest.imageBk || d.latest.image)) || c.img || null;
       var name = c.name || c.fleetName || key;
