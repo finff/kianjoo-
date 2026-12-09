@@ -262,3 +262,5 @@ html.kjd-active .c73 > .c169 > .c170 { flex: none; overflow: visible; }
 .kjd-m-swapcap { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 6px; font-size: var(--kj-fs-sm); color: var(--kj-text-2); }
 .kjd-m-swapcap[hidden] { display: none; }
 .kjd-m-swapcap .kj-ico { width: 15px; height: 15px; }
+/* The proof keeps its 16:9 box — in a flex column the modal could squash it into a thin banner. */
+.kjd-m-proof { flex-shrink: 0; min-height: 200px; }
