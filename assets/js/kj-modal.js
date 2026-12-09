@@ -174,16 +174,6 @@
     var s = String(id);
     return (st().events || []).find(function (e) { return String(e.id) === s || String(e.ticket || '') === s; }) || null;
   }
-  function camKey(v) { return String(v || '').trim().toLowerCase(); }
-  function findCamera(id) {
-    var k = camKey(id), a = app();
-    var pool = (st().fleet || []).slice();
-    try { if (a && typeof a.livePool === 'function') pool = pool.concat(a.livePool() || []); } catch (e) { /* render-only helper */ }
-    pool = pool.concat(a && Array.isArray(a.camPool) ? a.camPool : []);
-    return pool.find(function (c) {
-      return [c.stream, c.serial, c.did, c.id, c.name].some(function (x) { return x != null && camKey(x) === k; });
-    }) || null;
-  }
   function profileOf(pid) {
     var s = st(), p = (s.people && s.people.profiles) || {};
     return p[pid] || null;
@@ -619,47 +609,10 @@
   });
 
   /* ======================================================================
-   * TYPE: camera  (id = stream label / serial / device id)
+   * TYPE: camera — registered by assets/js/pages/cameras.js (always loaded, before this
+   * file runs its deep-link boot): live player, stats, recent detections, device.
+   * Camera identity matching is KJPages.camKeys / camMatch (kj-pages.js).
    * ==================================================================== */
-  register('camera', {
-    kicker: 'Camera', icon: 'cctv', size: 'lg', skeleton: 'media',
-    load: function (ctx) {
-      var id = String(ctx.id);
-      var c = findCamera(id) || ctx.data || {};
-      var stream = c.stream || id;
-      return soft(api('/events/latest/' + encodeURIComponent(String(c.serial || stream).toLowerCase()))).then(function (r) {
-        var latest = r && r.event ? normEvent(r.event) : null;
-        if (!findCamera(id) && !latest && !(ctx.data && ctx.data.name)) throw new Error('Camera "' + id + '" is not registered');
-        return { c: c, stream: stream, latest: latest };
-      });
-    },
-    render: function (ctx, d) {
-      var c = d.c, key = String(d.stream).toUpperCase();
-      var keys = [key, c.serial, c.did, c.name, c.fleetName].map(function (x) { return String(x || '').toUpperCase(); }).filter(Boolean);
-      var dm = /(\d+)$/.exec(String(d.stream || '')); if (dm) keys.push('CAM' + (dm[1].length < 2 ? '0' : '') + dm[1]);
-      var evs = (st().events || []).filter(function (e) { return keys.indexOf(String(e.camera || '').toUpperCase()) >= 0; }).map(normEvent);
-      var online = c.online !== false;
-      var still = (d.latest && (d.latest.imageBk || d.latest.image)) || c.img || null;
-      var name = c.name || c.fleetName || key;
-      var bc = st().byCam || {}, bk = keys.filter(function (k) { return bc[k] != null; })[0];
-      var count24 = bk ? bc[bk] : undefined;
-      var open_ = evs.filter(function (e) { return e.status === 'open'; }).length;
-      var a = app();
-      return {
-        title: name, kicker: 'Camera · ' + key, icon: 'cctv', tone: online ? 'success' : 'danger',
-        body: media(still, name, chip(online ? 'Online' : 'Offline', online ? 'success' : 'danger', true)) +
-          '<div class="kj-grid-3">' + statTile('radar', count24 != null ? fmtN(count24) : fmtN(evs.length), 'Detections · 24 h', 'purple') +
-          statTile('bell-ring', fmtN(open_), 'Open alerts', open_ ? 'danger' : 'success') +
-          statTile('clock', d.latest ? ago(d.latest.ts) || '—' : '—', 'Last detection', '') + '</div>' +
-          section('Device', '<div class="kj-card">' + kv([['Name', name], ['Stream label', c.stream || d.stream], ['Serial', c.serial], ['Device ID', c.did],
-            ['Type', c.type], ['Status', online ? 'Online' : 'Offline'], ['Plant / location', c.plant || c.loc || c.zone]]) + '</div>') +
-          section('Recent detections on this camera', evs.length ? '<div class="kj-list">' + evs.slice(0, 8).map(eventRow).join('') + '</div>'
-            : (d.latest ? '<div class="kj-list">' + eventRow(d.latest) + '</div>' : empty('radar', 'No recent detections', 'Nothing detected on this camera in the live window.'))),
-        foot: a ? btn('page', 'Open camera page', 'external-link', 'kj-btn-primary') : '',
-        actions: { page: viaApp(function (a) { a.openCamera(String(c.stream || d.stream).toLowerCase()); }) }
-      };
-    }
-  });
 
   /* ======================================================================
    * TYPE: ticket  (id = ticket no or event uuid)
@@ -1150,5 +1103,8 @@
       link: link, btn: btn, minibars: minibars, hbars: hbars, eventRow: eventRow, normEvent: normEvent, api: api, soft: soft,
       fmtTime: fmtTime, fmtHM: fmtHM, fmtDate: fmtDate, fmtN: fmtN, ago: ago, dur: dur, today: today, viaApp: viaApp, app: app }
   };
+  // Page modules that load before this (deferred) file queue their modal types here.
+  (window.KJModalInit || []).forEach(function (fn) { try { fn(); } catch (e) { console.error(e); } });
+  window.KJModalInit = { push: function (fn) { try { fn(); } catch (e) { console.error(e); } } };
   void T;
 })();

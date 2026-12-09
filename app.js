@@ -3248,8 +3248,9 @@ class Component extends DCLogic {
     // (camAll), 24 h detection counts per camera / module, open incidents, the
     // policy matrix and the camera-point → plant mappings from Settings.
     const cxLocOf=(key)=>spCamLocCur[String(key||'').toLowerCase().replace(/[^a-z0-9]+/g,'')]||'';
-    // Detections are counted under the camera serial (CAM06); live tiles are keyed by stream (hcpkjcam6).
-    const cxCamNN=(s)=>{ const m=/(\d+)$/.exec(String(s||'')); return m?'CAM'+(m[1].length<2?'0':'')+m[1]:''; };
+    // Detections are counted under the camera serial (CAM06); live tiles are keyed by stream (hcpkjcam6) —
+    // KJPages.camKeys (kj-pages.js) lists every id a camera goes by.
+    const cxCamKeys=(c)=>(window.KJPages&&window.KJPages.camKeys)?window.KJPages.camKeys(c):[String(c.stream||c.id||'').toUpperCase(), String(c.serial||'').toUpperCase(), String(c.name||'').toUpperCase()];
     const cxPlantOf=(loc)=>{ if(!loc) return ''; if(locPlantsCur[loc]) return locPlantsCur[loc];
       const m=/\bplant\s*([a-z0-9]+)/i.exec(loc); return m?('Plant '+m[1].toUpperCase()):''; };
     const cxByCamRaw=st.byCam||{};
@@ -3298,11 +3299,11 @@ class Component extends DCLogic {
     const cxSeen={};
     const cxWall=livePool.slice().sort((a,b)=>(b.online!==false)-(a.online!==false))
       .filter(c=>{ const k=String(c.rtsp||c.stream||c.id||'').trim().toLowerCase(); if(!k||cxSeen[k]) return !k; cxSeen[k]=1; return true; })
-      .slice(0,8).map(c=>{ const on=c.online!==false; const key=String(c.stream||c.id||'').toUpperCase();
+      .slice(0,8).map(c=>{ const on=c.online!==false;
         const vsrc=(c.stream && on) ? this.videoSrc(c.stream) : '';
         const tg=this.wallTag('cx-'+(c.stream||String(c.id).toLowerCase()), c.stream, !!vsrc, on);
         const loc=cxLocOf(c.stream||c.id)||cxLocOf(c.name)||'';
-        const cnt=[key, String(c.serial||'').toUpperCase(), String(c.name||'').toUpperCase(), cxCamNN(c.stream)].map(k=>cxByCamRaw[k]).find(v=>v!=null);
+        const cnt=cxCamKeys(c).map(k=>cxByCamRaw[k]).find(v=>v!=null);
         // Location is what people know the camera by — title; the camera id goes to the subtext.
         return {hasLbTag:tg.has, lbTag:tg.text, lbTagCol:tg.col, name:loc||c.name||c.stream||c.id, sub:[loc?(c.name||c.stream||c.id):c.zone, N(cnt)+' det / 24 h'].filter(Boolean).join(' · '),
           hasVideo:!!vsrc, videoUrl:vsrc, camKey:'cx-'+(c.stream||String(c.id).toLowerCase()),

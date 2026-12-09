@@ -14,7 +14,8 @@
  * stall watchdog, same-camera mirroring). Elements that leave the DOM are never seen by
  * mountVideos again, so this file tears their HLS / relay connections down itself
  * (killVideo on unmount, on tile media swap, and a sweeper for closed camera modals).
- * The KJModal 'camera' type is re-registered here with a live player + recent detections.
+ * The KJModal 'camera' type (the only one — every camera link app-wide opens it) lives here:
+ * live player + stats + recent detections + monitoring + device.
  */
 (function () {
   'use strict';
@@ -304,24 +305,20 @@
     var prof = (st.people && st.people.profiles) || {};
     return Object.prototype.hasOwnProperty.call(prof, e.personId);
   }
-  /**
-   * Every id a camera's detections can be stored under: live stream label (hcpkjcam6), serial,
-   * device id / name (CAM06) and the CAMnn form of the stream's trailing number.
-   */
-  function camKeys(c, stream) {
-    var out = [];
-    [stream, c && c.stream, c && c.serial, c && c.did, c && c.id, c && c.name, c && c.fleetName].forEach(function (x) { x = up(x); if (x && out.indexOf(x) < 0) out.push(x); });
-    var m = /(\d+)$/.exec(String(stream || (c && c.stream) || ''));
-    if (m) { var k = 'CAM' + (m[1].length < 2 ? '0' : '') + m[1]; if (out.indexOf(k) < 0) out.push(k); }
-    return out;
+  // Every id a camera's detections can be stored under — shared helper (KJPages.camKeys / camMatch).
+  function camKeys(c, stream) { return window.KJPages.camKeys(c || stream, stream); }
+  /** This camera's detections from the live feed, newest first (the modal list and the stats tiles share it). */
+  function camEvents(st, ks) {
+    return (st.events || []).filter(function (e) { return window.KJPages.camMatch(e.camera, ks); })
+      .sort(function (x, y) { return tsOf(y.ts) - tsOf(x.ts); });
   }
-  function camModel(a, c) {
+  function camModel(a, c, hint) {
     var st = (a && a.state) || {};
     var stream = c.stream || '';
     var key = stream || low(c.id);
     var u = up(stream || c.id);
-    var ks = camKeys(c, stream || c.id);
-    var evs = (st.events || []).filter(function (e) { return ks.indexOf(up(e.camera)) >= 0; });
+    var ks = camKeys(c, stream || hint || c.id);
+    var evs = camEvents(st, ks);
     var locs = (st.appCfg && st.appCfg.cam_locations) || {};
     var zone = locs[low(stream)] || locs[stream] || (c.zone && c.zone !== '—' ? c.zone : '') || 'Unassigned';
     var devName = c.name || u;
@@ -340,7 +337,7 @@
     return {
       key: key, stream: stream, id: c.id || u, name: named ? zone : devName, devName: devName, zone: zone, online: online, vsrc: vsrc, still: still,
       img: c.still ? null : (c.img || null), rtsp: low(c.rtsp), count: count, open: evs.filter(function (e) { return e.status === 'open' && !routineFace(st, e); }).length,
-      last: last, notOnBridge: nob, serial: c.serial || '', direct: !!c.direct
+      last: last, notOnBridge: nob, serial: c.serial || '', direct: !!c.direct, keys: ks, evs: evs
     };
   }
   function findCam(a, id) {
@@ -1006,7 +1003,7 @@
   }
 
   /* ======================================================================
-   * KJModal 'camera' — live player + recent detections (overrides the generic one)
+   * KJModal 'camera' — the single camera modal (kj-modal.js has no generic one)
    * ==================================================================== */
   function liveBlock(a, c, stream, still, live) {
     var m = camModel(a, c || { stream: stream, online: true });
@@ -1101,12 +1098,11 @@
         });
       },
       render: function (ctx, d) {
-        var a = app(), st = (a && a.state) || {};
+        var a = app();
         var c = d.c, key = up(d.stream);
-        var m = camModel(a || { state: {} , videoSrc: function () { return ''; }, hasStill: function () { return false; }, notOnBridge: function () { return false; } }, c);
-        var keys = camKeys(c, d.stream);
-        var evs = (st.events || []).filter(function (e) { return keys.indexOf(up(e.camera)) >= 0; }).map(h.normEvent)
-          .sort(function (x, y) { return tsOf(y.ts) - tsOf(x.ts); });
+        var m = camModel(a || { state: {} , videoSrc: function () { return ''; }, hasStill: function () { return false; }, notOnBridge: function () { return false; } }, c, d.stream);
+        // Same matched list as the stats tiles (camModel), so "Recent detections" can't disagree with them.
+        var evs = m.evs.map(function (e) { return h.normEvent(e); });
         var still = (d.latest && (d.latest.imageBk || d.latest.image)) || c.img || null;
         var name = (m.name !== m.devName ? m.name : '') || c.name || (d.mv && d.mv.live && d.mv.live.name) || key;
         var live = d.mv && d.mv.live;
@@ -1143,12 +1139,9 @@
       }
     });
   }
-  registerCameraModal();
-  if (typeof document !== 'undefined' && !registerCameraModal.done) {
-    // kj-modal.js is a deferred script; it has run by DOMContentLoaded.
-    document.addEventListener('DOMContentLoaded', registerCameraModal);
-    window.addEventListener('load', registerCameraModal);
-  }
+  // kj-modal.js is deferred: register now if it is up, else it runs this queue when it loads.
+  if (window.KJModal) registerCameraModal();
+  else (window.KJModalInit = window.KJModalInit || []).push(registerCameraModal);
 
   /* ======================================================================
    * Module registration

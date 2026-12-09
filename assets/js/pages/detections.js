@@ -439,7 +439,8 @@
     var k = up(cam); if (!k) return '';
     var loc = window.KJPages && window.KJPages.camLoc ? window.KJPages.camLoc(cam) : '';
     if (loc) return loc;   // the camera's location name (Plant 1 Gate, Oven …)
-    var f = (st().fleet || []).find(function (c) { return up(c.stream) === k || up(c.serial) === k || up(c.did) === k; });
+    var P = window.KJPages;
+    var f = (st().fleet || []).find(function (c) { return P && P.camMatch ? P.camMatch(k, c) : (up(c.stream) === k || up(c.serial) === k || up(c.did) === k); });
     return f && f.name ? f.name : '';
   }
 

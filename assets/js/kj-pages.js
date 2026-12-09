@@ -289,9 +289,40 @@
   /** What to show for a camera: its location name, else the camera id. */
   function camLabel(cam) { return camLoc(cam) || String(cam || ''); }
 
+  /**
+   * Camera identity — the ONE place that knows a camera goes by several ids: its live-video
+   * stream label (hcpkjcam6), its Vision AI serial / device name (CAM06, what detections are
+   * stored under), its SenseStudio device id, and the CAMnn form of the stream's trailing number.
+   * camKeys(cam[, stream]) → every such id, upper-cased. `cam` is a camera row (fleet / live pool)
+   * or a bare id, which is resolved against the device registry first.
+   */
+  function camUp(v) { return String(v == null ? '' : v).trim().toUpperCase(); }
+  function camFind(id) {
+    var k = camUp(id); if (!k) return null;
+    var a = S.app || window.KJApp || null, st = (a && a.state) || {};
+    var pool = (st.fleet || []).concat(a && Array.isArray(a.camPool) ? a.camPool : []);
+    return pool.find(function (c) { return c && [c.stream, c.serial, c.did, c.id, c.name].some(function (x) { return x != null && camUp(x) === k; }); }) || null;
+  }
+  function camKeys(cam, stream) {
+    var c = cam && typeof cam === 'object' ? cam : null;
+    var id = c ? '' : String(cam == null ? '' : cam);
+    if (!c && id) c = camFind(id);
+    var out = [];
+    function add(x) { x = camUp(x); if (x && out.indexOf(x) < 0) out.push(x); }
+    [stream, id, c && c.stream, c && c.serial, c && c.did, c && c.id, c && c.name, c && c.fleetName].forEach(add);
+    var m = /(?:^|\D)(\d{1,3})$/.exec(String(stream || (c && c.stream) || id || '').trim());
+    if (m) add('CAM' + (m[1].length < 2 ? '0' : '') + m[1]);
+    return out;
+  }
+  /** Does a detection's camera field (CAM06 / cam06 / hcpkjcam6 …) belong to this camera (row, id or camKeys() list)? */
+  function camMatch(eventCamera, cam) {
+    var k = camUp(eventCamera); if (!k) return false;
+    return (Array.isArray(cam) ? cam : camKeys(cam)).indexOf(k) >= 0;
+  }
+
   var api = {
     _ver: 0,
-    camLoc: camLoc, camLabel: camLabel,
+    camLoc: camLoc, camLabel: camLabel, camKeys: camKeys, camMatch: camMatch, camFind: camFind,
     register: register, get: get, list: list, install: install,
     boot: boot, stop: stop, go: go, goLegacy: goLegacy,
     current: function () { return S.active; },
