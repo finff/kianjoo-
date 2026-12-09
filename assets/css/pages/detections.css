@@ -257,3 +257,8 @@ html.kjd-active .c73 > .c169 > .c170 { flex: none; overflow: visible; }
 .kjd-ppe-chip svg { width: 12px; height: 12px; }
 .kjd-ppe-chip.is-optional { opacity: .7; }
 .kjd-ppe-unk { font-size: 11px; color: var(--kj-text-muted, #8a94a6); }
+
+/* Episode strip → main proof image (kj-modal swapMain) */
+.kjd-m-swapcap { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 6px; font-size: var(--kj-fs-sm); color: var(--kj-text-2); }
+.kjd-m-swapcap[hidden] { display: none; }
+.kjd-m-swapcap .kj-ico { width: 15px; height: 15px; }

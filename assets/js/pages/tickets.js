@@ -25,6 +25,8 @@
 (function () {
   'use strict';
   /** Camera → its location name (Plant 1 Gate, Oven …), else the camera id. */
+  /** "… · CAM05" in a server title → "… · Waste Area - Plant 1". */
+  function camTitle(t, c) { t = String(t || ''); var l = camLbl(c); return c && l && l !== c ? t.split(String(c)).join(l) : t; }
   function camLbl(c) { return c ? ((window.KJPages && window.KJPages.camLabel) ? window.KJPages.camLabel(c) : String(c)) : ''; }
 
   /* ── constants ─────────────────────────────────────────── */
@@ -1569,7 +1571,7 @@
     if (grp) {
       var gal = members.length > 1 ? '<div class="kjt-ep-gal">' + members.map(function (m) {
         var img = m.image || m.imageBk;
-        return '<button type="button" class="kjt-ep-item" data-kj-modal="' + esc(spec('event', m.id)) + '" title="' + esc('Detection · ' + fullStamp(m.time || m.received)) + '">' +
+        return '<button type="button" class="kjt-ep-item" ' + (img ? 'data-kj-swap="' + esc(img) + '" data-kj-swap-id="' + esc(m.id) + '" aria-pressed="false"' : 'data-kj-modal="' + esc(spec('event', m.id)) + '"') + ' title="' + esc('Detection · ' + fullStamp(m.time || m.received)) + '">' +
           (img ? '<img src="' + esc(img) + '" alt="" loading="lazy">' : '<span class="kjt-ep-noimg">' + ico('image-off') + '</span>') +
           '<span>' + esc(fmtHM(m.time || m.received)) + '</span></button>';
       }).join('') + '</div>' : '';
@@ -1598,8 +1600,8 @@
     if (status !== 'resolved') foot += H.btn('resolve', 'Resolve', 'check-check');
     foot += H.btn('full', 'Open ticket workspace', 'external-link', 'kj-btn-primary');
     return {
-      title: n.title, kicker: 'Incident ticket ' + (n.ticket || '') + (count > 1 ? ' · ×' + count : ''), icon: 'ticket', tone: n.sev === 'critical' || n.sev === 'high' ? 'danger' : 'warn',
-      body: '<div class="kj-grid-2">' + H.media(n.image || n.imageBk, n.title) + '<div class="kj-card">' + H.kv([
+      title: camTitle(n.title, n.camera), kicker: 'Incident ticket ' + (n.ticket || '') + (count > 1 ? ' · ×' + count : ''), icon: 'ticket', tone: n.sev === 'critical' || n.sev === 'high' ? 'danger' : 'warn',
+      body: '<div class="kj-grid-2"><div>' + H.media(n.image || n.imageBk, n.title) + '<div class="kjt-ep-cap" data-kj-swap-cap hidden></div></div><div class="kj-card">' + H.kv([
           ['Ticket', n.ticket || '—'], ['Status', status],
           ['Camera', n.camera ? H.link('camera', n.camera, camLbl(n.camera) !== n.camera ? camLbl(n.camera) + ' (' + n.camera + ')' : n.camera) : '—', true],
           ['Zone', n.zone || n.location || '—'], ['Detected', first ? fmtStamp(first) : H.fmtTime(n.ts)],

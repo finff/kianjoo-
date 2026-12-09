@@ -314,6 +314,23 @@
     if (!(opts && opts.noHash)) writeHash();
   }
   function close() { if (stack.length) closeLayer(stack[stack.length - 1]); }
+  function swapMain(ctx, btn) {
+    var url = btn.getAttribute('data-kj-swap'), box = ctx.el.querySelector('.kj-media, .kjd-m-proof');
+    if (!url || !box) return;
+    var img = box.querySelector('img');
+    if (!img) { box.className = 'kj-media kj-media-zoom'; box.innerHTML = ''; img = document.createElement('img'); box.appendChild(img); }
+    img.src = url; img.alt = btn.getAttribute('title') || 'Detection image';
+    box.setAttribute('data-kj-modal', spec('image', url));
+    var grp = btn.parentNode;
+    if (grp) [].forEach.call(grp.querySelectorAll('[data-kj-swap]'), function (b) { b.classList.toggle('is-cur', b === btn); b.setAttribute('aria-pressed', String(b === btn)); });
+    var cap = ctx.el.querySelector('[data-kj-swap-cap]'), id = btn.getAttribute('data-kj-swap-id');
+    if (cap) {
+      cap.hidden = false;
+      cap.innerHTML = ico('eye') + '<span>' + esc('Viewing ' + (btn.getAttribute('title') || 'detection')) + '</span>' +
+        (id ? '<button type="button" class="kj-link" data-kj-modal="' + esc(spec('event', id)) + '">Open this detection</button>' : '');
+    }
+    box.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }
   /** Close the modal and open the Movement floor plan with this person's route (optionally on a given day). */
   function showOnPlan(pid, name, day) {
     while (stack.length) closeLayer(stack[stack.length - 1]);
@@ -376,6 +393,10 @@
     if (layer) {
       var ctx = stack.find(function (c) { return c.el === layer; });
       if (t.closest('[data-kj-close]')) { if (ctx) closeLayer(ctx); return; }
+      // Episode thumbnails (data-kj-swap="<image url>"): show that detection in the modal's main
+      // image instead of opening another modal; the caption links to the detection's own details.
+      var sw = t.closest('[data-kj-swap]');
+      if (sw && ctx) { ev.preventDefault(); swapMain(ctx, sw); return; }
       var act = t.closest('[data-kj-action]');
       if (act && ctx && ctx.actions[act.getAttribute('data-kj-action')]) {
         ev.preventDefault(); ctx.actions[act.getAttribute('data-kj-action')](ctx, act); return;

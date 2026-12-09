@@ -1251,9 +1251,10 @@
           ? '<figure class="kjd-m-proof" data-kj-modal="' + esc(spec('image', e.image)) + '"' + seedAttr({ label: e.title }) + ' title="Open full-size proof">' +
               '<img src="' + esc(e.image) + '" alt="' + esc('Proof: ' + e.title) + '">' +
               '<span class="kjd-m-tag is-' + (s ? s[1] : m[2]) + '">' + esc(tagTxt + conf) + '</span>' +
-              (camId ? '<span class="kjd-m-cap is-l">' + ico('cctv') + esc(camId + (e.zone ? ' · ' + e.zone : '')) + '</span>' : '') +
+              (camId ? '<span class="kjd-m-cap is-l">' + ico('cctv') + esc((camName(camId) || camId) + (e.zone ? ' · ' + e.zone : '')) + '</span>' : '') +
               '<span class="kjd-m-cap is-r">' + esc(e.ts ? new Date(e.ts).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) + ' ' + hms(e.ts) : '—') + '</span></figure>'
           : '<div class="kjd-m-proof is-empty">' + ico('image-off') + '</div>';
+        proof += '<div class="kjt-ep-cap kjd-m-swapcap" data-kj-swap-cap hidden></div>';
         var imgs = [[e.image, 'Trigger'], [e.imageBk, 'Scene'], [e.imageMatch, 'Enrolled']].filter(function (x) { return x[0]; });
         var thumbs = imgs.length > 1 ? '<div class="kjd-m-thumbs">' + imgs.map(function (x) {
           return '<button type="button" data-kj-modal="' + esc(spec('image', x[0])) + '"' + seedAttr({ label: e.title + ' · ' + x[1] }) + '><img src="' + esc(x[0]) + '" alt="' + esc(x[1]) + '" loading="lazy"><span>' + esc(x[1]) + (isWebp(x[0]) ? ' · webp' : '') + '</span></button>';
@@ -1276,7 +1277,7 @@
           '</div>';
 
         var strip = e.ep.items.length > 1 ? '<div class="kjd-m-strip">' + e.ep.items.slice(-12).map(function (x) {
-          return '<button type="button" class="' + (x.id === e.id ? 'is-cur' : '') + '" data-kj-modal="' + esc(spec('event', x.id)) + '" title="' + esc(x.title + ' · ' + hms(x.ts)) + '">' +
+          return '<button type="button" class="' + (x.id === e.id ? 'is-cur' : '') + '" ' + (x.image ? 'data-kj-swap="' + esc(x.image) + '" data-kj-swap-id="' + esc(x.id) + '"' : 'data-kj-modal="' + esc(spec('event', x.id)) + '"') + ' title="' + esc(x.title + ' · ' + hms(x.ts)) + '">' +
             (x.image ? '<img src="' + esc(x.image) + '" alt="" loading="lazy">' : '<span class="kjd-m-noimg">' + ico(modOf(x.mod)[1]) + '</span>') + '<span>' + esc(hm(x.ts)) + '</span></button>';
         }).join('') + '</div>' : '';
         var span = '<div class="kjd-m-span"><div class="kjd-m-span-bar">' +

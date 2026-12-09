@@ -521,3 +521,9 @@ span.kj-skel.kjt-thumb { border: 0; }
   .kjr-actions .kj-btn { flex: 1 1 100%; justify-content: center; }
   .kjr-hint { text-align: left; }
 }
+
+/* Episode thumbnail → main image (kj-modal swapMain) */
+.kjt-ep-item.is-cur { border-color: var(--kj-primary); box-shadow: 0 0 0 2px var(--kj-primary-soft); }
+.kjt-ep-cap, .kjd-m-swapcap { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 6px; font-size: var(--kj-fs-sm); color: var(--kj-text-2); }
+.kjt-ep-cap[hidden], .kjd-m-swapcap[hidden] { display: none; }
+.kjt-ep-cap .kj-ico, .kjd-m-swapcap .kj-ico { width: 15px; height: 15px; }
