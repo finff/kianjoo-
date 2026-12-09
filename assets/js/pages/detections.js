@@ -455,7 +455,7 @@
       camera: up(e.camera || e.stream || e.device_serial || ''), device: e.device || e.device_name || '',
       zone: e.zone || e.location || e.policy || e.policy_name || '', ts: toMs(e.ts || e.time || e.trigger_time || e.received_at || e.received || e.start),
       status: e.status || '', image: e.image || img.trigger || null, imageBk: e.imageBk || img.background || null,
-      imageMatch: e.imageMatch || img.match || null,
+      imageMatch: e.imageMatch || img.match || null, box: e.box || pxBox(e.detect),
       person: e.person || e.name || e.person_name || e.who || '', personId: String(e.personId || e.person_id || ''),
       ticket: e.ticket || e.ticket_no || e.groupTicket || null, conf: e.conf || '', finding: '', raw: e,
       // Incident episode (feed.php / lib/IncidentGroups.php): repeats of the same violation share groupId.
@@ -1183,6 +1183,49 @@
    * KJModal 'event' — richer detection detail (replaces the M2 default)
    * kj-modal.js is deferred (loads after this file), so register once it exists.
    * ==================================================================== */
+  /* ── Target box on the detection modal's proof image ───────────────────
+   * SenseTime / Vision AI `detect` = pixel box in the full scene frame (images.background):
+   * VAI {left, top, width, height}, SenseStudio push {left, top, right, bottom}.
+   * DashboardMapper sends it as box {x, y, w, h, ref:'scene'}; raw /events rows carry detect. */
+  function pxBox(d) {
+    if (!d || typeof d !== 'object' || d.left == null || d.top == null) return null;
+    var l = +d.left, t = +d.top, w = d.width != null ? +d.width : +d.right - l, hh = d.height != null ? +d.height : +d.bottom - t;
+    return isFinite(l) && isFinite(t) && w > 0 && hh > 0 && l >= 0 && t >= 0 ? { x: l, y: t, w: w, h: hh, ref: 'scene' } : null;
+  }
+  function absUrl(u) { var a = document.createElement('a'); a.href = String(u || ''); return a.href; }
+  function boxLabel(e) {
+    var c = e.conf && +e.conf > 0 && +e.conf <= 1 ? ' ' + Math.round(+e.conf * 100) + '%' : '';
+    var w = { face: e.person ? e.person : 'FACE', forklift: 'FORKLIFT', ppe: 'PERSON', fire: 'FIRE / SMOKE', intr: 'INTRUDER' }[e.mod] || 'TARGET';
+    return w + c;
+  }
+  /* Shows the box only while the main proof <img> shows the scene image it was measured in
+   * (the episode strip / thumbnails swap the src via kj-modal.js swapMain) and maps it through
+   * object-fit: contain letterboxing using the image's natural size. */
+  function mountProofBox(ctx, e) {
+    var fig = ctx.el.querySelector('.kjd-m-proof'), img = fig && fig.querySelector('img'), lay = fig && fig.querySelector('.kjd-m-boxes');
+    if (!img || !lay || !e.box) return;
+    var refU = e.box.ref === 'scene' ? e.imageBk : e.image, ref = refU ? absUrl(refU) : '', b = e.box;
+    var rect = lay.querySelector('.kjd-m-box');
+    function hide() { lay.hidden = true; }
+    function place() {
+      var nw = img.naturalWidth, nh = img.naturalHeight, cw = img.clientWidth, ch = img.clientHeight;
+      if (!ref || img.src !== ref || !img.complete || !nw || !nh || !cw || !ch) return hide();
+      if (b.x + b.w > nw * 1.02 || b.y + b.h > nh * 1.02) return hide();   // box not in this frame's pixel space
+      var k = Math.min(cw / nw, ch / nh), ox = (cw - nw * k) / 2, oy = (ch - nh * k) / 2;
+      var x = ox + b.x * k, y = oy + b.y * k, w = Math.min(b.w, nw - b.x) * k, hh = Math.min(b.h, nh - b.y) * k;
+      rect.style.left = (x / cw * 100) + '%'; rect.style.top = (y / ch * 100) + '%';
+      rect.style.width = (w / cw * 100) + '%'; rect.style.height = (hh / ch * 100) + '%';
+      rect.classList.toggle('is-low', y < 22);   // label inside the box when it touches the top edge
+      lay.hidden = false;
+    }
+    img.addEventListener('load', place);
+    img.addEventListener('error', hide);
+    if (window.MutationObserver) new MutationObserver(function () { if (img.src !== ref) hide(); else place(); }).observe(img, { attributes: true, attributeFilter: ['src'] });
+    if (window.ResizeObserver) new ResizeObserver(place).observe(fig);
+    else window.addEventListener('resize', function onR() { if (!document.contains(fig)) window.removeEventListener('resize', onR); else place(); });
+    place();
+  }
+
   function registerEventModal() {
     var M = window.KJModal;
     if (!M || !M.register || !M.h) return false;
@@ -1252,6 +1295,7 @@
         var proof = e.image
           ? '<figure class="kjd-m-proof" data-kj-modal="' + esc(spec('image', e.image)) + '"' + seedAttr({ label: e.title }) + ' title="Open full-size proof">' +
               '<img src="' + esc(e.image) + '" alt="' + esc('Proof: ' + e.title) + '">' +
+              (e.box ? '<span class="kjd-m-boxes" aria-hidden="true" hidden><span class="kjd-m-box is-' + (s ? s[1] : m[2]) + '"><b>' + esc(boxLabel(e)) + '</b></span></span>' : '') +
               '<span class="kjd-m-tag is-' + (s ? s[1] : m[2]) + '">' + esc(tagTxt + conf) + '</span>' +
               (camId ? '<span class="kjd-m-cap is-l">' + ico('cctv') + esc((camName(camId) || camId) + (e.zone ? ' · ' + e.zone : '')) + '</span>' : '') +
               '<span class="kjd-m-cap is-r">' + esc(e.ts ? new Date(e.ts).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) + ' ' + hms(e.ts) : '—') + '</span></figure>'
@@ -1259,7 +1303,7 @@
         proof += '<div class="kjt-ep-cap kjd-m-swapcap" data-kj-swap-cap hidden></div>';
         var imgs = [[e.image, 'Trigger'], [e.imageBk, 'Scene'], [e.imageMatch, 'Enrolled']].filter(function (x) { return x[0]; });
         var thumbs = imgs.length > 1 ? '<div class="kjd-m-thumbs">' + imgs.map(function (x) {
-          return '<button type="button" data-kj-modal="' + esc(spec('image', x[0])) + '"' + seedAttr({ label: e.title + ' · ' + x[1] }) + '><img src="' + esc(x[0]) + '" alt="' + esc(x[1]) + '" loading="lazy"><span>' + esc(x[1]) + (isWebp(x[0]) ? ' · webp' : '') + '</span></button>';
+          return '<button type="button" class="' + (x[0] === e.image && x[1] === 'Trigger' ? 'is-cur' : '') + '" data-kj-swap="' + esc(x[0]) + '" title="' + esc(e.title + ' · ' + x[1]) + '"><img src="' + esc(x[0]) + '" alt="' + esc(x[1]) + '" loading="lazy"><span>' + esc(x[1]) + (isWebp(x[0]) ? ' · webp' : '') + (e.box && x[1] === 'Scene' ? ' · box' : '') + '</span></button>';
         }).join('') + '</div>' : '';
 
         var who = e.personId ? h.link('person', e.personId, e.person || ('#' + e.personId), { name: e.person }) : esc(e.person || 'Unidentified');
@@ -1323,6 +1367,7 @@
           title: e.title, kicker: m[0] + ' · detection details', icon: m[1], tone: s ? s[1] : m[2],
           body: kind + proof + thumbs + grid + h.section('Timeline · first → last', span) + ai + (e.raw && e.raw.policyDesc ? h.section('Policy', '<div class="kj-card-flat kj-text-2">' + esc(e.raw.policyDesc) + '</div>') : '') + h.section('Activity', log),
           foot: foot,
+          mount: function (c) { mountProofBox(c, e); },
           actions: {
             ack: triage('ack', 'Acknowledged'), resolve: triage('resolve', 'Marked resolved'), assign: triage('assign', 'Assigned to you'),
             cam: function () { M.open('camera', camId); },

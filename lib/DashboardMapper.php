@@ -53,6 +53,9 @@ final class DashboardMapper
             // behind it, and the enrolled profile photo it matched against.
             'imageBk'    => $e['images']['background'] ?? null,
             'imageMatch' => $e['images']['match'] ?? null,
+            // Target bounding box (px) from the SenseTime / Vision AI `detect` record — measured in
+            // the full scene frame (images.background), not the trigger crop. Null when absent.
+            'box'        => self::detectPx($e),
             'person'     => Text::latin($e['person_name'] ?? '', ''),
             'personId'   => (string) ($e['person_id'] ?? ''),
             'similarity' => (string) ($e['similarity'] ?? ''),
@@ -416,6 +419,34 @@ final class DashboardMapper
             }
         }
         return null;
+    }
+
+    /**
+     * The event's `detect` box as pixel {x, y, w, h} in the scene (background) image.
+     * Vision AI eventSearch sends {left, top, width, height}; SenseStudio push sends
+     * {left, top, right, bottom}. The client normalises against the scene image's natural size.
+     */
+    public static function detectPx(array $e): ?array
+    {
+        $d = $e['detect'] ?? null;
+        if (!is_array($d) || !isset($d['left'], $d['top'])) {
+            return null;
+        }
+        $l = (float) $d['left'];
+        $t = (float) $d['top'];
+        if (isset($d['width'], $d['height'])) {
+            $w = (float) $d['width'];
+            $h = (float) $d['height'];
+        } elseif (isset($d['right'], $d['bottom'])) {
+            $w = (float) $d['right'] - $l;
+            $h = (float) $d['bottom'] - $t;
+        } else {
+            return null;
+        }
+        if ($l < 0 || $t < 0 || $w <= 0 || $h <= 0) {
+            return null;
+        }
+        return ['x' => (int) round($l), 'y' => (int) round($t), 'w' => (int) round($w), 'h' => (int) round($h), 'ref' => 'scene'];
     }
 
     private static function boxOf(array $e, string $sev): ?array

@@ -216,7 +216,20 @@ html.kjd-active .c73 > .c169 > .c170 { flex: none; overflow: visible; }
 .kjd-m-cap.is-l { left: 10px; } .kjd-m-cap.is-r { right: 10px; }
 .kjd-m-thumbs { display: flex; gap: var(--kj-s-2); flex-wrap: wrap; }
 .kjd-m-thumbs button { border: 2px solid transparent; padding: 0; border-radius: var(--kj-r-sm); overflow: hidden; background: none; cursor: zoom-in; position: relative; }
-.kjd-m-thumbs button:hover { border-color: var(--kj-primary); }
+.kjd-m-thumbs button:hover, .kjd-m-thumbs button.is-cur { border-color: var(--kj-primary); }
+.kjd-m-thumbs button[data-kj-swap] { cursor: pointer; }
+/* Target box (SenseTime / Vision AI detect) over the proof image — placed by detections.js mountProofBox */
+.kjd-m-boxes { position: absolute; inset: 0; pointer-events: none; }
+.kjd-m-boxes[hidden] { display: none; }
+.kjd-m-box { --kjd-box: var(--kj-orange); position: absolute; border: 2px solid var(--kjd-box); border-radius: 3px; box-shadow: 0 0 0 1px rgba(0, 0, 0, .55), inset 0 0 0 1px rgba(0, 0, 0, .35); }
+.kjd-m-box b { position: absolute; left: -2px; bottom: 100%; margin-bottom: 2px; background: var(--kjd-box); color: #fff; font-size: 10px; font-weight: var(--kj-fw-semi); line-height: 1.5; padding: 0 5px; border-radius: 3px; white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis; font-family: var(--kj-font-mono); }
+.kjd-m-box.is-low b { bottom: auto; top: 0; margin: 2px 0 0 2px; left: 0; }
+.kjd-m-box.is-danger { --kjd-box: var(--kj-danger); }
+.kjd-m-box.is-warn { --kjd-box: var(--kj-warn); }
+.kjd-m-box.is-warn b { color: #1d1300; }
+.kjd-m-box.is-success { --kjd-box: var(--kj-success); }
+.kjd-m-box.is-info { --kjd-box: var(--kj-info); }
+.kjd-m-box.is-primary, .kjd-m-box.is-purple { --kjd-box: var(--kj-primary); }
 .kjd-m-thumbs img { width: 96px; height: 60px; object-fit: cover; display: block; }
 .kjd-m-thumbs span { position: absolute; left: 4px; bottom: 3px; font-size: 10px; color: #fff; background: rgba(0, 0, 0, .55); border-radius: 3px; padding: 0 4px; }
 .kjd-m-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 var(--kj-s-6); }
