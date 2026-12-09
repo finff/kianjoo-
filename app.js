@@ -2697,7 +2697,7 @@ class Component extends DCLogic {
     // ===== POC SETTINGS — camera points + PPE requirement matrix =====
     const spLocOpts=((ap&&ap.poc_locations&&ap.poc_locations.length)?ap.poc_locations
       :['Plant 1 Guard Post','Plant 2 Guard Post','Lobby Entrance','8 Color Entrance','Conventional Entrance','Line 5','Waste Area — Spot 9']);
-    const spCamLocCur={...((ap&&ap.cam_locations)||{}), ...((ad.cam_locations)||{})};
+    const spCamLocCur={...((window.TMNS&&window.TMNS.camLocs)||{}), ...((ap&&ap.cam_locations)||{}), ...((ad.cam_locations)||{})};
     const pocStreams=(()=>{ const seen={}; const out=[];
       (st.fleet||[]).forEach(f=>{ const k=String(f.stream||'').toLowerCase(); if(k&&!seen[k]){ seen[k]=1; out.push({key:k, name:f.name||k}); }});
       (st.events||[]).forEach(e=>{ const k=String(e.camera||'').toLowerCase(); if(k&&!seen[k]){ seen[k]=1; out.push({key:k, name:e.device||e.camera}); }});
@@ -3247,7 +3247,9 @@ class Component extends DCLogic {
     // Built from data the feed already delivers: the VisionAI device registry
     // (camAll), 24 h detection counts per camera / module, open incidents, the
     // policy matrix and the camera-point → plant mappings from Settings.
-    const cxLocOf=(key)=>spCamLocCur[String(key||'').toLowerCase()]||'';
+    const cxLocOf=(key)=>spCamLocCur[String(key||'').toLowerCase().replace(/[^a-z0-9]+/g,'')]||'';
+    // Detections are counted under the camera serial (CAM06); live tiles are keyed by stream (hcpkjcam6).
+    const cxCamNN=(s)=>{ const m=/(\d+)$/.exec(String(s||'')); return m?'CAM'+(m[1].length<2?'0':'')+m[1]:''; };
     const cxPlantOf=(loc)=>{ if(!loc) return ''; if(locPlantsCur[loc]) return locPlantsCur[loc];
       const m=/\bplant\s*([a-z0-9]+)/i.exec(loc); return m?('Plant '+m[1].toUpperCase()):''; };
     const cxByCamRaw=st.byCam||{};
@@ -3284,7 +3286,8 @@ class Component extends DCLogic {
     const cxTop=Object.entries(cxByCamRaw).map(([k,v])=>[k,N(v)]).filter(x=>x[1]>0).sort((a,b)=>b[1]-a[1]).slice(0,8);
     const cxTopMax=Math.max(1,...cxTop.map(x=>x[1]));
     const cxByCam=cxTop.map(([k,v])=>{ const c=cxCams.find(x=>x.key===k||String(x.stream).toUpperCase()===k);
-      return {label:c?c.name:k, sub:c?[k, c.loc].filter(Boolean).join(' · '):'', value:fmtN(v), w:Math.round(100*v/cxTopMax)+'%', col:'var(--brand)',
+      const loc=cxLocOf(k)||(c&&c.loc)||'';
+      return {label:loc||(c?c.name:k), sub:[k, loc?'':(c&&c.loc)].filter(Boolean).join(' · '), value:fmtN(v), w:Math.round(100*v/cxTopMax)+'%', col:'var(--brand)',
         onClick:()=>this.openCamera(c?(c.stream||String(c.id).toLowerCase()):k.toLowerCase())}; });
     const bt2=st.byType||{};
     const cxModParts=[['Face & Body',N(bt2.face),'var(--brand)'],['PPE',N(bt2.ppe),'var(--gold)'],['Intrusion / Restricted',N(bt2.intr),'var(--crit)'],['Forklift',N(bt2.forklift),'var(--high)'],['Fire & Smoke',N(bt2.fire),'var(--purple)']];
@@ -3298,7 +3301,10 @@ class Component extends DCLogic {
       .slice(0,8).map(c=>{ const on=c.online!==false; const key=String(c.stream||c.id||'').toUpperCase();
         const vsrc=(c.stream && on) ? this.videoSrc(c.stream) : '';
         const tg=this.wallTag('cx-'+(c.stream||String(c.id).toLowerCase()), c.stream, !!vsrc, on);
-        return {hasLbTag:tg.has, lbTag:tg.text, lbTagCol:tg.col, name:c.name||c.stream||c.id, sub:[cxLocOf(c.stream||c.id)||c.zone, N(cxByCamRaw[key])+' det / 24 h'].filter(Boolean).join(' · '),
+        const loc=cxLocOf(c.stream||c.id)||cxLocOf(c.name)||'';
+        const cnt=[key, String(c.serial||'').toUpperCase(), String(c.name||'').toUpperCase(), cxCamNN(c.stream)].map(k=>cxByCamRaw[k]).find(v=>v!=null);
+        // Location is what people know the camera by — title; the camera id goes to the subtext.
+        return {hasLbTag:tg.has, lbTag:tg.text, lbTagCol:tg.col, name:loc||c.name||c.stream||c.id, sub:[loc?(c.name||c.stream||c.id):c.zone, N(cnt)+' det / 24 h'].filter(Boolean).join(' · '),
           hasVideo:!!vsrc, videoUrl:vsrc, camKey:'cx-'+(c.stream||String(c.id).toLowerCase()),
           bg:c.img?`url('${c.img}') center/cover no-repeat, ${c.scene||'#0c0f1d'}`:(c.scene||'linear-gradient(160deg,#141830,#0c0f1d)'),
           liveLabel:on?'Live':'Offline', liveBg:on?'var(--crit)':'var(--text3)',
