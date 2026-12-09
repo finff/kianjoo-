@@ -683,11 +683,28 @@
       '</div>';
   }
 
+  // Pin secondary info: location (only when it differs from the label) + camera id, e.g. "Oven (CAM06)".
+  function pinParts(p) {
+    var loc = p.location && low(p.location) !== low(p.label) ? String(p.location) : '';
+    var id = p.camera_id ? up(p.camera_id) : String(p.camera_name || '');
+    if (id && (low(id) === low(p.label) || low(id) === low(loc))) id = '';
+    return { loc: loc, id: id };
+  }
+  function pinSub(p) {
+    var x = pinParts(p);
+    return x.loc ? x.loc + (x.id ? ' (' + x.id + ')' : '') : x.id;
+  }
+  function pinTitle(p) {
+    var x = pinParts(p);
+    return String(p.label || '') + (x.loc ? ' · ' + x.loc : '') + (x.id ? ' (' + x.id + ')' : '');
+  }
+
   function pinHtml(p, tone, edit) {
     var cam = p.camera_id;
     var open = !edit && cam ? ' data-kj-modal="' + esc(spec('camera', cam)) + '"' : '';
+    var tip = esc(pinTitle(p));
     return '<div class="kjc-pin ' + tone + (edit ? ' is-edit' : '') + '" data-pin="' + p.id + '" data-x="' + N(p.x_pct) + '" data-y="' + N(p.y_pct) + '">' +
-      '<button type="button" class="kjc-pin-dot"' + open + ' aria-label="' + esc(p.label + (p.location ? ' · ' + p.location : '')) + '" title="' + esc(p.label + (p.location ? ' · ' + p.location : '')) + '">' + ico('cctv') + '</button>' +
+      '<button type="button" class="kjc-pin-dot"' + open + ' aria-label="' + tip + '" title="' + tip + '">' + ico('cctv') + '</button>' +
       '<span class="kjc-pin-lbl">' + esc(p.label) + '</span>' +
       (edit ? '<button type="button" class="kjc-pin-x" data-kjc-act="unpin" data-v="' + p.id + '" aria-label="Remove ' + esc(p.label) + ' from this plan" title="Remove from plan">' + ico('x') + '</button>' : '') +
       '</div>';
@@ -702,7 +719,7 @@
         if (tone === 'is-on' || tone === 'is-alert') on++; else if (tone === 'is-off') off++;
         var tag = p.camera_id ? 'button type="button" data-kj-modal="' + esc(spec('camera', p.camera_id)) + '"' : 'div';
         return '<' + tag + ' class="kj-list-item kjc-fp-row"><span class="kjc-dot ' + tone + '"></span><div class="kj-list-main">' +
-          '<div class="kj-list-title kj-truncate">' + esc(p.label) + '</div><div class="kj-list-sub kj-truncate">' + esc(p.location || (p.camera_id ? up(p.camera_id) : '')) + '</div></div>' +
+          '<div class="kj-list-title kj-truncate">' + esc(p.label) + '</div><div class="kj-list-sub kj-truncate">' + esc(pinSub(p)) + '</div></div>' +
           ico('chevron-right') + '</' + (p.camera_id ? 'button' : 'div') + '>';
       }).join('');
       var unplaced = (f.cams || []).filter(function (c) { return !(c.pins || []).length; }).length;
