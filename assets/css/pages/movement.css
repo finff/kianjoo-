@@ -52,6 +52,12 @@
 .mv-person-txt b { font-size: var(--kj-fs-md); color: var(--kj-text); }
 .mv-person-check { color: var(--kj-primary); display: inline-flex; }
 .mv-person-check .kj-ico { width: 22px; height: 22px; }
+.mv-person-clear { flex: none; margin-left: calc(var(--kj-s-1) * -1); }
+.mv-reset { display: inline-flex; align-items: center; gap: 4px; background: none; border: 0; padding: 2px 4px; border-radius: var(--kj-r-sm); color: var(--kj-primary); font: inherit; font-size: var(--kj-fs-xs); font-weight: var(--kj-fw-medium, 500); cursor: pointer; }
+.mv-reset:hover { text-decoration: underline; }
+.mv-reset:focus-visible, .mv-person-clear:focus-visible { outline: 2px solid var(--kj-primary); outline-offset: 2px; }
+.mv-reset[hidden] { display: none; }
+.mv-reset .kj-ico { width: 14px; height: 14px; }
 
 /* date + range */
 .mv-date { position: relative; display: flex; align-items: center; }

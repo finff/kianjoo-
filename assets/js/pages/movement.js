@@ -210,13 +210,13 @@
     var box = q('[data-mv-side]'); if (!box) return;
     var p = S.person, sm = (S.path && S.path.summary) || {};
     var search = S.viewer
-      ? '<div class="mv-sec"><div class="mv-sec-title">Find a person</div>' +
+      ? '<div class="mv-sec"><div class="mv-sec-title kj-row"><span>Find a person</span><span class="kj-spacer"></span>' + resetLink() + '</div>' +
           '<div class="mv-search">' + ico('search') +
             '<input type="search" class="kj-input" placeholder="Name or staff ID" autocomplete="off" data-mv-q value="' + esc(S.q) + '" aria-label="Find a person">' +
             (S.q ? '<button type="button" class="kj-btn kj-btn-ghost kj-btn-icon kj-btn-sm" data-mv-act="clear-q" aria-label="Clear">' + ico('x') + '</button>' : '') +
           '</div><div class="mv-results" data-mv-results></div>' +
           (p ? personCard(p, true) : '') + '</div>'
-      : '<div class="mv-sec"><div class="mv-sec-title">My movement</div>' + (p ? personCard(p, false) : '<div class="kj-help">Your own detections on the factory cameras.</div>') + '</div>';
+      : '<div class="mv-sec"><div class="mv-sec-title kj-row"><span>My movement</span><span class="kj-spacer"></span>' + resetLink() + '</div>' + (p ? personCard(p, false) : '<div class="kj-help">Your own detections on the factory cameras.</div>') + '</div>';
     box.innerHTML = search +
       '<div class="mv-sec"><label class="mv-sec-title" for="mv-date">Date</label>' +
         '<div class="mv-date">' + ico('calendar') + '<input id="mv-date" type="date" class="kj-input" data-mv-date value="' + esc(S.date) + '" max="' + esc(todayStr()) + '"></div></div>' +
@@ -247,8 +247,15 @@
         '<span class="mv-person-txt"><b class="kj-truncate">' + esc(p.name || ('#' + p.person_id)) + '</b>' +
         '<span class="kj-truncate">' + esc(p.staff_id || (p.known === false ? 'Unregistered face' : '—')) + '</span>' +
         '<span class="kj-truncate">' + esc(p.department || '') + '</span></span></button>' +
-      (viewer ? '<span class="mv-person-check">' + ico('circle-check') + '</span>' : '') + '</div>';
+      (viewer ? '<span class="mv-person-check">' + ico('circle-check') + '</span>' +
+        '<button type="button" class="kj-btn kj-btn-ghost kj-btn-icon kj-btn-sm mv-person-clear" data-mv-act="clear-person" aria-label="Clear selected person" title="Clear selected person">' + ico('x') + '</button>' : '') + '</div>';
   }
+  /** "Reset filters" link — shown only while something differs from the defaults (no person, today, all day). */
+  function isDefault() { return !(S.viewer && S.person) && S.date === todayStr() && S.from === 0 && S.to === 1439; }
+  function resetLink() {
+    return '<button type="button" class="mv-reset" data-mv-act="reset-filters" data-mv-reset' + (isDefault() ? ' hidden' : '') + '>' + ico('rotate-ccw') + 'Reset filters</button>';
+  }
+  function paintReset() { var b = q('[data-mv-reset]'); if (b) b.hidden = isDefault(); }
   function summaryCard(p, sm) {
     if (!p && S.viewer) {
       return '<div class="mv-summary is-empty">' + emptyBox({ lottie: 'face-scan', icon: 'scan-face', title: 'Pick a person',
@@ -304,6 +311,14 @@
       if (!S || seq !== S.qSeq) return;
       var box = q('[data-mv-results]'); if (box) { box.classList.add('is-open'); box.innerHTML = '<div class="kj-help mv-results-none">' + esc(e.message || 'Search failed') + '</div>'; }
     });
+  }
+  /** Deselect the person (viewer tier); `all` also resets date → today, time → all day. Keeps the floor plan. */
+  function clearPerson(all) {
+    stopPlay(); S.active = -1; S.cursor = null;
+    if (S.viewer) { S.person = null; S.q = ''; S.results = null; S.pathSeq++; S.pathBusy = false; S.pathErr = ''; }
+    if (all) { S.date = todayStr(); S.from = 0; S.to = 1439; clearTimeout(S.rT); }
+    renderSide();
+    loadPath();
   }
   function pickPerson(p) {
     S.person = p; S.q = ''; S.results = null;
@@ -539,6 +554,7 @@
   }
   function loadPath(quiet) {
     if (!S) return;
+    paintReset();
     if (S.viewer && !S.person) { S.path = null; paintAll(); return; }
     var seq = ++S.pathSeq;
     S.pathBusy = true; S.pathErr = '';
@@ -959,6 +975,8 @@
       }
       case 'play': togglePlay(); return;
       case 'restart': stopPlay(); S.active = -1; S.cursor = null; paintTrail(); paintPins(); paintTimeline(); return;
+      case 'clear-person': clearPerson(false); var qi = q('[data-mv-q]'); if (qi) qi.focus(); return;
+      case 'reset-filters': clearPerson(true); return;
       case 'clear-q': S.q = ''; S.results = null; renderSide(); var inp = q('[data-mv-q]'); if (inp) inp.focus(); return;
       case 'range': {
         var k = a.getAttribute('data-mv-range-key'), now = new Date(), nm = now.getHours() * 60 + now.getMinutes();
