@@ -480,7 +480,8 @@
       tile('ticket', '4 tiers', 'SLA policy', 'orange', 'settings/tickets') + '</div>';
     if (!st && S.err.settings) return sec(m, '', tiles + errBox('settings', 'settings'));
     var demo = !!ast.demo;
-    var data = card({ icon: 'database', tone: demo ? 'warn' : 'success', title: 'Data source', sub: demo ? 'Showing dummy sample data in this browser' : 'Live SenseStudio detections',
+    // Data source / demo data card hidden — shown only while this browser is still in demo mode, so it can be switched back to live.
+    var data = !demo ? '' : card({ icon: 'database', tone: demo ? 'warn' : 'success', title: 'Data source', sub: demo ? 'Showing dummy sample data in this browser' : 'Live SenseStudio detections',
       body: '<div class="kjs-rows">' + row('flask-conical', 'Demo data', 'Dummy data for presentations — only this browser switches; the server keeps recording live detections.', sw('demo', demo, null, 'Demo data')) +
         row('play', 'Detection simulator', 'Generates a week of realistic detections through the real ingest pipeline (DEMO… cameras, KJ-01xx employees). Simulated events send no e-mail.', '',
           btn('sim', 'Generate demo detections', 'sparkles', 'kj-btn-primary kj-btn-sm', 'run') + btn('sim', 'Remove demo data', 'trash-2', 'kj-btn-ghost kj-btn-sm', 'reset')) +
