@@ -1764,10 +1764,11 @@
       <sc-if value="{{ isMovement }}" hint-placeholder-val="{{ false }}">
       <div class="c207">
         <div class="att-bar">
-          <span class="sel-lab">From</span>
-          <input class="c665 att-date" type="date" dc-value="{{ mvFrom }}" onChange="{{ onMvFrom }}">
-          <span class="sel-lab">To</span>
-          <input class="c665 att-date" type="date" dc-value="{{ mvTo }}" onChange="{{ onMvTo }}">
+          <span class="sel-lab">Day</span>
+          <button class="c185 chip" onClick="{{ mvPrevDay }}" title="Previous day">‹ Prev day</button>
+          <input class="c665 att-date" type="date" dc-value="{{ mvDate }}" onChange="{{ onMvDate }}" title="Movement log shows one day at a time">
+          <button class="c185 chip" onClick="{{ mvNextDay }}" disabled="{{ mvNextOff }}" title="Next day">Next day ›</button>
+          <button class="c185 {{ mvTodayCls }}" onClick="{{ mvToday }}">Today</button>
           <input class="c665 mv-search" value="{{ mvQ }}" onInput="{{ onMvQ }}" placeholder="Search name or staff ID">
           <button class="c185 {{ mvUnknownCls }}" onClick="{{ toggleMvUnknown }}">Include unknown people</button>
           <button class="c185 chip" onClick="{{ reloadMv }}">⟳ Refresh</button>
@@ -1796,13 +1797,13 @@
         </sc-if>
 
         <div class="att-panel">
-          <div class="c129">Movement log</div>
+          <div class="c129">Movement log · {{ mvDayLabel }}</div>
           <div class="att-thead mv-cols">
             <span>TIME</span><span>EMPLOYEE</span><span>FROM</span><span></span><span>TO</span><span>TIME BETWEEN</span>
           </div>
           <sc-for list="{{ mvRows }}" as="r" hint-placeholder-count="6">
             <div class="att-row mv-cols">
-              <div class="mv-time"><b>{{ r.time }}</b><span>{{ r.date }}</span></div>
+              <div class="mv-time"><b>{{ r.time }}</b></div>
               <div><div class="att-name" data-kj-modal="{{ r.kjm }}">{{ r.name }}</div><div class="att-staff">{{ r.staff }}</div></div>
               <div class="mv-pt"><b>{{ r.from }}</b><span>{{ r.fromSub }}</span></div>
               <div class="mv-arrow">→</div>

@@ -1647,42 +1647,52 @@
     // ── Legacy Component methods (verbatim from app.js; `this` is the dc app) ──
     methods: class {
   // ── Movement log (camera → camera) ──
+  // One calendar day at a time (never mixes days): mvDate = YYYY-MM-DD, default today.
+  mvYmd(x){ return x.getFullYear()+'-'+String(x.getMonth()+1).padStart(2,'0')+'-'+String(x.getDate()).padStart(2,'0'); }
+  mvShift(date, n){ const p=String(date||'').split('-'), x=new Date(+p[0], (+p[1]||1)-1, +p[2]||1); x.setDate(x.getDate()+n); return this.mvYmd(x); }
   loadMv(patch){
-    const st=this.state, today=new Date(), d=(x)=>x.getFullYear()+'-'+String(x.getMonth()+1).padStart(2,'0')+'-'+String(x.getDate()).padStart(2,'0');
-    const f={from:st.mvFrom||d(new Date(today.getTime()-6*86400000)), to:st.mvTo||d(today), q:st.mvQ||'', unknown:!!st.mvUnknown, ...(patch||{})};
-    this.setState({mvFrom:f.from, mvTo:f.to, mvQ:f.q, mvUnknown:f.unknown, mvBusy:true});
-    const qs='from='+f.from+'&to='+f.to+(f.q?'&q='+encodeURIComponent(f.q):'')+(f.unknown?'&unknown=1':'');
+    const st=this.state, today=this.mvYmd(new Date());
+    const f={date:st.mvDate||today, q:st.mvQ||'', unknown:!!st.mvUnknown, ...(patch||{})};
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(String(f.date||'')) || f.date>today) f.date=today;
+    this.setState({mvDate:f.date, mvQ:f.q, mvUnknown:f.unknown, mvBusy:true});
+    const qs='date='+f.date+(f.q?'&q='+encodeURIComponent(f.q):'')+(f.unknown?'&unknown=1':'');
     const seq=(this._mvSeq=(this._mvSeq||0)+1);
     fetch(`${this.API}/movement/log?${qs}&token=${this.TOK}`).then(r=>r.json())
-      .then(d=>{ if(seq!==this._mvSeq) return; this.setState({mv:(d&&d.ok)?d:null, mvBusy:false, mvErr:(d&&d.ok)?'':((d&&d.error)||'Could not load movements')}); })
-      .catch(()=>{ if(seq===this._mvSeq) this.setState({mvBusy:false, mvErr:'Could not load movements'}); });
+      .then(d=>{ if(seq!==this._mvSeq) return; const ok=!!(d&&d.ok&&(d.date||d.to)===f.date);
+        this.setState({mv:ok?d:null, mvBusy:false, mvErr:ok?'':((d&&d.error)||'Could not load movements')}); })
+      .catch(()=>{ if(seq===this._mvSeq) this.setState({mv:null, mvBusy:false, mvErr:'Could not load movements'}); });
   }
   mvVals(){
-    const st=this.state, d=st.mv||{}, k=d.kpi||{};
-    const fmtT=(t)=>String(t||'').slice(11,16), fmtD=(t)=>{ const x=new Date(String(t||'').replace(' ','T'));
-      return isNaN(x)?String(t||'').slice(0,10):x.toLocaleDateString('en-GB',{day:'numeric',month:'short'}); };
+    const st=this.state, today=this.mvYmd(new Date()), day=st.mvDate||today;
+    const d=(st.mv&&(st.mv.date||st.mv.to)===day)?st.mv:{}, k=d.kpi||{};
+    const dp=day.split('-'), dayObj=new Date(+dp[0], (+dp[1]||1)-1, +dp[2]||1);
+    const dayLbl=isNaN(dayObj)?day:dayObj.toLocaleDateString('en-GB',{weekday:'short', day:'numeric', month:'short', year:'numeric'});
+    const isToday=day>=today, camLbl=(c)=>(window.KJPages&&window.KJPages.camLabel)?window.KJPages.camLabel(c):c;
+    const fmtT=(t)=>String(t||'').slice(11,16);
     const gap=(m)=>m==null?'—':(m<1?'< 1 min':(m<60?m+' min':(Math.floor(m/60)+' h '+(m%60)+' min')));
     const routes=Array.isArray(d.routes)?d.routes:[], rMax=Math.max(1, ...routes.map(r=>r.n||0));
-    const rows=(Array.isArray(d.moves)?d.moves:[]).map(m=>({time:fmtT(m.arrivedAt), date:fmtD(m.arrivedAt), kjm:m.personId?('person:'+encodeURIComponent(m.personId)):'',
+    const rows=(Array.isArray(d.moves)?d.moves:[]).map(m=>({time:fmtT(m.arrivedAt), kjm:m.personId?('person:'+encodeURIComponent(m.personId)):'',
       name:m.name||('#'+m.personId), staff:[m.staffId, m.department].filter(Boolean).join(' · ')||'—',
-      from:m.from, fromSub:(m.fromCamera&&m.fromCamera!==m.from)?m.fromCamera:'left '+fmtT(m.leftAt),
-      to:m.to, toSub:(m.toCamera&&m.toCamera!==m.to)?m.toCamera:'arrived '+fmtT(m.arrivedAt), gap:gap(m.gapMin)}));
+      from:(m.from&&m.from!==m.fromCamera)?m.from:camLbl(m.fromCamera||m.from), fromSub:(m.fromCamera?m.fromCamera+' · ':'')+'left '+fmtT(m.leftAt),
+      to:(m.to&&m.to!==m.toCamera)?m.to:camLbl(m.toCamera||m.to), toSub:(m.toCamera?m.toCamera+' · ':'')+'arrived '+fmtT(m.arrivedAt), gap:gap(m.gapMin)}));
     const top=routes[0];
     return {
-      isMovement:st.page==='movement', mvFrom:st.mvFrom||'', mvTo:st.mvTo||'', mvQ:st.mvQ||'',
-      onMvFrom:(e)=>this.loadMv({from:e.target.value}), onMvTo:(e)=>this.loadMv({to:e.target.value}),
+      isMovement:st.page==='movement', mvDate:day, mvDayLabel:dayLbl, mvQ:st.mvQ||'',
+      onMvDate:(e)=>{ if(e.target.value) this.loadMv({date:e.target.value}); },
+      mvPrevDay:()=>this.loadMv({date:this.mvShift(day,-1)}), mvNextDay:()=>{ if(!isToday) this.loadMv({date:this.mvShift(day,1)}); },
+      mvToday:()=>this.loadMv({date:today}), mvNextOff:isToday, mvTodayCls:isToday?'chip on':'chip',
       onMvQ:(e)=>{ const v=e.target.value; this.setState({mvQ:v}); clearTimeout(this._mvT); this._mvT=setTimeout(()=>this.loadMv({q:v}), 400); },
       mvUnknownCls:st.mvUnknown?'chip on':'chip', toggleMvUnknown:()=>this.loadMv({unknown:!st.mvUnknown}), reloadMv:()=>this.loadMv(),
-      mvStatus:st.mvBusy?'Loading…':(st.mvErr||(d.truncated?'Showing the latest 500 moves':'')),
+      mvStatus:st.mvBusy?('Loading '+dayLbl+'…'):(st.mvErr||('Movements on '+dayLbl+(isToday?' (today)':'')+' · '+(k.moves||0)+' move'+((k.moves||0)===1?'':'s')+(d.truncated?' · showing the latest 500':''))),
       mvKpis:[
-        {label:'Camera-to-camera moves', value:String(k.moves||0), col:'var(--brand)', sub:(d.from&&d.to)?(d.from+' → '+d.to):'Selected range'},
+        {label:'Camera-to-camera moves', value:String(k.moves||0), col:'var(--brand)', sub:dayLbl+' only'},
         {label:'People moving', value:String(k.people||0), col:'var(--text)', sub:'with at least one move'},
         {label:'Cameras involved', value:String(k.cameras||0), col:'var(--text)', sub:(k.visits||0)+' camera visits'},
         {label:'Most common route', value:top?String(top.n):'—', col:'var(--ok)', sub:top?(top.from+' → '+top.to):'No moves yet'},
       ],
       mvHasRoutes:routes.length>0, mvRoutes:routes.map(r=>({label:r.from+' → '+r.to, n:r.n, w:Math.max(4, Math.round(100*r.n/rMax))+'%'})),
       mvRows:rows, mvEmpty:!st.mvBusy && rows.length===0,
-      mvEmptyText:'No camera-to-camera movement in this range. Moves appear when the same person is recognised at two different cameras.',
+      mvEmptyText:'No camera-to-camera movement on '+dayLbl+'. Moves appear when the same person is recognised at two different cameras on the same day.',
     };
   }
   // ── POC Scorecard (/api/poc/*) ──

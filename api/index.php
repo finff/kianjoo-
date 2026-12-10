@@ -1140,26 +1140,32 @@ try {
     // POST /api/assistant is served by lib/AiRoutes.php (Claude + RBAC tools).
 
     // ── Movement log: camera → camera moves per person ──────
-    // GET /movement/log?from=&to=&q=&unknown=1 → moves (newest first), KPIs, top routes
+    // GET /movement/log?date=YYYY-MM-DD&q=&unknown=1 → that one calendar day's moves
+    // (newest first), KPIs, top routes. One day only — never mixes days; a move needs
+    // both sightings on that day (no chaining across midnight). `to` is accepted as a
+    // fallback for old clients.
     if ($route === '/movement/log') {
         $requireToken($config['auth']['read_token']);
         require_once APP_ROOT . '/lib/Attendance.php';
         $store = new EventStore(Database::connect($config['storage']), $config);
         $att   = new Attendance($store, $config);
-        $to    = Attendance::cleanDate((string) ($_GET['to'] ?? date('Y-m-d')));
-        $from  = Attendance::cleanDate((string) ($_GET['from'] ?? date('Y-m-d', strtotime($to) - 6 * 86400)));
-        if ($from > $to) {
-            [$from, $to] = [$to, $from];
+        $date  = Attendance::cleanDate((string) ($_GET['date'] ?? ($_GET['to'] ?? date('Y-m-d'))));
+        if ($date > date('Y-m-d')) {
+            $date = date('Y-m-d');
         }
         $f = ['q' => substr(trim((string) ($_GET['q'] ?? '')), 0, 80), 'unknown' => !empty($_GET['unknown'])];
-        $visits = $att->movement($from, $to, null, $f);   // sorted by person, then arrival
+        $visits = array_values(array_filter($att->movement($date, $date, null, $f),
+            static fn (array $v): bool => substr((string) $v['arrive'], 0, 10) === $date));
+        // chain per person id (names can repeat), in arrival order
+        usort($visits, static fn ($a, $b) => [(string) $a['personId'], $a['arrive']] <=> [(string) $b['personId'], $b['arrive']]);
 
         $point = static fn (array $v): string => (string) ($v['location'] ?: strtoupper((string) $v['camera']));
         $moves = $routes = $people = $cams = [];
         $prev  = null;
         foreach ($visits as $v) {
             $cams[strtoupper((string) $v['camera'])] = true;
-            if ($prev !== null && $prev['personId'] === $v['personId'] && $point($prev) !== $point($v)) {
+            if ($prev !== null && $prev['personId'] === $v['personId'] && $point($prev) !== $point($v)
+                && substr((string) $prev['depart'], 0, 10) === $date) {
                 $gap = max(0, (int) round(((strtotime($v['arrive']) ?: 0) - (strtotime($prev['depart']) ?: 0)) / 60));
                 $moves[] = [
                     'personId' => $v['personId'], 'name' => $v['name'], 'staffId' => $v['staffId'],
@@ -1182,7 +1188,7 @@ try {
             $top[] = ['from' => $a, 'to' => $b, 'n' => $n];
         }
         Response::ok([
-            'from' => $from, 'to' => $to,
+            'date' => $date, 'from' => $date, 'to' => $date,
             'kpi' => ['moves' => count($moves), 'people' => count($people), 'cameras' => count($cams),
                       'visits' => count($visits), 'avgGapMin' => $moves ? (int) round(array_sum(array_column($moves, 'gapMin')) / count($moves)) : null],
             'routes' => $top, 'moves' => array_slice($moves, 0, 500), 'truncated' => count($moves) > 500,

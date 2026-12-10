@@ -680,7 +680,7 @@
     window.KJMovementFocus = payload;
     try { window.dispatchEvent(new CustomEvent('kj:movement-focus', { detail: payload })); } catch (e) { /* old browser */ }
     var q = payload.name || payload.staffId;
-    if (q && S.app && S.app.setState) S.app.setState({ mvQ: q, mvFrom: payload.from, mvTo: payload.to });
+    if (q && S.app && S.app.setState) S.app.setState({ mvQ: q, mvDate: payload.to });
     closeDrawer();
     if (window.KJPages) window.KJPages.go('movement');
   }
@@ -888,7 +888,7 @@
       var wps = [];
       steps.forEach(function (s) {
         var last = wps[wps.length - 1];
-        if (last && last.location === s.location) { last.depart = s.time; last.n++; if (!last.image && s.image) last.image = s.image; if (s.camera && last.cams.indexOf(s.camera) < 0) last.cams.push(s.camera); return; }
+        if (last && last.location === s.location && String(last.depart).slice(0, 10) === String(s.time).slice(0, 10)) {   /* never merge across midnight */ last.depart = s.time; last.n++; if (!last.image && s.image) last.image = s.image; if (s.camera && last.cams.indexOf(s.camera) < 0) last.cams.push(s.camera); return; }
         wps.push({ location: s.location, arrive: s.time, depart: s.time, n: 1, image: s.image, cams: s.camera ? [s.camera] : [], source: s.source });
       });
       wps = wps.reverse().slice(0, 15);
