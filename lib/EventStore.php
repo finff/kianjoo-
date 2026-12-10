@@ -347,6 +347,22 @@ final class EventStore
             }
         }
 
+        // Known employee face match → attendance sighting, not an alert (closed now; no e-mail / review).
+        $attendance = false;
+        if (!$custom && empty($this->cfg['alerts']['face_all'])) {
+            try {
+                $this->primeBlacklist();
+                $probe = $row + ['decoded' => $decoded['map'], 'attributes' => $attributesRaw, 'raw' => $payload];
+                if (DashboardMapper::isAttendanceFace($probe)) {
+                    $attendance = true;
+                    $this->closeAsAttendance($eventId, (string) ($row['uuid'] ?? ''));
+                    $row['status'] = 'resolved';
+                }
+            } catch (Throwable $e) {
+                error_log('[attendance-face] ' . $e->getMessage());
+            }
+        }
+
         $this->pruneIfNeeded();
         if ($camOff !== null) {
             // Switched off for this camera: resolved at once, never escalated, no alert / review /
@@ -372,7 +388,7 @@ final class EventStore
                 } catch (Throwable $e) {
                     error_log('[backfill] esc mark: ' . $e->getMessage());
                 }
-            } elseif (!$joined) {
+            } elseif (!$joined && !$attendance) {
                 $this->notifyIfSevere($row, $decoded['map']);
                 // Human review (lib/ReviewQueue.php): a new episode whose own
                 // detection score is below the configured threshold (off by default).
@@ -403,6 +419,7 @@ final class EventStore
     /** List events with filters. */
     public function query(array $f): array
     {
+        $this->primeBlacklist();   // DashboardMapper flags blacklisted face matches
         $where  = [];
         $params = [];
 
@@ -731,6 +748,9 @@ final class EventStore
         $stmt->execute(['f' => date('Y-m-d H:i:s', time() - 86400)]);
         $resolved24h = (int) $stmt->fetchColumn();
 
+        // Closed by the system with no operator response (known-employee face = attendance,
+        // detection switched off for the camera) is not an incident — keep it out of the matrix.
+        $sys = ($w !== '' ? ' AND ' : ' WHERE ') . "NOT (COALESCE(status, '') = 'resolved' AND resolved_at IS NULL AND acked_at IS NULL)";
         $rows = $this->pdo->query(
             "SELECT alert_level,
                     COUNT(*) cnt,
@@ -739,7 +759,7 @@ final class EventStore
                     SUM(CASE WHEN status='resolved' THEN 1 ELSE 0 END) resolved_cnt,
                     AVG(CASE WHEN acked_at IS NOT NULL THEN {$ack} END) mtta,
                     AVG(CASE WHEN resolved_at IS NOT NULL THEN {$res} END) mttr
-             FROM events{$w} GROUP BY alert_level ORDER BY alert_level DESC"
+             FROM events{$w}{$sys} GROUP BY alert_level ORDER BY alert_level DESC"
         )->fetchAll();
 
         $sevName = ['0' => 'Low', '1' => 'Medium', '2' => 'High', '3' => 'Severe'];
@@ -1141,6 +1161,7 @@ final class EventStore
         try {
             $rows = $this->pdo->query('SELECT * FROM person_profiles')->fetchAll();
         } catch (Throwable $e) {
+            self::shareBlacklist([]);
             return [];
         }
         $out = [];
@@ -1173,6 +1194,85 @@ final class EventStore
                               + (int) (($r['photo_right'] ?? '') !== ''),
                 'ssFaces'    => (object) (json_decode((string) ($r['ss_faces'] ?? ''), true) ?: []),
             ];
+        }
+        self::shareBlacklist($out);
+        return $out;
+    }
+
+    /** Hand the Blacklist person ids (+ SenseStudio / Vision AI uid aliases) to DashboardMapper. */
+    private static function shareBlacklist(array $profiles): void
+    {
+        require_once __DIR__ . '/DashboardMapper.php';
+        $ids = [];
+        foreach ($profiles as $pid => $p) {
+            if (!empty($p['blacklist'])) {
+                array_push($ids, (string) $pid, (string) ($p['ssUid'] ?? ''), (string) ($p['vaiUid'] ?? ''),
+                    ($p['vaiUid'] ?? '') !== '' ? 'vai-' . $p['vaiUid'] : '');
+            }
+        }
+        DashboardMapper::setBlacklist($ids);
+    }
+
+    /** Load the Blacklist ids once per request before events are mapped (cheap: profiles table). */
+    public function primeBlacklist(): void
+    {
+        require_once __DIR__ . '/DashboardMapper.php';
+        if (!DashboardMapper::blacklistLoaded()) {
+            $this->personProfiles();
+        }
+    }
+
+    /**
+     * Known-employee face match (DashboardMapper::isAttendanceFace) → logged for
+     * attendance, not an alert: closed at once ('resolved', escalation chain off) with
+     * an incident-log line. Strangers / blacklisted people / PPE-tagged faces stay open.
+     */
+    public function closeAsAttendance(int $eventId, string $uuid): void
+    {
+        // No acked_at / resolved_at: not an operator response, so response-time KPIs ignore it.
+        $st  = $this->pdo->prepare("UPDATE events SET status = 'resolved', esc_level = 3, esc_min = 0
+                                    WHERE id = :id AND (status IS NULL OR status = '' OR status = 'open')");
+        $st->execute(['id' => $eventId]);
+        if ($st->rowCount() > 0) {
+            $this->addLog($uuid !== '' ? $uuid : (string) $eventId, 'status', self::ATTENDANCE_ACTOR, 'open', 'resolved',
+                'Known employee face match — logged for attendance, not an alert');
+        }
+    }
+
+    public const ATTENDANCE_ACTOR = 'system: attendance';
+
+    /**
+     * One-off: close every still-open known-employee face match (pre-rule backlog).
+     * Dry run by default; returns counts. Uses the same predicate as ingest.
+     */
+    public function closeOpenAttendanceFaces(bool $apply, int $limit = 20000): array
+    {
+        require_once __DIR__ . '/DashboardMapper.php';
+        $this->personProfiles();   // load the Blacklist
+        $st = $this->pdo->prepare("SELECT * FROM events WHERE (status IS NULL OR status = '' OR status IN ('open','ack'))
+                                   AND person_id IS NOT NULL AND person_id <> '' ORDER BY id ASC LIMIT " . max(1, $limit));
+        $st->execute();
+        $out = ['scanned' => 0, 'attendance' => 0, 'closed' => 0, 'kept_alert' => 0, 'kept_by_mod' => [], 'apply' => $apply];
+        while ($r = $st->fetch()) {
+            $out['scanned']++;
+            $e   = $this->hydrate($r);
+            $mod = DashboardMapper::modOf($e);
+            if (!DashboardMapper::isAttendanceFace($e, $mod) || !empty($e['ticket_no']) || !empty($e['severity_override'])) {
+                $out['kept_alert']++;
+                $out['kept_by_mod'][$mod] = ($out['kept_by_mod'][$mod] ?? 0) + 1;
+                continue;
+            }
+            $out['attendance']++;
+            if ($apply) {
+                $u = $this->pdo->prepare("UPDATE events SET status = 'resolved', esc_level = 3
+                                          WHERE id = :id AND (status IS NULL OR status = '' OR status IN ('open','ack'))");
+                $u->execute(['id' => (int) $r['id']]);
+                if ($u->rowCount() > 0) {
+                    $out['closed']++;
+                    $this->addLog((string) ($r['uuid'] ?: $r['id']), 'status', self::ATTENDANCE_ACTOR, (string) ($r['status'] ?: 'open'), 'resolved',
+                        'Known employee face match — attendance, not an alert (backlog cleanup)');
+                }
+            }
         }
         return $out;
     }

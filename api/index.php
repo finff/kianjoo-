@@ -765,6 +765,20 @@ try {
         Response::ok($out);
     }
 
+    // POST /events/attendance-close {apply?} → one-off: close still-open known-employee face matches
+    // (attendance, not alerts — DashboardMapper::isAttendanceFace). Dry run by default.
+    // [provision token; time-boxed, remove after 2026-12-24]
+    if ($route === '/events/attendance-close' && $method === 'POST') {
+        $requireToken($config['auth']['provision_token']);
+        if (date('Y-m-d') > '2026-12-24') {
+            Response::error('Expired one-off route.', 410);
+        }
+        $in = json_decode(file_get_contents('php://input') ?: '', true) ?: [];
+        @set_time_limit(120);
+        $store = new EventStore(Database::connect($config['storage']), $config);
+        Response::ok($store->closeOpenAttendanceFaces(!empty($in['apply'])));
+    }
+
     // POST /events/delete {id} → remove one stored detection (e.g. a test push).  [provision token]
     if ($route === '/events/delete' && $method === 'POST') {
         $requireToken($config['auth']['provision_token']);
