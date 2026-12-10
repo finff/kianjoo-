@@ -50,12 +50,69 @@ final class DailyReport
     /** @var array<string,string> Settings camera points (cam07 => "Lobby Exit"), set by the collectors for the renderers. */
     private static array $camLocs = [];
 
-    /** "Lobby Exit (CAM07)" — a camera's location name with its id; the bare id when unmapped. */
+    /**
+     * "Lobby Exit" — the report shows a camera by its location name only (no CAMxx /
+     * stream id); the bare id only when no location is configured. Idempotent: a
+     * location name passed in comes back unchanged.
+     */
     private static function camL(string $cam): string
     {
-        $k   = strtolower((string) preg_replace('/[^a-z0-9]+/i', '', $cam));
-        $loc = (string) (self::$camLocs[$k] ?? '');
-        return $loc !== '' && strcasecmp($loc, $cam) !== 0 ? $loc . ' (' . $cam . ')' : $cam;
+        $cam = trim($cam);
+        $raw = strtolower($cam);
+        $loc = (string) (self::$camLocs[$raw] ?? '');
+        if ($loc === '') {
+            $k = (string) preg_replace('/[^a-z0-9]+/', '', $raw);
+            foreach (self::$camLocs as $ck => $cv) {
+                if ($k !== '' && (string) preg_replace('/[^a-z0-9]+/', '', strtolower((string) $ck)) === $k) {
+                    $loc = (string) $cv;
+                    break;
+                }
+            }
+        }
+        return $loc !== '' ? $loc : $cam;
+    }
+
+    /**
+     * Sum a camera => count map into location => count (cameras sharing a location
+     * name become one row), sorted by count descending.
+     * @return array<string,int>
+     */
+    private static function byLocation(array $byCam): array
+    {
+        $out = [];
+        foreach ($byCam as $cam => $n) {
+            $l = self::camL((string) $cam);
+            $out[$l] = ($out[$l] ?? 0) + (int) $n;
+        }
+        arsort($out);
+        return $out;
+    }
+
+    /**
+     * Location labels for a subset of cameras: "Oven", or "Plant 1 Gate (1 of 2)" when
+     * only some of the cameras at that location are in the subset.
+     * @param string[] $all    every camera name
+     * @param string[] $subset the cameras to list
+     * @return string[]
+     */
+    private static function locLabels(array $all, array $subset): array
+    {
+        $tot = [];
+        foreach ($all as $c) {
+            $l = self::camL((string) $c);
+            $tot[$l] = ($tot[$l] ?? 0) + 1;
+        }
+        $sub = [];
+        foreach ($subset as $c) {
+            $l = self::camL((string) $c);
+            $sub[$l] = ($sub[$l] ?? 0) + 1;
+        }
+        $out = [];
+        foreach ($sub as $l => $n) {
+            $t = $tot[$l] ?? $n;
+            $out[] = $t > 1 && $n < $t ? $l . ' (' . $n . ' of ' . $t . ')' : (string) $l;
+        }
+        return $out;
     }
 
     private const STATE        = 'daily_report_last.json';
@@ -719,6 +776,7 @@ final class DailyReport
         require_once __DIR__ . '/EventStore.php';
         require_once __DIR__ . '/Attendance.php';
         require_once __DIR__ . '/Overtime.php';
+        self::$camLocs = (array) ($config['poc']['cam_locations'] ?? []);
         $store = new EventStore($pdo, $config);
         $att   = (new Attendance($store, $config))->withOvertime(new Overtime($pdo, $config));
         $day   = $att->daily($date, []);
@@ -732,15 +790,16 @@ final class DailyReport
                 'staffId' => (string) ($r['staffId'] ?? ''), 'name' => (string) ($r['name'] ?? ''),
                 'department' => (string) ($r['department'] ?? ''), 'plant' => (string) ($r['plant'] ?? ''),
                 'shift' => trim((string) ($r['shift'] ?? '') . ' ' . ($r['shiftStart'] ?? '') . '–' . ($r['shiftEnd'] ?? ''), ' –'),
-                'clockIn' => $r['clockIn'] ?? null, 'clockInLoc' => (string) ($r['clockInLoc'] ?? ''),
-                'clockOut' => $r['clockOut'] ?? null, 'clockOutLoc' => (string) ($r['clockOutLoc'] ?? ''),
+                'clockIn' => $r['clockIn'] ?? null,
+                'clockInLoc' => self::camL((string) (($r['clockInLoc'] ?? '') ?: ($ev['inCam'] ?? ''))),
+                'clockOut' => $r['clockOut'] ?? null,
+                'clockOutLoc' => self::camL((string) (($r['clockOutLoc'] ?? '') ?: ($ev['outCam'] ?? ''))),
                 'hours' => $r['hours'] ?? null, 'status' => (string) ($r['status'] ?? ''),
                 'lateMin' => (int) ($r['lateMin'] ?? 0), 'flags' => (array) ($r['flags'] ?? []),
                 'otMin' => is_array($r['ot'] ?? null) ? Overtime::effective($r['ot']) : 0,
                 // Attendance sheet CSV extras.
                 'personId' => $pid, 'position' => (string) ($pos[$pid] ?? ''),
-                'clockInCam' => (string) ($ev['inCam'] ?? ''), 'clockOutCam' => (string) ($ev['outCam'] ?? ''),
-                'lastSeen' => $r['lastSeen'] ?? null, 'lastLoc' => (string) ($r['lastLoc'] ?? ''),
+                'lastSeen' => $r['lastSeen'] ?? null, 'lastLoc' => self::camL((string) ($r['lastLoc'] ?? '')),
                 'sightings' => (int) ($r['sightings'] ?? 0), 'plants' => implode(', ', array_map('strval', (array) ($r['plants'] ?? []))),
             ];
         }
@@ -815,8 +874,8 @@ final class DailyReport
             $statusTxt = ['present' => 'Present', 'late' => 'Late', 'absent' => 'Absent', 'pending' => 'Not yet in', 'off' => 'Off day'];
             $flagTxt   = ['missing_out' => 'Missing clock-out', 'early_out' => 'Early clock-out', 'off_day' => 'Worked on off day'];
             $put(['Date', 'Staff ID', 'Name', 'Position / Designation', 'Department', 'Plant', 'Shift', 'Status', 'Late (min)',
-                  'First detection (in)', 'In location', 'In camera', 'Last detection (out)', 'Out location', 'Out camera',
-                  'Hours', 'Last seen (any camera)', 'Last seen location', 'Sightings', 'Plants visited', 'OT (min)', 'Exceptions']);
+                  'First detection (in)', 'In location', 'Last detection (out)', 'Out location',
+                  'Hours', 'Last seen', 'Last seen location', 'Sightings', 'Plants visited', 'OT (min)', 'Exceptions']);
             $rows = (array) ($d['rows'] ?? []);
             usort($rows, static fn ($a, $b) => [strtolower((string) $a['department']), strtolower((string) $a['name'])]
                 <=> [strtolower((string) $b['department']), strtolower((string) $b['name'])]);
@@ -825,8 +884,8 @@ final class DailyReport
                 $put([
                     $date, $r['staffId'], $r['name'], $r['position'] ?? '', $r['department'], $r['plant'], $r['shift'],
                     $statusTxt[$r['status']] ?? ucfirst((string) $r['status']), (int) $r['lateMin'],
-                    $time($r['clockIn']), $r['clockInLoc'], $r['clockInCam'] ?? '',
-                    $time($r['clockOut']), $r['clockOutLoc'], $r['clockOutCam'] ?? '',
+                    $time($r['clockIn']), $r['clockInLoc'],
+                    $time($r['clockOut']), $r['clockOutLoc'],
                     $r['hours'] === null ? '' : (float) $r['hours'],
                     $time($r['lastSeen'] ?? null), $r['lastLoc'] ?? '', (int) ($r['sightings'] ?? 0), $r['plants'] ?? '',
                     (int) $r['otMin'], implode('; ', array_map(static fn ($x) => $flagTxt[$x] ?? (string) $x, (array) $r['flags'])),
@@ -834,7 +893,7 @@ final class DailyReport
             }
             foreach ((array) ($d['inactive'] ?? []) as $r) {
                 $put([$date, $r['staffId'], $r['name'], $r['position'], $r['department'], $r['plant'], $r['shift'],
-                      'Inactive (not on register)', '', '', '', '', '', '', '', '', '', '', '', '', '', '']);
+                      'Inactive (not on register)', '', '', '', '', '', '', '', '', '', '', '', '']);
             }
         }
         rewind($fh);
@@ -959,6 +1018,13 @@ final class DailyReport
         $out['incidentsDetections'] = $out['incidentsTotal'];
         $out['incidentsTotal'] = count($groups);
         $out['incidents'] = array_slice($groups, 0, self::MAX_LIST_ROWS);
+        // Report shows location names only: cameras sharing a location are one row.
+        $out['camCount'] = count($out['byCam']);
+        $out['byCam'] = self::byLocation($out['byCam']);
+        foreach ($out['incidents'] as &$g) {
+            $g['camera'] = self::camL((string) $g['camera']);
+        }
+        unset($g);
         return $out;
     }
 
@@ -984,6 +1050,7 @@ final class DailyReport
 
     private static function collectTickets(array $config, PDO $pdo, string $date): array
     {
+        self::$camLocs = (array) ($config['poc']['cam_locations'] ?? []);
         $a   = $date . ' 00:00:00';
         $b   = date('Y-m-d 00:00:00', strtotime($date . ' +1 day'));
         $now = time();
@@ -1131,6 +1198,13 @@ final class DailyReport
                 $n   = (int) ($by[$ser] ?? 0) + ($liv !== '' && $liv !== $ser ? (int) ($by[$liv] ?? 0) : 0);
                 $online = isset($r['online']) ? (bool) $r['online'] : null;
                 $name = trim((string) ($r['name'] ?? '')) ?: strtoupper($ser);
+                foreach ([(string) ($r['stream'] ?? ''), (string) ($r['serial'] ?? ''), $name] as $id) {
+                    $l = self::camL($id);
+                    if (trim($id) !== '' && $l !== trim($id)) {   // shown by its location name, not CAMxx
+                        $name = $l;
+                        break;
+                    }
+                }
                 $cams[] = ['name' => $name, 'serial' => (string) ($r['serial'] ?? ''), 'online' => $online, 'detections' => $n];
                 if ($online === false) {
                     $off[] = $name;
@@ -1140,6 +1214,7 @@ final class DailyReport
             }
             $n = count($fleet);
             if ($off) {
+                $off = self::locLabels(array_column($cams, 'name'), $off);
                 return [$on === 0 ? 'FAIL' : 'WARN', $on . ' of ' . $n . ' online · offline: ' . implode(', ', array_slice($off, 0, 12)) . (count($off) > 12 ? ' …' : '')];
             }
             return ['OK', 'All ' . $n . ' cameras online (registry cache)'];
@@ -1154,7 +1229,9 @@ final class DailyReport
             }
             $zero = array_values(array_map(static fn ($c) => $c['name'], array_filter($cams, static fn ($c) => $c['detections'] === 0)));
             if ($zero) {
-                return ['WARN', count($zero) . ' camera(s) with no detections: ' . implode(', ', array_slice($zero, 0, 12)) . (count($zero) > 12 ? ' …' : '')];
+                $nz   = count($zero);
+                $zero = self::locLabels(array_column($cams, 'name'), $zero);
+                return ['WARN', $nz . ' camera(s) with no detections: ' . implode(', ', array_slice($zero, 0, 12)) . (count($zero) > 12 ? ' …' : '')];
             }
             return ['OK', 'Every camera reported detections (' . (int) ($alerts['total'] ?? 0) . ' total)'];
         });
@@ -1440,7 +1517,9 @@ final class DailyReport
             $peak = $hours && max($hours) > 0 ? (int) array_search(max($hours), $hours, true) : null;
             $out += [
                 'total' => (int) ($alerts['total'] ?? 0), 'byMod' => (array) ($alerts['byMod'] ?? []), 'bySev' => (array) ($alerts['bySev'] ?? []),
-                'byCam' => array_slice((array) ($alerts['byCam'] ?? []), 0, 15, true), 'cameras' => count((array) ($alerts['byCam'] ?? [])),
+                'byCam' => array_slice((array) ($alerts['byCam'] ?? []), 0, 15, true),
+                'cameras' => (int) ($alerts['camCount'] ?? count((array) ($alerts['byCam'] ?? []))),
+                'locations' => count((array) ($alerts['byCam'] ?? [])),
                 'bySource' => (array) ($alerts['bySource'] ?? []), 'byHour' => $hours, 'peakHour' => $peak,
                 'recognitions' => (int) ($alerts['recognitions'] ?? 0), 'strangers' => (int) ($alerts['strangers'] ?? 0),
             ];
@@ -1757,7 +1836,7 @@ final class DailyReport
         $dHtml = !$dt ? '' : (isset($dt['error']) ? $err((string) $dt['error']) : EmailTemplate::rows($opt([
             ['Detections', $dt['total'] . ' from ' . $dt['cameras'] . ' camera(s)'],
             ['By module', (string) $dt['modules']],
-            ['Busiest cameras', (string) $dt['topCams']],
+            ['Busiest locations', (string) $dt['topCams']],
             ['Peak hour', (string) $dt['peak']],
             ['PPE checks', (string) $dt['ppe']],
             ['AI-verified / verdicts', mb_substr((string) $dt['verify'], 0, 300)],
@@ -1929,7 +2008,7 @@ final class DailyReport
         foreach (array_slice((array) ($d['byCam'] ?? []), 0, 40, true) as $c => $n) {
             $camRows[] = [self::camL((string) $c), (string) $n, round(100 * $n / $total) . '%'];
         }
-        $body .= '<h2>By camera</h2>' . ($camRows ? self::table(['Camera', 'Detections', 'Share'], $camRows, count((array) ($d['byCam'] ?? [])), [1, 2]) : '<p class="muted">No detections.</p>');
+        $body .= '<h2>By location</h2>' . ($camRows ? self::table(['Location', 'Detections', 'Share'], $camRows, count((array) ($d['byCam'] ?? [])), [1, 2]) : '<p class="muted">No detections.</p>');
 
         $hours = (array) ($d['byHour'] ?? []);
         if (array_sum($hours) > 0) {
@@ -1949,7 +2028,7 @@ final class DailyReport
         $body .= '<h2 class="pb">High / critical incidents &amp; stranger faces (' . (int) ($d['incidentsTotal'] ?? count($inc)) . ' incidents'
             . (isset($d['incidentsDetections']) ? ' from ' . number_format((int) $d['incidentsDetections']) . ' detections' : '') . ')</h2>'
             . '<p class="muted">Repeated detections of the same violation on the same camera (and person) within 10 minutes are one row.</p>';
-        $body .= $inc ? self::table(['Time', 'Detections', 'Camera', 'Module', 'Severity', 'Title', 'Person', 'Status'],
+        $body .= $inc ? self::table(['Time', 'Detections', 'Location', 'Module', 'Severity', 'Title', 'Person', 'Status'],
             array_map(static fn ($r) => [
                 date('H:i', (int) $r['ts']) . (isset($r['last']) && (int) $r['last'] - (int) $r['ts'] >= 60 ? '–' . date('H:i', (int) $r['last']) : ''),
                 (string) ($r['n'] ?? 1), self::camL((string) $r['camera']), self::MOD_LABELS[$r['mod']] ?? ucfirst((string) $r['mod']),
@@ -2008,7 +2087,7 @@ final class DailyReport
                 (string) ($t['ticket_no'] ?? $t['id'] ?? ''), mb_substr((string) ($t['title'] ?? ''), 0, 90),
                 ['html' => '<b style="color:' . (self::SEV_COLORS[$t['priority'] ?? ''] ?? '#525A78') . '">' . self::h(ucfirst((string) ($t['priority'] ?? ''))) . '</b>'],
                 str_replace('_', ' ', (string) ($t['status'] ?? '')), str_replace('_', ' ', (string) ($t['category'] ?? '')),
-                (string) ($t['assignee_name'] ?? '') ?: '—', (string) ($t['location'] ?? '') ?: ((string) ($t['camera'] ?? '') ?: '—'),
+                (string) ($t['assignee_name'] ?? '') ?: '—', self::camL((string) (($t['location'] ?? '') ?: ($t['camera'] ?? ''))) ?: '—',
                 $age ? substr((string) ($t['created_at'] ?? ''), 0, 16) : substr((string) ($t['created_at'] ?? ''), 11, 5),
                 $sla !== '' ? ['html' => '<b style="color:#E23434">' . self::h($sla) . '</b>'] : 'OK',
             ];
@@ -2049,13 +2128,33 @@ final class DailyReport
 
         $body .= self::renderHealthExtra($d);
 
-        $cams = (array) ($d['cameras'] ?? []);
-        if ($cams) {
-            $body .= '<h2>Cameras — detections on the report day</h2>' . self::table(['Camera', 'Serial', 'Status', 'Detections'], array_map(static fn ($c) => [
-                self::camL((string) $c['name']), (string) $c['serial'],
-                $c['online'] === null ? 'Unknown' : ['html' => '<b style="color:' . ($c['online'] ? '#199468' : '#E23434') . '">' . ($c['online'] ? 'Online' : 'Offline') . '</b>'],
-                (int) $c['detections'] === 0 ? ['html' => '<b style="color:#D89A16">0</b>'] : (string) $c['detections'],
-            ], $cams), null, [3]);
+        // One row per location (cameras sharing a location name are merged; no camera ids).
+        $locs = [];
+        foreach ((array) ($d['cameras'] ?? []) as $c) {
+            $l = self::camL((string) $c['name']);
+            $locs[$l] ??= ['n' => 0, 'on' => 0, 'off' => 0, 'det' => 0];
+            $locs[$l]['n']++;
+            $locs[$l]['det'] += (int) $c['detections'];
+            if ($c['online'] === true) {
+                $locs[$l]['on']++;
+            } elseif ($c['online'] === false) {
+                $locs[$l]['off']++;
+            }
+        }
+        if ($locs) {
+            ksort($locs, SORT_NATURAL | SORT_FLAG_CASE);
+            $rows = [];
+            foreach ($locs as $l => $x) {
+                if ($x['on'] + $x['off'] === 0) {
+                    $st = 'Unknown';
+                } else {
+                    $ok  = $x['off'] === 0;
+                    $txt = $x['n'] === 1 ? ($ok ? 'Online' : 'Offline') : ($ok ? 'All ' . $x['n'] . ' online' : $x['on'] . ' of ' . $x['n'] . ' online');
+                    $st  = ['html' => '<b style="color:' . ($ok ? '#199468' : ($x['on'] > 0 ? '#D89A16' : '#E23434')) . '">' . self::h($txt) . '</b>'];
+                }
+                $rows[] = [(string) $l, (string) $x['n'], $st, $x['det'] === 0 ? ['html' => '<b style="color:#D89A16">0</b>'] : (string) $x['det']];
+            }
+            $body .= '<h2>Camera locations — detections on the report day</h2>' . self::table(['Location', 'Cameras', 'Status', 'Detections'], $rows, null, [1, 3]);
         }
         return self::toPdf(self::page('Server Health Check', $date, $body), 'portrait');
     }
@@ -2165,7 +2264,7 @@ final class DailyReport
                         . '<h2>Per module</h2>' . ($mods ? self::table(['Module', 'Count', 'Share'], $mods, null, [1, 2], 'small') : '<p class="muted">None.</p>')
                         . '<h2>Per source</h2>' . ($srcs ? self::table(['Message source', 'Count'], array_slice($srcs, 0, 10), null, [1], 'small') : '<p class="muted">None.</p>')
                         . '</td><td style="width:50%;padding-left:8px">'
-                        . '<h2>Per camera (top 15)</h2>' . ($cams ? self::table(['Camera', 'Count', 'Share'], $cams, (int) $x['cameras'], [1, 2], 'small') : '<p class="muted">None.</p>')
+                        . '<h2>Per location (top 15)</h2>' . ($cams ? self::table(['Location', 'Count', 'Share'], $cams, (int) ($x['locations'] ?? count($cams)), [1, 2], 'small') : '<p class="muted">None.</p>')
                         . '</td></tr></table>';
                     $hours = (array) ($x['byHour'] ?? []);
                     if (array_sum($hours) > 0) {
