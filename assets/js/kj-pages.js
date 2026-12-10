@@ -337,3 +337,122 @@
   };
   window.KJPages = api;
 })();
+
+/* KJImgFallback — one global "image unavailable" placeholder for the whole SPA.
+ *
+ * Detection / attachment photos can disappear (data purge, retention, an expired
+ * Vision AI URL). Instead of the browser's broken-image icon on a black box, any
+ * <img> that fails to load is swapped to an inline SVG placeholder and tagged
+ * .kj-img-missing (its parent gets .kj-has-missing-img for CSS hooks such as hiding
+ * the detection bounding box). Opt out per image with data-no-fallback.
+ *  - capture-phase 'error' listener on document: covers images inserted later
+ *    (modals, page mounts, dc-runtime re-renders) — error events don't bubble;
+ *  - capture-phase 'load': an image whose src is later swapped to a working URL
+ *    (kj-modal.js swapMain) drops the missing state again;
+ *  - never loops: an error on the placeholder itself is ignored;
+ *  - images that failed before this ran (complete && naturalWidth 0) are caught by
+ *    the init scan and the throttled DOM-mutation rescan;
+ *  - CSS background-image tiles (app.js `url('…') center/cover`) fire no events, so
+ *    their URLs are probed once (cached) and tiles whose every url() layer fails get
+ *    .kj-bg-missing (neutral background + icon, see kj-components.css).
+ * Two variants: icon + "Image unavailable" when the box is large, icon only for
+ * thumbnails. Styles: kj-components.css "Missing image placeholder". */
+(function () {
+  'use strict';
+  if (window.KJImgFallback) return;
+  var MSG = 'Image no longer available';
+  var C = '#8A94A8';
+  var ICON = '<g fill="none" stroke="' + C + '" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">' +
+    '<line x1="2" x2="22" y1="2" y2="22"/><path d="M10.41 10.41a2 2 0 1 1-2.83-2.83"/><line x1="13.5" x2="6" y1="13.5" y2="21"/>' +
+    '<line x1="18" x2="21" y1="12" y2="15"/><path d="M3.59 3.59A1.99 1.99 0 0 0 3 5v14a2 2 0 0 0 2 2h14c.55 0 1.052-.22 1.41-.59"/>' +
+    '<path d="M21 15V5a2 2 0 0 0-2-2H9"/></g>';
+  function uri(svg) { return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg); }
+  var SMALL = uri('<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">' + ICON + '</svg>');
+  var LARGE = uri('<svg xmlns="http://www.w3.org/2000/svg" width="168" height="76" viewBox="0 0 168 76">' +
+    '<g transform="translate(66 4) scale(1.5)">' + ICON + '</g>' +
+    '<text x="84" y="66" text-anchor="middle" fill="' + C + '" font-family="Inter,Segoe UI,Roboto,Helvetica,Arial,sans-serif" font-size="13" font-weight="500">Image unavailable</text></svg>');
+  var PREFIX = 'data:image/svg+xml;charset=utf-8,';
+
+  function isPlaceholder(src) { return String(src || '').indexOf(PREFIX) === 0; }
+  function optedOut(img) { return img.hasAttribute('data-no-fallback') || (img.closest && img.closest('[data-no-fallback]')); }
+  function isLarge(img) { return img.clientWidth >= 150 && img.clientHeight >= 90; }
+
+  function mark(img) {
+    var src = img.getAttribute('src');
+    if (!src || isPlaceholder(src) || optedOut(img)) return;
+    var lg = isLarge(img);
+    img.setAttribute('data-kj-failed-src', src);
+    if (img.hasAttribute('srcset')) img.removeAttribute('srcset');
+    img.classList.add('kj-img-missing');
+    img.classList.toggle('is-lg', lg);
+    if (img.parentNode && img.parentNode.classList) img.parentNode.classList.add('kj-has-missing-img');
+    img.alt = MSG; img.title = MSG;
+    img.src = lg ? LARGE : SMALL;
+  }
+  function unmark(img) {
+    if (!img.classList.contains('kj-img-missing') || isPlaceholder(img.getAttribute('src'))) return;
+    img.classList.remove('kj-img-missing', 'is-lg');
+    img.removeAttribute('data-kj-failed-src');
+    if (img.title === MSG) img.removeAttribute('title');
+    if (img.parentNode && img.parentNode.classList && !img.parentNode.querySelector(':scope > img.kj-img-missing')) img.parentNode.classList.remove('kj-has-missing-img');
+  }
+  function onError(ev) { var t = ev.target; if (t && t.tagName === 'IMG') mark(t); }
+  function onLoad(ev) { var t = ev.target; if (t && t.tagName === 'IMG') unmark(t); }
+
+  function scanImgs(root) {
+    var imgs = (root || document).getElementsByTagName('img');
+    for (var i = 0; i < imgs.length; i++) {
+      var im = imgs[i], s = im.getAttribute('src');
+      if (s && im.complete && im.naturalWidth === 0 && !isPlaceholder(s) && !/\.svg(\?|#|$)/i.test(s)) mark(im);
+    }
+  }
+
+  /* ── background-image tiles ─────────────────────────────────────────── */
+  var probe = {}, probeN = 0, timer = 0;
+  var URL_RE = /url\(\s*(['"]?)([^'")]+)\1\s*\)/g;
+  function bgState(u) {
+    if (probe[u]) return probe[u];
+    if (probeN > 600) { probe = {}; probeN = 0; }
+    probe[u] = 'pending'; probeN++;
+    var im = new Image();
+    im.onload = function () { probe[u] = 'ok'; };
+    im.onerror = function () { probe[u] = 'fail'; schedule(); };
+    im.src = u;
+    return 'pending';
+  }
+  function scanBgs() {
+    var els = document.querySelectorAll('[style*="url("]');
+    for (var i = 0; i < els.length; i++) {
+      var el = els[i], st = el.getAttribute('style') || '', m, n = 0, bad = 0;
+      if (el.closest && el.closest('[data-no-fallback]')) continue;
+      URL_RE.lastIndex = 0;
+      while ((m = URL_RE.exec(st))) {
+        var u = m[2];
+        if (/^data:/i.test(u)) continue;
+        n++;
+        if (bgState(u) === 'fail') bad++;
+      }
+      var miss = n > 0 && bad === n;
+      if (miss !== el.classList.contains('kj-bg-missing')) {
+        el.classList.toggle('kj-bg-missing', miss);
+        if (miss) el.classList.toggle('is-lg', el.clientWidth >= 200 && el.clientHeight >= 120);
+        else el.classList.remove('is-lg');
+      }
+    }
+  }
+  function run() { timer = 0; try { scanImgs(); scanBgs(); } catch (e) { /* never break the page */ } }
+  function schedule() { if (!timer) timer = setTimeout(run, 1000); }
+
+  document.addEventListener('error', onError, true);
+  document.addEventListener('load', onLoad, true);
+  function init() {
+    run();
+    if (window.MutationObserver && document.body) {
+      new MutationObserver(schedule).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'src'] });
+    }
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+  else init();
+
+  window.KJImgFallback = { scan: run, mark: mark, SMALL: SMALL, LARGE: LARGE };
+})();

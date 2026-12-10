@@ -224,3 +224,26 @@ button.kj-minibar:hover .kj-minibar-fill { filter: brightness(1.1); }
   .kj-skel { animation: none; }
   .kj-toast, .kj-drawer, .kj-drawer-backdrop { animation: none; transition: none; }
 }
+
+/* ── Missing image placeholder (KJImgFallback in kj-pages.js) ─────────────
+   A failed <img> is swapped to an inline SVG ("image off" icon, + "Image
+   unavailable" when the box is large) and tagged .kj-img-missing. scale-down
+   keeps the icon at its natural size, shrinking only inside tiny thumbnails;
+   the neutral well replaces the black media background in both themes. */
+img.kj-img-missing {
+  object-fit: scale-down !important;
+  object-position: center !important;
+  background: var(--kj-bg-subtle, rgba(138, 148, 168, .14)) !important;
+  box-shadow: inset 0 0 0 1px var(--kj-border, rgba(138, 148, 168, .28));
+  filter: none !important;
+  transform: none !important;
+  cursor: default;
+}
+.kj-media.kj-has-missing-img, figure.kj-has-missing-img { background: var(--kj-bg-subtle, rgba(138, 148, 168, .14)) !important; }
+/* No detection bounding box over a placeholder. */
+.kj-has-missing-img .kjd-m-boxes, .kj-img-missing ~ .kjd-m-boxes { display: none !important; }
+/* CSS background tiles whose image failed (app.js url('…') center/cover tiles). */
+.kj-bg-missing {
+  background: var(--kj-bg-subtle, rgba(138, 148, 168, .14)) url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='%238A94A8' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cline x1='2' x2='22' y1='2' y2='22'/%3E%3Cpath d='M10.41 10.41a2 2 0 1 1-2.83-2.83'/%3E%3Cline x1='13.5' x2='6' y1='13.5' y2='21'/%3E%3Cline x1='18' x2='21' y1='12' y2='15'/%3E%3Cpath d='M3.59 3.59A1.99 1.99 0 0 0 3 5v14a2 2 0 0 0 2 2h14c.55 0 1.052-.22 1.41-.59'/%3E%3Cpath d='M21 15V5a2 2 0 0 0-2-2H9'/%3E%3C/svg%3E") center / 24px 24px no-repeat !important;
+}
+.kj-bg-missing.is-lg { background-size: 36px 36px !important; }
