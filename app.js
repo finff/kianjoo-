@@ -37,6 +37,8 @@ class Component extends DCLogic {
       gridCols: 2,
       page: 'overview',                               // default page: AI Factory Monitoring overview
       incFilter: 'all',
+      // Incident register status tab: active (open + ongoing, default) | open | ongoing | resolved
+      incGrp: (()=>{ try{ const g=window.localStorage.getItem('kj.inc.grp'); return ['active','open','ongoing','resolved'].indexOf(g)>=0?g:'active'; }catch(e){ return 'active'; } })(),
       incSel: 1,
       camFilter: 'all',
       camQuery: '',
@@ -1627,8 +1629,13 @@ class Component extends DCLogic {
     const cmp=(dir)=>(a,b)=>{ const va=a[iSort.k], vb=b[iSort.k];
       return ((typeof va==='number'&&typeof vb==='number')? va-vb : String(va??'').localeCompare(String(vb??'')))*dir; };
     const incMod=st.incMod||'all';
+    // Status tabs: resolved incidents leave the default list. open = not yet acknowledged;
+    // ongoing = acknowledged / being worked (any other non-final status); resolved = final.
+    const grpOf=(s)=> (s==='resolved'||s==='closed'||s==='dismissed'||s==='false_positive')?'resolved':((!s||s==='open'||s==='new')?'open':'ongoing');
+    const incGrp=['active','open','ongoing','resolved'].indexOf(st.incGrp)>=0?st.incGrp:'active';
+    const grpOk=(x)=>{ const g=grpOf(x.status); return incGrp==='active'?g!=='resolved':g===incGrp; };
     const incFiltered=allInc.filter(x=>
-      (st.incFilter==='all' ? true : x.status===st.incFilter) &&
+      grpOk(x) &&
       (incMod==='all' ? true : (x.raw&&x.raw.mod)===incMod) &&
       (st.incSev==='all' ? true : x.sev===st.incSev) &&
       elOk(x) &&
@@ -1642,9 +1649,14 @@ class Component extends DCLogic {
     // Compact dropdown filters (status · type · criticality · elapsed · camera · report)
     const mkSel=(opts,cur,cb)=>({value:String(cur), onChange:(e)=>cb(e&&e.target?e.target.value:'all'),
       options:opts.map(([v,label])=>({v:String(v), label}))});
-    const nStatus=(k)=> k==='all'?allInc.length:allInc.filter(x=>x.status===k).length;
-    const incStatusSel=mkSel([['all','All ('+nStatus('all')+')'],['open','Open ('+nStatus('open')+')'],
-      ['ack','Ack ('+nStatus('ack')+')'],['resolved','Resolved ('+nStatus('resolved')+')']], st.incFilter, v=>this.setIncFilter(v));
+    const nGrp={open:0, ongoing:0, resolved:0}; allInc.forEach(x=>{ nGrp[grpOf(x.status)]++; });
+    const incGrpTabs=[['active','Open & Ongoing',nGrp.open+nGrp.ongoing],['open','Open',nGrp.open],['ongoing','Ongoing',nGrp.ongoing],['resolved','Resolved',nGrp.resolved]]
+      .map(([k,label,n])=>({key:k, label, count:String(n), sel:incGrp===k?'true':'false', tabIdx:incGrp===k?'0':'-1',
+        cls:incGrp===k?'subtab on':'subtab', onClick:()=>this.setIncGrp(k),
+        onKey:(ev)=>{ const ks=['active','open','ongoing','resolved'], i=ks.indexOf(incGrp);
+          const j=ev.key==='ArrowRight'?(i+1)%4:ev.key==='ArrowLeft'?(i+3)%4:ev.key==='Home'?0:ev.key==='End'?3:-1;
+          if(j<0) return; ev.preventDefault(); this.setIncGrp(ks[j]);
+          setTimeout(()=>{ const b=document.querySelector('[data-inc-grp="'+ks[j]+'"]'); if(b) b.focus(); }, 0); }}));
     const incTypeSel=mkSel([['all','All types'],['fire','Fire & Smoke'],['ppe','PPE'],['intr','Intrusion'],['face','Face & Body'],['forklift','Forklift'],['behaviour','Behaviour']],
       incMod, v=>this.setState({incMod:v, incPage:0}));
     const incSevSel=mkSel([['all','All'],['critical','Critical'],['high','High'],['medium','Medium'],['low','Low']], st.incSev, v=>this.setIncSev(v));
@@ -1676,7 +1688,7 @@ class Component extends DCLogic {
     const bd=(a)=> a?'var(--brand)':'var(--line)';
     const incStats=[
       {label:'Open', value:String(allInc.filter(x=>x.status==='open').length), tone:'var(--crit)',
-        hint:'Filter to open', border:bd(st.incFilter==='open'), onClick:()=>this.setIncFilter('open')},
+        hint:'Show the Open tab', border:bd(incGrp==='open'), onClick:()=>this.setIncGrp('open')},
       {label:'Critical', value:String(allInc.filter(x=>x.sev==='critical'&&x.status!=='resolved').length), tone:'var(--crit)',
         hint:'Filter to critical severity', border:bd(st.incSev==='critical'), onClick:()=>this.setIncSev(st.incSev==='critical'?'all':'critical')},
       {label:'Avg MTTA', value:fmtSec(mtx.mtta), tone:'var(--low)',
@@ -1684,7 +1696,7 @@ class Component extends DCLogic {
       {label:'Avg MTTR', value:fmtSec(mtx.mttr), tone:'var(--gold)',
         hint:'Response-time matrix', border:bd(false), onClick:()=>this.openModal('metrics')},
       {label:'Resolved 24h', value:String(mtx.resolved24h!=null?mtx.resolved24h:0), tone:'var(--ok)',
-        hint:'Filter to resolved', border:bd(st.incFilter==='resolved'), onClick:()=>this.setIncFilter('resolved')},
+        hint:'Show the Resolved tab', border:bd(incGrp==='resolved'), onClick:()=>this.setIncGrp('resolved')},
     ];
     // Response-time matrix (for the metrics modal)
     const mMetrics=(mtx.matrix||[]).map(r=>({severity:r.severity, count:r.count, open:r.open, ack:r.ack, resolved:r.resolved,
@@ -3910,7 +3922,7 @@ class Component extends DCLogic {
       demoBtnLabel: st.demo?'Switch to live data':'Switch to demo data',
       demoTrackBg: st.demo?'var(--gold)':'var(--line2)', demoKnobX: st.demo?'20px':'2px',
       // incidents
-      incStatusSel, incTypeSel, incSevSel, incElSel, incCamSel, incRepSel,
+      incGrpTabs, incTypeSel, incSevSel, incElSel, incCamSel, incRepSel,
       incRows, incPager, incHead, incStats, incCount:incFiltered.length,
       incSizeTabs, incRangeLabel,
       incQVal:st.incQ, onIncQ:(e)=>this.setState({incQ:(e&&e.target)?e.target.value:'', incPage:0}),

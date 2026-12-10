@@ -28,6 +28,13 @@
 .kj-tk-view .kj-tab .kj-ico { width: 15px; height: 15px; }
 .kj-tk-view .kj-tab.is-active { background: var(--kj-primary); color: var(--kj-text-inverse); box-shadow: var(--kj-shadow-sm); }
 
+/* status tabs: Open & Ongoing (default) · Open · Ongoing · Resolved */
+.kjt-grp { align-self: flex-start; max-width: 100%; overflow-x: auto; flex-wrap: nowrap; }
+.kjt-grp .kjt-grp-tab { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.kjt-grp-n { display: inline-grid; place-items: center; min-width: 20px; height: 18px; padding: 0 6px; border-radius: var(--kj-r-full); background: var(--kj-surface); color: var(--kj-text-2); font-size: var(--kj-fs-2xs); font-weight: var(--kj-fw-bold); font-variant-numeric: tabular-nums; }
+.kjt-grp-n:empty { display: none; }
+.kjt-grp .kjt-grp-tab.is-active .kjt-grp-n { background: var(--kj-primary); color: var(--kj-text-inverse); }
+
 /* ── celebration / empty ───────────────────────────────── */
 .kj-tk-celebrate { display: flex; align-items: center; gap: var(--kj-s-4); padding: var(--kj-s-3) var(--kj-s-5);
   border-radius: var(--kj-r-lg); background: linear-gradient(110deg, var(--kj-success-soft), var(--kj-primary-soft));

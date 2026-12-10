@@ -1233,6 +1233,10 @@ body{font-variant-numeric:tabular-nums}
 .subtab{padding:7px 14px;border-radius:9px;font-size:12.5px;font-weight:600;border:1px solid transparent;background:transparent;color:var(--text2);cursor:pointer;font-family:inherit;transition:color .15s,background .15s}
 .subtab:hover{color:var(--text)}
 .subtab.on{background:var(--bg2);color:var(--brand);border-color:var(--line);box-shadow:var(--shadow)}
+/* Incident register status tabs (Open & Ongoing · Open · Ongoing · Resolved) */
+.inc-grp-tabs{margin-bottom:0;padding:4px;border-radius:12px;background:var(--bg3);align-self:flex-start;max-width:100%}
+.inc-grp-n{display:inline-block;min-width:20px;margin-left:6px;padding:1px 7px;border-radius:999px;font-size:11px;font-weight:700;text-align:center;background:var(--bg4);color:var(--text2)}
+.subtab.on .inc-grp-n{background:var(--brand);color:#fff}
 
 /* ── Overview: KPI cards ─────────────────────────────────────── */
 .ov-kpis{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:14px}

@@ -8,8 +8,17 @@
  *   GET /tickets/table  ?page&per_page(10–100)&sort&dir&q&type&status&priority&camera
  *                       &quick=breached|due_1h|unassigned (KPI drill-down: open rows matching
  *                        the same predicate stats() counts with — quickMatch())
+ *                       &group=active|open|ongoing|resolved (status tab; omitted = every status)
  *   → {rows[], total, page, per_page, stats{open, tickets_open, incidents_open,
- *      breached, due_1h, unassigned, closed_7d}, capped}
+ *      breached, due_1h, unassigned, closed_7d}, groups{active, open, ongoing, resolved}, capped}
+ *
+ * Status groups (tabs) — records are never deleted, resolved ones only leave the active lists:
+ *   open      ITSM new                      · incident open (NULL/'' = open)
+ *   ongoing   ITSM ack, in_progress (+ any other non-final) · incident ack
+ *   resolved  ITSM resolved, closed         · incident resolved
+ *   active    open + ongoing (the default tab)
+ * `groups` counts honour type/q/priority/camera but not status/quick, so every tab shows
+ * how many rows it holds under the current search.
  *
  * Pagination: each store runs its own query with WHERE / ORDER BY / LIMIT
  * pushed into SQL (top page*per_page rows of that store in the requested
@@ -48,6 +57,7 @@ final class TicketTable
     private const EV_STATUSES = ['open', 'ack', 'resolved'];
     private const STATUS_ALIAS = ['acknowledged' => 'ack'];
     public const QUICK = ['breached', 'due_1h', 'unassigned'];
+    public const GROUPS = ['active', 'open', 'ongoing', 'resolved'];
     /** events columns an incident row needs (DashboardMapper::incident + SLA). */
     private const EV_COLS = 'id, uuid, stream, device_serial, device_name, policy_name, policy_desc, trigger_image_type, event_type,
         alert_level, person_name, person_id, similarity, feed_kind, trigger_time, trigger_img_url, bk_image_url, match_image_url,
@@ -93,7 +103,33 @@ final class TicketTable
             'camera'   => mb_substr(trim((string) ($g['camera'] ?? '')), 0, 191),
             // KPI-tile drill-down: open rows only, same predicate as stats() (quickMatch).
             'quick'    => in_array($g['quick'] ?? '', self::QUICK, true) ? (string) $g['quick'] : '',
+            // Status tab (see header); '' = no group restriction (older callers).
+            'group'    => in_array(strtolower((string) ($g['group'] ?? '')), self::GROUPS, true) ? strtolower((string) $g['group']) : '',
         ];
+    }
+
+    /** Status → tab group, for either store (ITSM new/ack/in_progress/resolved/closed; incident open/ack/resolved). */
+    public static function groupOf(?string $status): string
+    {
+        $s = (string) $status;
+        if ($s === 'resolved' || $s === 'closed') {
+            return 'resolved';
+        }
+        return ($s === '' || $s === 'new' || $s === 'open') ? 'open' : 'ongoing';
+    }
+
+    /** SQL predicate for a status group over $col (ITSM tickets or incident events), '' = none. */
+    public static function groupSql(string $group, string $col, bool $itsm): string
+    {
+        $first = $itsm ? "'new'" : "'open'";
+        $final = $itsm ? "('resolved','closed')" : "('resolved')";
+        switch ($group) {
+            case 'open':     return "{$col} = {$first}";
+            case 'ongoing':  return "{$col} NOT IN ({$first}) AND {$col} NOT IN {$final}";
+            case 'resolved': return "{$col} IN {$final}";
+            case 'active':   return "{$col} NOT IN {$final}";
+            default:         return '';
+        }
     }
 
     /** One page of the merged table + global KPIs. */
@@ -128,8 +164,64 @@ final class TicketTable
             'sort'     => $f['sort'],
             'dir'      => $f['dir'],
             'stats'    => $this->stats($p),
+            'groups'   => $this->groupCounts($f, $p, $worker),
             'capped'   => $tk['capped'] || $ev['capped'] || $f['page'] * $f['per_page'] > self::CAP,
         ];
+    }
+
+    // ── Status-tab counts ────────────────────────────────────
+
+    /**
+     * Rows per status group under the current type/q/priority/camera filters (status and
+     * quick ignored), so each tab shows what it would list. ITSM: one GROUP BY; incidents:
+     * GROUP BY when the filters are SQL-side, else the same bounded PHP pass as the table.
+     */
+    public function groupCounts(array $f, array $p, bool $worker): array
+    {
+        $out = ['active' => 0, 'open' => 0, 'ongoing' => 0, 'resolved' => 0];
+        $f   = ['status' => [], 'group' => '', 'quick' => ''] + $f;
+        $f['status'] = [];
+        $f['group']  = '';
+        $f['quick']  = '';
+        $add = static function (?string $st, int $n) use (&$out): void {
+            $out[self::groupOf($st)] += $n;
+        };
+        if (in_array($f['type'], ['all', 'ticket'], true) && ($w = $this->ticketWhere($f, $p, $worker)) !== null) {
+            [$where, $args] = $w;
+            $st = $this->pdo->prepare('SELECT status, COUNT(*) AS n FROM tickets'
+                . ($where ? ' WHERE ' . implode(' AND ', $where) : '') . ' GROUP BY status');
+            $st->execute($args);
+            foreach ($st->fetchAll() as $r) {
+                $add((string) $r['status'], (int) $r['n']);
+            }
+        }
+        if (in_array($f['type'], ['all', 'incident'], true) && ($w = $this->incidentWhere($f)) !== null) {
+            [$where, $args] = $w;
+            $sqlW = ' WHERE ' . implode(' AND ', $where);
+            if ($f['q'] === '' && !$f['priority']) {
+                $st = $this->pdo->prepare('SELECT ' . self::EV_ST . ' AS st, COUNT(*) AS n FROM events' . $sqlW . ' GROUP BY ' . self::EV_ST);
+                $st->execute($args);
+                foreach ($st->fetchAll() as $r) {
+                    $add((string) $r['st'], (int) $r['n']);
+                }
+            } else {
+                $st = $this->pdo->prepare('SELECT ' . $this->evCols() . ' FROM events' . $sqlW . ' ORDER BY id DESC LIMIT ' . self::CAP);
+                $st->execute($args);
+                $now = time();
+                foreach ($st->fetchAll() as $e) {
+                    $r = $this->incidentRow($e, 'created', $now);
+                    if ($f['priority'] && !in_array($r['priority'], $f['priority'], true)) {
+                        continue;
+                    }
+                    if ($f['q'] !== '' && mb_stripos($r['_q'], $f['q']) === false) {
+                        continue;
+                    }
+                    $add((string) $r['status'], 1);
+                }
+            }
+        }
+        $out['active'] = $out['open'] + $out['ongoing'];
+        return $out;
     }
 
     // ── Merge ordering ───────────────────────────────────────
@@ -161,7 +253,11 @@ final class TicketTable
 
     // ── ITSM tickets ─────────────────────────────────────────
 
-    private function ticketPart(array $f, array $p, bool $worker, int $need): array
+    /**
+     * WHERE clauses for the ITSM store: RBAC + status + group + priority + camera + q + quick
+     * (the status/group/quick parts are skipped when $f leaves them empty). null = no rows.
+     */
+    private function ticketWhere(array $f, array $p, bool $worker): ?array
     {
         $where = [];
         $args  = [];
@@ -183,9 +279,12 @@ final class TicketTable
                 $or[] = 'status IN (' . implode(',', $in) . ')';
             }
             if (!$or) {
-                return ['rows' => [], 'total' => 0, 'capped' => false];   // only incident statuses asked for
+                return null;   // only incident statuses asked for
             }
             $where[] = '(' . implode(' OR ', $or) . ')';
+        }
+        if (($gs = self::groupSql($f['group'] ?? '', 'status', true)) !== '') {
+            $where[] = '(' . $gs . ')';
         }
         if ($f['priority']) {
             $in = [];
@@ -214,6 +313,16 @@ final class TicketTable
         if ($f['quick'] !== '') {
             $where[] = "status NOT IN ('resolved','closed')";   // quick tiles count open items only
         }
+        return [$where, $args];
+    }
+
+    private function ticketPart(array $f, array $p, bool $worker, int $need): array
+    {
+        $w = $this->ticketWhere($f, $p, $worker);
+        if ($w === null) {
+            return ['rows' => [], 'total' => 0, 'capped' => false];
+        }
+        [$where, $args] = $w;
         $sqlW = $where ? ' WHERE ' . implode(' AND ', $where) : '';
 
         $keyExpr = [
@@ -298,14 +407,19 @@ final class TicketTable
 
     // ── Incidents (escalated detections) ─────────────────────
 
-    private function incidentPart(array $f, int $need): array
+    /** Incident status column (NULL / '' = open). */
+    private const EV_ST = "COALESCE(NULLIF(status, ''), 'open')";
+    private const EV_CAM = "UPPER(CASE WHEN stream IS NULL OR stream = '' THEN COALESCE(device_serial, 'CAM') ELSE stream END)";
+
+    /** SQL-side WHERE for the incident store (status + group + camera + quick). null = no rows. */
+    private function incidentWhere(array $f): ?array
     {
         $where = ["ticket_no IS NOT NULL AND ticket_no <> ''"];
         if (($lw = IncidentGroups::leaderWhere()) !== '') {
             $where[] = $lw;   // one row per incident episode
         }
         $args  = [];
-        $stCol = "COALESCE(NULLIF(status, ''), 'open')";
+        $stCol = self::EV_ST;
         if ($f['status']) {
             $or = [];
             if (in_array('open', $f['status'], true)) {
@@ -320,11 +434,14 @@ final class TicketTable
                 $or[] = "{$stCol} IN (" . implode(',', $in) . ')';
             }
             if (!$or) {
-                return ['rows' => [], 'total' => 0, 'capped' => false];   // only ITSM-only statuses asked for
+                return null;   // only ITSM-only statuses asked for
             }
             $where[] = '(' . implode(' OR ', $or) . ')';
         }
-        $camExpr = "UPPER(CASE WHEN stream IS NULL OR stream = '' THEN COALESCE(device_serial, 'CAM') ELSE stream END)";
+        if (($gs = self::groupSql($f['group'] ?? '', $stCol, false)) !== '') {
+            $where[] = '(' . $gs . ')';
+        }
+        $camExpr = self::EV_CAM;
         if ($f['camera'] !== '') {
             $where[] = "{$camExpr} = UPPER(:cam)";
             $args['cam'] = $f['camera'];
@@ -332,6 +449,18 @@ final class TicketTable
         if ($f['quick'] !== '') {
             $where[] = "{$stCol} <> 'resolved'";   // quick tiles count open items only
         }
+        return [$where, $args];
+    }
+
+    private function incidentPart(array $f, int $need): array
+    {
+        $w = $this->incidentWhere($f);
+        if ($w === null) {
+            return ['rows' => [], 'total' => 0, 'capped' => false];
+        }
+        [$where, $args] = $w;
+        $stCol   = self::EV_ST;
+        $camExpr = self::EV_CAM;
         $sqlW = ' WHERE ' . implode(' AND ', $where);
         $d    = strtoupper($f['dir']);
         $now  = time();

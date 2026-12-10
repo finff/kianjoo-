@@ -589,12 +589,15 @@
             </sc-for>
           </div>
 
+          <!-- status tabs: resolved items leave the default (Open & Ongoing) list -->
+          <div class="subtabs inc-grp-tabs" role="tablist" aria-label="Incident status">
+            <sc-for list="{{ incGrpTabs }}" as="t" hint-placeholder-count="4">
+              <button class="{{ t.cls }}" role="tab" id="inc-grp-{{ t.key }}" data-inc-grp="{{ t.key }}" aria-selected="{{ t.sel }}" aria-controls="inc-grp-panel" tabindex="{{ t.tabIdx }}" onClick="{{ t.onClick }}" onKeyDown="{{ t.onKey }}">{{ t.label }} <span class="inc-grp-n">{{ t.count }}</span></button>
+            </sc-for>
+          </div>
+
           <!-- compact filter bar: dropdowns instead of chip rows -->
           <div class="c174">
-            <label class="selwrap"><span class="sel-lab">Status</span>
-              <select class="sel" value="{{ incStatusSel.value }}" onChange="{{ incStatusSel.onChange }}">
-                <sc-for list="{{ incStatusSel.options }}" as="o" hint-placeholder-count="4"><option value="{{ o.v }}">{{ o.label }}</option></sc-for>
-              </select></label>
             <label class="selwrap"><span class="sel-lab">Type</span>
               <select class="sel" value="{{ incTypeSel.value }}" onChange="{{ incTypeSel.onChange }}">
                 <sc-for list="{{ incTypeSel.options }}" as="o" hint-placeholder-count="5"><option value="{{ o.v }}">{{ o.label }}</option></sc-for>
@@ -624,7 +627,7 @@
           </div>
 
           <!-- table: full-width with SLA / progress / elapsed -->
-          <div class="c186">
+          <div class="c186" id="inc-grp-panel" role="tabpanel">
             <div class="inc-tablebar">
               <span class="c180">{{ incRangeLabel }}</span>
               <div class="inc-rows">

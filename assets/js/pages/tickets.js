@@ -3,7 +3,9 @@
  *
  * #tickets            Table (default) — server-side datatable over GET /api/tickets/table:
  *                     ITSM tickets (TKT) + detection incidents (INC) merged, sortable headers,
- *                     debounced search, Type/Status/Priority/Camera filters, pagination,
+ *                     debounced search, Type/Priority/Camera filters, pagination,
+ *                     status tabs Open & Ongoing (default) · Open · Ongoing · Resolved
+ *                     (?group=…; resolved items leave the default list, never deleted),
  *                     live SLA countdown; KPI tiles use its merged `stats`.
  *                     Board — kanban of ITSM tickets only (New · Acknowledged · In Progress ·
  *                     Resolved · Closed) with SLA rings, proof thumbnails, drag-to-move
@@ -265,6 +267,12 @@
     ['status', 'Status', 'status'], ['camera', 'Camera', 'camera'], ['assignee', 'Assignee', null], ['sla', 'SLA', 'sla'], ['created', 'Created', 'created']];
   var CLOSED_ST = ['resolved', 'closed', 'dismissed', 'false_positive'];
   function freshFilters() { return { q: '', priority: '', category: '', camera: '', quick: '', type: '', status: '' }; }
+  // Status tabs over the table (server ?group=): open = new / open (not yet acknowledged);
+  // ongoing = ack / in_progress; resolved = resolved / closed. 'active' = open + ongoing (default).
+  var GRPS = [['active', 'Open & Ongoing'], ['open', 'Open'], ['ongoing', 'Ongoing'], ['resolved', 'Resolved']];
+  var GRP_KEYS = GRPS.map(function (g) { return g[0]; });
+  function grpOf(s) { s = String(s || ''); return (s === 'resolved' || s === 'closed') ? 'resolved' : ((s === '' || s === 'new' || s === 'open') ? 'open' : 'ongoing'); }
+  var BOARD_DONE_DAYS = 7;      // board: Resolved / Closed columns keep only the last week
   function isOpenSt(s) { return CLOSED_ST.indexOf(String(s || '')) < 0; }
   function ago(v) {
     var t = toMs(v); if (t == null) return '—';
@@ -346,6 +354,7 @@
       }
       this._camSeen = this._camSeen || {};
       this._view = store('kj.tickets.view') === 'board' ? 'board' : 'table';
+      if (!this._grp) { var g0 = store('kj.tickets.grp'); this._grp = GRP_KEYS.indexOf(g0) >= 0 ? g0 : 'active'; }
       this._sig = ''; this._tSig = '';
       el.innerHTML = this.shellHtml();
       this.syncControls();
@@ -414,6 +423,7 @@
       return get('/tickets/table', this.tableParams()).then(function (d) {
         if (seq !== self._tSeq) return;
         self._rows = d.rows || []; self._total = Number(d.total) || 0; self._stats = d.stats || null;
+        self._groups = d.groups || null;
         self._tAt = Date.now(); self._tErr = null; self._capped = !!d.capped;
         if (typeof d.is_worker === 'boolean' && d.is_worker !== self._worker) { self._worker = d.is_worker; self._tSig = ''; }
         if (d.per_page && PER_PAGES.indexOf(Number(d.per_page)) >= 0) self._tbl.per = Number(d.per_page);
@@ -430,7 +440,7 @@
         if (seq !== self._tSeq) return;
         self._tLoading = false; self._tBusy = false;
         if (!self._el) return;
-        self.paintKpis(); self.paintCelebrate(); self.paintCameraOptions();
+        self.paintKpis(); self.paintCelebrate(); self.paintCameraOptions(); self.paintGroups();
         if (self._view === 'table') self.paintTable();
       });
     },
@@ -439,6 +449,7 @@
       var p = { page: t.page, per_page: t.per, sort: t.sort, dir: t.dir };
       if (f.q.trim()) p.q = f.q.trim();
       p.type = f.type || 'all';
+      p.group = this._grp || 'active';
       if (f.status) p.status = f.status;
       if (f.priority) p.priority = f.priority;
       if (f.camera) p.camera = f.camera;
@@ -533,12 +544,11 @@
             '<button type="button" class="kj-btn kj-btn-primary" data-tk-act="new">' + ico('plus') + '<span>New Ticket</span></button></div></div>' +
         '<div class="kj-tk-kpis" data-tk="kpis"></div>' +
         '<div data-tk="rvnote">' + reviewNoteHtml() + '</div>' +
+        '<div class="kj-tabs kjt-grp" role="tablist" aria-label="Ticket status" data-tk-only="table" data-tk="grp">' + this.groupTabsHtml() + '</div>' +
         '<div class="kj-tk-toolbar">' +
           '<label class="kj-tk-search">' + ico('search') + '<input type="search" class="kj-input" data-tk-f="q" placeholder="Search tickets, incidents, locations, people…" aria-label="Search tickets and incidents" value="' + esc(this._filters.q) + '"></label>' +
           '<label class="kj-tk-filter" data-tk-only="table" data-tk="typewrap">' + ico('layers') + '<select class="kj-select" data-tk-f="type" aria-label="Type"><option value="">All types</option>' +
             '<option value="ticket">Tickets (TKT)</option><option value="incident">Incidents (INC)</option></select></label>' +
-          '<label class="kj-tk-filter" data-tk-only="table">' + ico('circle-dot') + '<select class="kj-select" data-tk-f="status" aria-label="Status"><option value="">Status</option>' +
-            '<option value="open">Open (any)</option>' + STATUSES.map(function (s) { return '<option value="' + s + '">' + ST[s].label + '</option>'; }).join('') + '</select></label>' +
           '<label class="kj-tk-filter">' + ico('flag') + '<select class="kj-select" data-tk-f="priority" aria-label="Priority"><option value="">Priority</option>' +
             PRIOS.map(function (p) { return '<option value="' + p + '">' + PRIO[p].label + '</option>'; }).join('') + '</select></label>' +
           '<label class="kj-tk-filter" data-tk-only="board">' + ico('tag') + '<select class="kj-select" data-tk-f="category" aria-label="Category"><option value="">Category</option>' +
@@ -555,6 +565,40 @@
         '<div class="kj-tk-celebrate is-hidden" data-tk="celebrate"></div>' +
         '<div data-tk="main"></div>' +
       '</div>';
+    },
+    /** Status tab buttons (counts from the last /tickets/table answer). */
+    groupTabsHtml: function () {
+      var cur = this._grp || 'active', n = this._groups;
+      return GRPS.map(function (g) {
+        var on = g[0] === cur, c = n && n[g[0]] != null ? String(Number(n[g[0]]) || 0) : '';
+        return '<button type="button" class="kj-tab kjt-grp-tab' + (on ? ' is-active' : '') + '" role="tab" id="kjt-grp-' + g[0] + '" data-tk-grp="' + g[0] + '"' +
+          ' aria-selected="' + on + '" aria-controls="kjt-grp-panel" tabindex="' + (on ? '0' : '-1') + '">' +
+          '<span>' + esc(g[1]) + '</span><span class="kjt-grp-n" data-tk-grp-n="' + g[0] + '">' + c + '</span></button>';
+      }).join('');
+    },
+    /** Refresh tab selection + counts in place (keeps keyboard focus). */
+    paintGroups: function () {
+      var box = this._el && this._el.querySelector('[data-tk="grp"]'); if (!box) return;
+      var cur = this._grp || 'active', n = this._groups;
+      box.querySelectorAll('[data-tk-grp]').forEach(function (b) {
+        var k = b.getAttribute('data-tk-grp'), on = k === cur;
+        b.classList.toggle('is-active', on); b.setAttribute('aria-selected', on ? 'true' : 'false'); b.setAttribute('tabindex', on ? '0' : '-1');
+        var c = b.querySelector('[data-tk-grp-n]');
+        var v = n && n[k] != null ? String(Number(n[k]) || 0) : '';
+        if (c && c.textContent !== v) c.textContent = v;
+      });
+    },
+    /** Switch status tab (remembered per browser) and reload page 1. */
+    setGrp: function (g, focus) {
+      if (GRP_KEYS.indexOf(g) < 0) g = 'active';
+      if (g === 'resolved' && this._filters.quick) this._filters.quick = '';   // KPI drill-downs are open-only
+      var changed = g !== this._grp;
+      this._grp = g; store('kj.tickets.grp', g);
+      this.paintGroups();
+      if (focus && this._el) { var b = this._el.querySelector('[data-tk-grp="' + g + '"]'); if (b) b.focus(); }
+      if (!changed) return;
+      this._sig = ''; this._tSig = ''; this._tbl.page = 1; this._tTop = true;
+      this.paint(); this.loadTable();
     },
     /** Selects keep their values across remounts (filters live on the registered module). */
     syncControls: function () {
@@ -577,7 +621,6 @@
         var f = tg.getAttribute && tg.getAttribute('data-tk-f');
         if (f && f !== 'q') {
           self._filters[f] = tg.value;
-          if (f === 'status' && self._filters.quick && tg.value !== 'open') self._filters.quick = '';
           self._sig = ''; self.paint();
           if (f !== 'category') { self._tbl.page = 1; self.loadTable(); }
           return;
@@ -589,6 +632,14 @@
         }
       });
       el.addEventListener('keydown', function (ev) {
+        // status tabs: roving focus (Left / Right / Home / End)
+        var gt = ev.target instanceof Element && ev.target.getAttribute('data-tk-grp');
+        if (gt) {
+          var gi = GRP_KEYS.indexOf(gt), gj = ev.key === 'ArrowRight' ? (gi + 1) % GRP_KEYS.length : ev.key === 'ArrowLeft' ? (gi + GRP_KEYS.length - 1) % GRP_KEYS.length
+            : ev.key === 'Home' ? 0 : ev.key === 'End' ? GRP_KEYS.length - 1 : -1;
+          if (gj >= 0) { ev.preventDefault(); self.setGrp(GRP_KEYS[gj], true); }
+          return;
+        }
         // table rows are focusable: Enter / Space opens the detail modal like a click
         if ((ev.key === 'Enter' || ev.key === ' ') && ev.target instanceof Element && ev.target.hasAttribute('data-tkt-row')) {
           ev.preventDefault(); ev.target.click();
@@ -600,6 +651,14 @@
         if (v) {
           self._view = v.getAttribute('data-tk-view') === 'board' ? 'board' : 'table';
           store('kj.tickets.view', self._view); self._sig = ''; self._tSig = ''; self.paint(); return;
+        }
+        var gb = t.closest('[data-tk-grp]');
+        if (gb) { self.setGrp(gb.getAttribute('data-tk-grp')); return; }
+        var gr = t.closest('[data-tk-to-grp]');
+        if (gr) {   // board "older in the Resolved tab" link → table view on that tab
+          self._view = 'table'; store('kj.tickets.view', 'table'); self._sig = ''; self._tSig = '';
+          if (gr.getAttribute('data-tk-to-grp') === self._grp) self.paint();
+          self.setGrp(gr.getAttribute('data-tk-to-grp')); return;
         }
         var q = t.closest('[data-tk-quick]');
         if (q) { self.setQuick(q.getAttribute('data-tk-quick')); return; }
@@ -664,14 +723,17 @@
       this._el.querySelectorAll('.is-dragging').forEach(function (c) { c.classList.remove('is-dragging'); });
       this._el.querySelectorAll('[data-tk-col]').forEach(function (c) { c.classList.remove('is-drop-ok', 'is-drop-no', 'is-drop-over', 'is-origin'); });
     },
-    /** KPI tile → quick filter. Open/breached/soon/unassigned all narrow the table to open items. */
+    /** KPI tile → quick filter. Open/breached/soon/unassigned all narrow the table to open items
+     *  (the "Open" tile is the Open & Ongoing tab; the others leave the Resolved tab for it). */
     setQuick: function (k) {
       var f = this._filters, on = f.quick !== k;
+      if (k === 'open') { f.quick = ''; f.status = ''; this.syncControls(); this._sig = ''; this._tSig = ''; this.paint(); this.setGrp('active'); return; }
       f.quick = on ? k : '';
+      f.status = '';
       if (on) {
-        f.status = 'open';
         if (k === 'breached' || k === 'soon') { this._tbl.sort = 'sla'; this._tbl.dir = 'asc'; }
-      } else if (f.status === 'open') f.status = '';
+        if (this._grp === 'resolved') { this._grp = 'active'; store('kj.tickets.grp', 'active'); this.paintGroups(); }
+      }
       this.syncControls();
       this._sig = ''; this._tbl.page = 1;
       this.paint(); this.loadTable();
@@ -901,8 +963,13 @@
         top = emptyBox({ err: true, icon: 'cloud-off', title: 'The ticket table is not available right now',
           text: errMsg(this._tErr) + (rows.length ? ' — incident tickets from the live feed are listed below.' : ''), actions: actBtn('tretry', 'Retry', 'refresh-cw') });
       } else if (state === 'empty') {
+        var gName = { active: 'open or ongoing', open: 'open', ongoing: 'ongoing', resolved: 'resolved' }[this._grp || 'active'];
         top = this.filtersActive()
-          ? emptyBox({ icon: 'filter-x', title: 'Nothing matches these filters', text: 'Try another search, or clear the filters to see every ticket and incident.', actions: actBtn('clear', 'Clear filters', 'x') })
+          ? emptyBox({ icon: 'filter-x', title: 'Nothing matches these filters', text: 'No ' + gName + ' items match. Try another search or status tab, or clear the filters.', actions: actBtn('clear', 'Clear filters', 'x') })
+          : this._grp && this._grp !== 'active' || (this._groups && Number(this._groups.resolved) > 0)
+          ? emptyBox({ icon: 'ticket-check', title: 'No ' + gName + ' tickets or incidents', text: this._grp === 'resolved'
+              ? 'Resolved and closed tickets and incidents are listed here.'
+              : 'Nothing is waiting here. Resolved and closed items stay available in the Resolved tab.' })
           : emptyBox({ icon: 'ticket-check', title: 'No tickets or incidents yet', text: worker
               ? 'Tickets raised by staff and incidents from the VisionAI pipeline appear here with live SLA timers.'
               : 'Need help with something? Raise a ticket and follow its progress here.', actions: actBtn('new', 'New Ticket', 'plus', 'kj-btn-primary') });
@@ -910,7 +977,7 @@
       var body = state === 'skel' ? this.skelRowsHtml(ncol, Math.min(this._tbl.per, 8))
         : rows.map(function (r, i) { return self.rowHtml(r, i, worker); }).join('');
       var table = state === 'skel' || rows.length
-        ? '<div class="kjt-wrap" data-tkt="wrap"><table class="kj-table kjt-table' + (worker ? '' : ' is-staff') + '"' + (state === 'skel' ? ' aria-busy="true"' : '') + '>' +
+        ? '<div class="kjt-wrap" data-tkt="wrap" id="kjt-grp-panel" role="tabpanel" aria-labelledby="kjt-grp-' + esc(this._grp || 'active') + '"><table class="kj-table kjt-table' + (worker ? '' : ' is-staff') + '"' + (state === 'skel' ? ' aria-busy="true"' : '') + '>' +
             '<caption class="kj-sr-only">Tickets and detection incidents</caption>' + this.theadHtml(worker) + '<tbody>' + body + '</tbody></table></div>'
         : '';
       var foot = state === 'rows' || (state === 'skel' && this._rows && this._rows.length) ? this.pagerHtml()
@@ -957,6 +1024,12 @@
       }
       return '<div class="kj-tk-board" role="list">' + STATUSES.map(function (s) {
         var items = list.filter(function (t) { return t.status === s; });
+        var older = 0;
+        if (grpOf(s) === 'resolved') {     // resolved items leave the active board after a week (Resolved tab keeps them)
+          var cut = Date.now() - BOARD_DONE_DAYS * 86400000;
+          var recent = items.filter(function (t) { var w = toMs(t.closed_at || t.resolved_at || t.updated_at); return w == null || w >= cut; });
+          older = items.length - recent.length; items = recent;
+        }
         var shown = s === 'closed' ? items.slice(0, 25) : items;
         return '<section class="kj-tk-col is-' + s + '" data-tk-col="' + s + '" role="listitem" aria-label="' + esc(ST[s].label) + '">' +
           '<header class="kj-tk-col-head"><span class="kj-tk-col-dot"></span><span class="kj-tk-col-title">' + esc(ST[s].label) + '</span>' +
@@ -964,8 +1037,10 @@
             (s === 'new' ? '<button type="button" class="kj-btn kj-btn-ghost kj-btn-icon kj-btn-sm" data-tk-act="new" aria-label="New ticket" title="New ticket">' + ico('plus') + '</button>' : '') +
           '</header>' +
           '<div class="kj-tk-col-body">' + (shown.length ? shown.map(function (t) { return self.cardHtml(t, worker); }).join('') +
-            (items.length > shown.length ? '<button type="button" class="kj-btn kj-btn-ghost kj-btn-sm kj-btn-block" data-tk-view="table">' + ico('table') + '<span>' + (items.length - shown.length) + ' more in table view</span></button>' : '')
-            : '<div class="kj-tk-col-empty">' + ico(s === 'new' ? 'inbox' : ST[s].icon) + '<span>' + (worker && s !== 'new' && s !== 'closed' ? 'Drop a ticket here' : 'Nothing here') + '</span></div>') +
+            (items.length > shown.length ? '<button type="button" class="kj-btn kj-btn-ghost kj-btn-sm kj-btn-block" data-tk-view="table">' + ico('table') + '<span>' + (items.length - shown.length) + ' more in table view</span></button>' : '') +
+            (older ? '<button type="button" class="kj-btn kj-btn-ghost kj-btn-sm kj-btn-block" data-tk-to-grp="resolved">' + ico('archive') + '<span>' + older + ' older in the Resolved tab</span></button>' : '')
+            : '<div class="kj-tk-col-empty">' + ico(s === 'new' ? 'inbox' : ST[s].icon) + '<span>' + (worker && s !== 'new' && s !== 'closed' ? 'Drop a ticket here' : 'Nothing here') + '</span></div>' +
+              (older ? '<button type="button" class="kj-btn kj-btn-ghost kj-btn-sm kj-btn-block" data-tk-to-grp="resolved">' + ico('archive') + '<span>' + older + ' older in the Resolved tab</span></button>' : '')) +
           '</div></section>';
       }).join('') + '</div>';
     },

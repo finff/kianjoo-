@@ -78,7 +78,14 @@
 
     // ── Legacy Component methods (verbatim from app.js; `this` is the dc app) ──
     methods: class {
-  setIncFilter(f){ this.setState({incFilter:f, incPage:0}); }
+  // Legacy status filter → status tab (open | ack→ongoing | resolved | all→active).
+  setIncFilter(f){ this.setIncGrp(f==='all'?'active':(f==='ack'?'ongoing':f)); }
+  // Incident register status tab: active (open + ongoing) | open | ongoing | resolved; remembered per browser.
+  setIncGrp(g){
+    if(['active','open','ongoing','resolved'].indexOf(g)<0) g='active';
+    try{ window.localStorage.setItem('kj.inc.grp', g); }catch(e){ /* private mode */ }
+    this.setState({incGrp:g, incFilter:'all', incPage:0});
+  }
   setIncSev(s){ this.setState({incSev:s, incPage:0}); }
   selectInc(id){ this.setState({incSel:id}); }
   // ── Incident tickets ──────────────────────────────────────
