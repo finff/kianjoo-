@@ -66,6 +66,9 @@ final class Retention
         $cnt->execute(['c' => $cutoff]);
         $total = (int) $cnt->fetchColumn();
         if ($dry || $total === 0) {
+            if (!$dry) {
+                self::sweepEvidence($this->pdo);
+            }
             return ['cutoff' => $cutoff, 'events' => $total, 'attachments' => 0, 'done' => true, 'dry' => $dry];
         }
         $sel = $this->pdo->prepare('SELECT id, uuid FROM events WHERE received_at < :c ORDER BY id ASC LIMIT ' . self::BATCH);
@@ -106,11 +109,19 @@ final class Retention
             $this->pdo->prepare('DELETE FROM cleaning_log WHERE session_date < :d')->execute(['d' => substr($cutoff, 0, 10)]);
         } catch (Throwable $e) {
         }
+        $files += self::sweepEvidence($this->pdo);
         $state = ['last_run' => date('c'), 'cutoff' => $cutoff, 'purged' => $gone, 'attachments' => $files, 'by' => $actor,
                   'done' => $gone >= $total,
                   'total_purged' => (int) ($this->state()['total_purged'] ?? 0) + $gone];
         @file_put_contents($this->stateFile(), json_encode($state, JSON_UNESCAPED_SLASHES), LOCK_EX);
         return ['cutoff' => $cutoff, 'events' => $gone, 'attachments' => $files, 'done' => $gone >= $total];
+    }
+
+    /** Ticket evidence images whose ticket was purged (kept while the ticket exists). */
+    private static function sweepEvidence(PDO $pdo): int
+    {
+        require_once __DIR__ . '/TicketEvidence.php';
+        return TicketEvidence::sweepOrphans($pdo);
     }
 
     private function dropAttachments(string $uuid): int

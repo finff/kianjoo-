@@ -40,7 +40,7 @@ final class VaiEvents
     private const VERIFY_MAX  = 20;     // forklift AI checks per run (cost / time guard)
     private const VERIFY_WAIT = 1200;   // s: a forklift detection not checkable for this long is stored unverified
     public const  IMG_DIR    = 'vai_img';
-    public const  IMG_KEEP   = 3 * 86400;
+    public const  IMG_KEEP   = 7 * 86400;   // ticket images are kept for good in storage/evidence/ (lib/TicketEvidence.php)
 
     /** @var array<string, array{id:string, name:string}> VAI person uid → employee */
     private array $vaiPeople = [];
@@ -846,13 +846,25 @@ final class VaiEvents
         return '/api/vai/image?k=' . rawurlencode($key) . '&s=' . self::sign($config, $key);
     }
 
-    /** JPEG bytes for a key (cache, else download from VAI). Null when unavailable. */
+    /** Cache file of a key (may not exist). */
+    public static function cacheFile(string $storageDir, string $key): string
+    {
+        return rtrim($storageDir, '/') . '/' . self::IMG_DIR . '/' . sha1($key) . '.jpg';
+    }
+
+    /** JPEG bytes for a key (cache, else a ticket's kept copy, else download from VAI). Null when unavailable. */
     public static function image(array $config, string $storageDir, string $key): ?string
     {
-        $dir = rtrim($storageDir, '/') . '/' . self::IMG_DIR;
-        $f   = $dir . '/' . sha1($key) . '.jpg';
+        $f   = self::cacheFile($storageDir, $key);
+        $dir = dirname($f);
         if (is_file($f) && filesize($f) > 0) {
             return (string) file_get_contents($f);
+        }
+        // Incident-ticket evidence (lib/TicketEvidence.php) outlives the cache and VAI's own retention.
+        require_once __DIR__ . '/TicketEvidence.php';
+        $kept = TicketEvidence::bytesByKey($config, $key);
+        if ($kept !== null) {
+            return $kept;
         }
         if (!self::enabled($config) && empty($config['vai_tmone']['password'])) {
             return null;

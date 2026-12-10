@@ -292,6 +292,11 @@ final class EventStore
             } catch (Throwable $e) {
                 error_log('[incident-groups] commit: ' . $e->getMessage());
             }
+            if ($joined) {
+                // A member of a ticketed episode: keep its photos with the ticket (deferred, never throws).
+                require_once __DIR__ . '/TicketEvidence.php';
+                TicketEvidence::onJoined($this->pdo, $this->cfg, (int) $grpPlan['leader'], $eventId, $row);
+            }
         }
 
         // Normalized attribute rows for cross-use-case querying.
@@ -661,6 +666,9 @@ final class EventStore
         $count = (int) ($lead['group_count'] ?? 0);
         $this->addLog((string) ($lead['uuid'] ?: $lead['id']), 'ticketed', $actor, null, $no,
             'Detection escalated to incident ticket' . ($count > 1 ? ' (episode of ' . $count . ' detections)' : ''));
+        // Keep the episode's photos for good (copied after the response; never fails the ticket).
+        require_once __DIR__ . '/TicketEvidence.php';
+        TicketEvidence::onTicketed($this->cfg, $no, (int) $lead['id']);
         return $no;
     }
 

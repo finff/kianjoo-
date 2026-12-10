@@ -125,6 +125,9 @@ final class Database
         // Overtime (OT) capture records + approval state — see lib/OvertimeSchema.php.
         require_once __DIR__ . '/OvertimeSchema.php';
         OvertimeSchema::migrate($pdo, self::$driver, self::$storageDir);
+        // Permanent evidence images of incident tickets — see lib/TicketEvidence.php.
+        require_once __DIR__ . '/TicketEvidence.php';
+        TicketEvidence::migrate($pdo, self::$driver, self::$storageDir);
     }
 
     /**

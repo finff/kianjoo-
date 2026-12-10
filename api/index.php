@@ -228,6 +228,59 @@ try {
         exit;
     }
 
+    // Incident-ticket evidence images (lib/TicketEvidence.php) — permanent copies of a ticket's photos.
+    //   GET  /evidence/status                      footprint + VAI image cache size     [provision / read token]
+    //   POST /evidence/backfill {budget?, reset?}  copy open tickets' images, resumable [provision token]
+    //   GET  /evidence?ticket=INC-…                one ticket's kept images             [signed in (view) / read token]
+    //   GET  /evidence/{id}                        one kept image                       [signed in (view) / read token]
+    if (($seg[0] ?? '') === 'evidence') {
+        require_once APP_ROOT . '/lib/TicketEvidence.php';
+        $evPdo = Database::connect($config['storage']);
+        $sub   = (string) ($seg[1] ?? '');
+        if ($sub === 'backfill' && $method === 'POST') {
+            $requireToken($config['auth']['provision_token']);
+            session_write_close();
+            $in = json_decode(file_get_contents('php://input') ?: '', true) ?: [];
+            $budget = max(5.0, min(50.0, (float) ($in['budget'] ?? 45)));
+            @set_time_limit((int) $budget + 45);
+            Response::ok(TicketEvidence::backfill($evPdo, $config, $budget, !empty($in['reset'])));
+        }
+        if ($sub === 'status' && $method === 'GET') {
+            $given = $token();
+            $ok = false;
+            foreach ([(string) ($config['auth']['provision_token'] ?? ''), (string) ($config['auth']['read_token'] ?? '')] as $t) {
+                $ok = $ok || ($t !== '' && hash_equals($t, $given));
+            }
+            if (!$ok) {
+                Response::error('Unauthorized: invalid or missing token.', 401);
+            }
+            Response::ok(TicketEvidence::status($evPdo));
+        }
+        if ($method !== 'GET') {
+            Response::error('Method not allowed.', 405);
+        }
+        require_once APP_ROOT . '/lib/Auth.php';
+        $canView = Auth::can('view')
+            || (($config['auth']['read_token'] ?? '') !== '' && hash_equals((string) $config['auth']['read_token'], $token()));
+        session_write_close();
+        if (!$canView) {
+            Response::error('Dashboard access required', 403);
+        }
+        if ($sub === '') {
+            Response::ok(['evidence' => TicketEvidence::listFor($evPdo, mb_substr(trim((string) ($_GET['ticket'] ?? '')), 0, 40))]);
+        }
+        $row = ctype_digit($sub) ? TicketEvidence::find($evPdo, (int) $sub) : null;
+        if ($row === null || $row['file'] === null) {
+            Response::error('Image unavailable', 404);
+        }
+        header('Content-Type: ' . ((string) $row['mime'] ?: 'image/jpeg'));
+        header('Cache-Control: private, max-age=86400');
+        header('X-Content-Type-Options: nosniff');
+        header('Content-Length: ' . (int) filesize($row['file']));
+        readfile($row['file']);
+        exit;
+    }
+
     // POST /tickets/purge-legacy {apply?, sources?[]} [provision token]
     // Tickets the old AI pipelines opened from the ngrok SenseStudio feed (recorded footage):
     // forklift-PPE alert review (ai_alert), PPE-forklift pipeline (ai_pipeline), AI review
@@ -653,6 +706,8 @@ try {
                 error_log('[purge] ' . $t . ': ' . $e->getMessage());
             }
         }
+        require_once APP_ROOT . '/lib/TicketEvidence.php';
+        TicketEvidence::sweepOrphans($pdo);   // incident tickets are gone → their evidence images too
         // Drop derived caches so the dashboard doesn't serve stale summaries.
         $raw = (string) ($config['storage']['raw_log'] ?? '');
         if ($raw !== '') {

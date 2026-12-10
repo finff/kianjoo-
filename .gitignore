@@ -84,3 +84,6 @@ storage/daily_report*.lock
 # Network access (Settings → Network access) — per-install, never committed
 storage/ip_access.json
 storage/ip_access_blocked.log*
+# Incident-ticket evidence images (lib/TicketEvidence.php) - runtime data
+storage/evidence/
+storage/evidence_backfill.json

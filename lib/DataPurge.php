@@ -92,6 +92,13 @@ final class DataPurge
                 $this->simple($t, $col, $cut, $apply, $out);
             }
         }
+        // Ticket evidence images (lib/TicketEvidence.php) go only with their ticket: rows + files
+        // whose INC / TKT number no longer exists; evidence of surviving tickets is never touched.
+        if ($apply && array_intersect(['detections', 'tickets'], $groups)) {
+            require_once __DIR__ . '/TicketEvidence.php';
+            $out['evidence_files'] = TicketEvidence::sweepOrphans($this->pdo);
+            $out['files'] += $out['evidence_files'];
+        }
         if ($apply && in_array('detections', $groups, true)) {
             $out['files'] += $this->eventDirs($cut);
             foreach (glob($this->root . '/storage/overview_*.json') ?: [] as $f) {
