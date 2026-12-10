@@ -1594,7 +1594,7 @@ class Component extends DCLogic {
       :(e.status==='ack'?{p:55,col:'var(--gold)',label:'In progress'}:{p:15,col:'var(--crit)',label:'Open'});
     // One register row per incident episode: repeats of the same violation (feed.php
     // groupMember) collapse onto the episode's first detection, shown as "× N detections".
-    const allInc=st.events.filter(e=>!e.groupMember&&!e.attendance).map(e=>{
+    const allInc=st.events.filter(e=>!e.groupMember&&!e.attendance&&!e.sighting).map(e=>{
       const m=this.MODS[e.mod]; const sm=statusMeta[e.status];
       const sla=slaOf(e); const pr=progOf(e);
       const elapsedMs=(e.status==='resolved'&&e.resolvedTs)?(e.resolvedTs-e.ts):(st.now-e.ts);
@@ -2478,7 +2478,8 @@ class Component extends DCLogic {
 
     // ===== NOTIFICATIONS (bell — live detections + email channel) =====
     // One bell entry per incident episode (feed.php groupMember = a repeat of an earlier detection).
-    const notifEv=st.events.filter(e=>!e.groupMember);
+    // Staff face detections / unidentified face sightings are attendance logs, not alerts — never in the bell.
+    const notifEv=st.events.filter(e=>!e.groupMember&&!e.attendance&&!e.sighting);
     const notifCount=notifEv.filter(e=>e.status==='open' && !st.notifSeen[e.id]).length;
     const notifItems=notifEv.slice(0,10).map(e=>{ const m=this.MODS[e.mod]||{};
       const unread=e.status==='open' && !st.notifSeen[e.id];

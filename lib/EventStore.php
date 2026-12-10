@@ -353,9 +353,9 @@ final class EventStore
             try {
                 $this->primeBlacklist();
                 $probe = $row + ['decoded' => $decoded['map'], 'attributes' => $attributesRaw, 'raw' => $payload];
-                if (DashboardMapper::isAttendanceFace($probe)) {
+                if (DashboardMapper::isQuietFace($probe)) {
                     $attendance = true;
-                    $this->closeAsAttendance($eventId, (string) ($row['uuid'] ?? ''));
+                    $this->closeAsAttendance($eventId, (string) ($row['uuid'] ?? ''), ($row['person_id'] ?? '') !== '');
                     $row['status'] = 'resolved';
                 }
             } catch (Throwable $e) {
@@ -1227,7 +1227,7 @@ final class EventStore
      * attendance, not an alert: closed at once ('resolved', escalation chain off) with
      * an incident-log line. Strangers / blacklisted people / PPE-tagged faces stay open.
      */
-    public function closeAsAttendance(int $eventId, string $uuid): void
+    public function closeAsAttendance(int $eventId, string $uuid, bool $known = true): void
     {
         // No acked_at / resolved_at: not an operator response, so response-time KPIs ignore it.
         $st  = $this->pdo->prepare("UPDATE events SET status = 'resolved', esc_level = 3, esc_min = 0
@@ -1235,7 +1235,8 @@ final class EventStore
         $st->execute(['id' => $eventId]);
         if ($st->rowCount() > 0) {
             $this->addLog($uuid !== '' ? $uuid : (string) $eventId, 'status', self::ATTENDANCE_ACTOR, 'open', 'resolved',
-                'Known employee face match — logged for attendance, not an alert');
+                $known ? 'Known employee face match — logged for attendance, not an alert'
+                       : 'Unidentified face sighting (no stranger marker) — logged, not an alert');
         }
     }
 
@@ -1250,19 +1251,20 @@ final class EventStore
         require_once __DIR__ . '/DashboardMapper.php';
         $this->personProfiles();   // load the Blacklist
         $st = $this->pdo->prepare("SELECT * FROM events WHERE (status IS NULL OR status = '' OR status IN ('open','ack'))
-                                   AND person_id IS NOT NULL AND person_id <> '' ORDER BY id ASC LIMIT " . max(1, $limit));
+                                   ORDER BY id ASC LIMIT " . max(1, $limit));
         $st->execute();
-        $out = ['scanned' => 0, 'attendance' => 0, 'closed' => 0, 'kept_alert' => 0, 'kept_by_mod' => [], 'apply' => $apply];
+        $out = ['scanned' => 0, 'attendance' => 0, 'unidentified' => 0, 'closed' => 0, 'kept_alert' => 0, 'kept_by_mod' => [], 'apply' => $apply];
         while ($r = $st->fetch()) {
             $out['scanned']++;
             $e   = $this->hydrate($r);
             $mod = DashboardMapper::modOf($e);
-            if (!DashboardMapper::isAttendanceFace($e, $mod) || !empty($e['ticket_no']) || !empty($e['severity_override'])) {
+            if (!DashboardMapper::isQuietFace($e, $mod) || !empty($e['ticket_no']) || !empty($e['severity_override'])) {
                 $out['kept_alert']++;
                 $out['kept_by_mod'][$mod] = ($out['kept_by_mod'][$mod] ?? 0) + 1;
                 continue;
             }
-            $out['attendance']++;
+            $known = trim((string) ($e['person_id'] ?? '')) !== '';
+            $out[$known ? 'attendance' : 'unidentified']++;
             if ($apply) {
                 $u = $this->pdo->prepare("UPDATE events SET status = 'resolved', esc_level = 3
                                           WHERE id = :id AND (status IS NULL OR status = '' OR status IN ('open','ack'))");
@@ -1270,7 +1272,7 @@ final class EventStore
                 if ($u->rowCount() > 0) {
                     $out['closed']++;
                     $this->addLog((string) ($r['uuid'] ?: $r['id']), 'status', self::ATTENDANCE_ACTOR, (string) ($r['status'] ?: 'open'), 'resolved',
-                        'Known employee face match — attendance, not an alert (backlog cleanup)');
+                        ($known ? 'Known employee face match — attendance' : 'Unidentified face sighting (no stranger marker)') . ', not an alert (backlog cleanup)');
                 }
             }
         }
@@ -1860,7 +1862,8 @@ final class EventStore
         $ev  = ['trigger_image_type' => $row['trigger_image_type'] ?? '', 'event_type' => $row['event_type'] ?? '',
                 'policy_name' => $row['policy_name'] ?? '', 'policy_desc' => $row['policy_desc'] ?? '',
                 'alert_level' => $row['alert_level'] ?? '', 'decoded' => $decoded,
-                'attributes' => isset($row['attributes_json']) && $row['attributes_json'] ? (json_decode((string) $row['attributes_json'], true) ?: []) : []];
+                'attributes' => isset($row['attributes_json']) && $row['attributes_json'] ? (json_decode((string) $row['attributes_json'], true) ?: []) : [],
+                'raw' => isset($row['raw_json']) && $row['raw_json'] ? (json_decode((string) $row['raw_json'], true) ?: []) : []];
         $mod = DashboardMapper::modOf($ev);
         $sev = DashboardMapper::sevOf($ev, $mod);
         // Face detections are for attendance: no e-mail / Telegram alert for a recognised
@@ -1868,7 +1871,9 @@ final class EventStore
         $faceForce = false;
         if ($mod === 'face') {
             $fpid  = trim((string) ($row['person_id'] ?? ''));
-            $isStr = $fpid === '' || DashboardMapper::isStranger($ev);
+            // Stranger only on the real marker (Person Group / targetValue -99); a face with no
+            // person id but no marker is an unidentified sighting, not an alert.
+            $isStr = $fpid === '-99' || DashboardMapper::isStranger($ev);
             $isBl  = $fpid !== '' && !empty(($this->personProfiles()[$fpid] ?? [])['blacklist']);
             if (!$isStr && !$isBl && empty($this->cfg['alerts']['face_all'])) {
                 return;

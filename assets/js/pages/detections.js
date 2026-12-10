@@ -444,17 +444,21 @@
   function statusChip(status) { var s = EST[status]; return s ? '<span class="kj-chip kj-chip-dot is-' + s[1] + '">' + esc(s[0]) + '</span>' : ''; }
   /* Known-employee face match = attendance sighting, not an alert (DashboardMapper::isAttendanceFace):
    * a neutral chip replaces severity + status. */
-  function attChip() { return '<span class="kj-chip is-success" title="Known employee — logged for attendance, not an alert">' + ico('user-check') + 'Staff face detection</span>'; }
-  function sevOrAtt(ev) { return ev.att ? attChip() : sevChip(ev.sev); }
+  function attChip(ev) {
+    return ev && ev.personId
+      ? '<span class="kj-chip is-success" title="Known employee — logged for attendance, not an alert">' + ico('user-check') + 'Staff face detection</span>'
+      : '<span class="kj-chip" title="Unidentified face, no stranger marker — logged, not an alert">' + ico('scan-face') + 'Face sighting</span>';
+  }
+  function sevOrAtt(ev) { return ev.att ? attChip(ev) : sevChip(ev.sev); }
   function stOrAtt(ev) { return ev.att ? '' : statusChip(ev.status); }
   /* /api/events rows carry no `attendance` flag — same rule client-side (blacklist from the feed's profiles). */
   function isAttRow(r, mod) {
-    var pid = String(r.person_id || '').trim();
-    if (mod !== 'face' || !pid || pid === '-99' || /stranger/i.test(String(r.event_type || '') + String(r.policy_name || ''))) return false;
+    var pid = String(r.person_id || '').trim();   // no person id + no -99 marker = unidentified sighting
+    if (mod !== 'face' || pid === '-99' || /stranger/i.test(String(r.event_type || '') + String(r.policy_name || ''))) return false;
     if ((r.attributes || []).some(function (a) { return String(a.key) === '0' && String(a.value) === '-99'; })) return false;
     if (((r.raw || {}).triggerTargets || []).some(function (t) { return String(t.targetValue) === '-99'; })) return false;
     var pr = (st().profiles || {})[pid];
-    return !(pr && pr.blacklist);
+    return !(pid && pr && pr.blacklist);
   }
   function camName(cam) {
     var k = up(cam); if (!k) return '';
@@ -478,7 +482,7 @@
       status: e.status || '', image: e.image || img.trigger || null, imageBk: e.imageBk || img.background || null,
       imageMatch: e.imageMatch || img.match || null, box: e.box || pxBox(e.detect),
       person: e.person || e.name || e.person_name || e.who || '', personId: String(e.personId || e.person_id || ''),
-      ticket: e.ticket || e.ticket_no || e.groupTicket || null, conf: e.conf || '', finding: '', raw: e, att: !!e.attendance,
+      ticket: e.ticket || e.ticket_no || e.groupTicket || null, conf: e.conf || '', finding: '', raw: e, att: !!(e.attendance || e.sighting),
       // Incident episode (feed.php / lib/IncidentGroups.php): repeats of the same violation share groupId.
       // (/api/events rows of other days carry the raw columns group_id / group_count / group_last_at.)
       groupId: String(e.groupId || e.group_id || ''),
@@ -1335,14 +1339,14 @@
 
         var who = e.personId ? h.link('person', e.personId, e.person || ('#' + e.personId), { name: e.person }) : esc(e.person || 'Unidentified');
         var kind = '<div class="kjd-m-kind"><span class="kj-chip is-' + m[2] + '">' + ico(m[1]) + esc(m[0] + (e.verdict ? ' · ' + e.verdict : (e.mod && e.mod !== 'face' ? ' violation' : ''))) + '</span>' +
-          (e.att ? attChip() : (s ? sevChip(e.sev) : '') + (es ? statusChip(e.status) : '')) + (tk ? '<span class="kj-chip is-purple">' + ico('bot') + 'AI pipeline ticket</span>' : '') + '</div>';
+          (e.att ? attChip(e) : (s ? sevChip(e.sev) : '') + (es ? statusChip(e.status) : '')) + (tk ? '<span class="kj-chip is-purple">' + ico('bot') + 'AI pipeline ticket</span>' : '') + '</div>';
         var grid = '<div class="kjd-m-grid">' +
           row('user-round', 'Person', who, true) +
           row('cctv', 'Camera', camId ? h.link('camera', camId, camId + (camName(camId) ? ' · ' + camName(camId) : '')) : '—', !!camId) +
           row('map-pin', 'Zone', [e.zone, e.raw && e.raw.plant].filter(Boolean).join(' · ')) +
           row('clock', 'First detected', first ? when(first) : '—') +
           row('history', 'Last detected', last ? when(last) : '—') +
-          row('triangle-alert', e.att ? 'Type' : 'Severity', e.att ? attChip() + ' <span class="kj-muted">· attendance, not an alert</span>' : (s ? sevChip(e.sev) : '—'), !!s || e.att) +
+          row('triangle-alert', e.att ? 'Type' : 'Severity', e.att ? attChip(e) + ' <span class="kj-muted">· ' + (e.personId ? 'attendance' : 'logged') + ', not an alert</span>' : (s ? sevChip(e.sev) : '—'), !!s || e.att) +
           (e.att ? '' : row('list-checks', 'Status', es ? statusChip(e.status) + (e.raw && e.raw.assignee && e.raw.assignee !== 'Unassigned' ? ' <span class="kj-muted">· ' + esc(e.raw.assignee) + '</span>' : '') : (e.verdict || '—'), !!es)) +
           row('ticket', 'Linked ticket', tkNo ? h.link('ticket', tkNo, tkNo) : '—', !!tkNo) +
           row('fingerprint', 'Event ID', String(e.uuid || e.id)) +
@@ -1391,7 +1395,7 @@
           };
         };
         return {
-          title: e.title, kicker: e.att ? 'Staff face detection · attendance' : m[0] + ' · detection details', icon: e.att ? 'user-check' : m[1], tone: e.att ? 'success' : (s ? s[1] : m[2]),
+          title: e.title, kicker: e.att ? (e.personId ? 'Staff face detection · attendance' : 'Face sighting · not an alert') : m[0] + ' · detection details', icon: e.att ? 'user-check' : m[1], tone: e.att ? 'success' : (s ? s[1] : m[2]),
           body: kind + proof + thumbs + grid + h.section('Timeline · first → last', span) + ai + (e.raw && e.raw.policyDesc ? h.section('Policy', '<div class="kj-card-flat kj-text-2">' + esc(e.raw.policyDesc) + '</div>') : '') + h.section('Activity', log),
           foot: foot,
           mount: function (c) { mountProofBox(c, e); },

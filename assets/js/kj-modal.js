@@ -176,7 +176,7 @@
       similarity: e.similarity || '', ticket: e.ticket || e.ticket_no || null,
       ticketedTs: e.ticketedTs || null, ackedTs: e.ackedTs || null, resolvedTs: e.resolvedTs || null,
       escLevel: e.escLevel || 0, verdict: e.verdictLabel || e.verdict || '', policyDesc: e.policyDesc || e.policy_desc || '',
-      att: !!e.attendance,   // staff face detection (attendance) — neutral, no severity / status
+      att: !!(e.attendance || e.sighting),   // staff face detection / unidentified sighting — neutral, no severity / status
       raw: e
     };
   }
@@ -486,7 +486,7 @@
       (e.image ? '<img class="kj-thumb" src="' + esc(e.image) + '" alt="" loading="lazy">' : '<span class="kj-thumb kj-stat-ico">' + ico(m[1]) + '</span>') +
       '<div class="kj-list-main"><div class="kj-list-title kj-truncate">' + esc(e.title) + '</div>' +
       '<div class="kj-list-sub kj-truncate">' + esc([m[0], (window.KJPages && window.KJPages.camLabel ? window.KJPages.camLabel(e.camera) : e.camera), e.zone || e.location, fmtTime(e.ts)].filter(Boolean).join(' · ')) + '</div></div>' +
-      (e.att ? chip('Staff face detection', 'success') : s ? chip(s[0], s[1]) : '') + '</div>';
+      (e.att ? (e.personId ? chip('Staff face detection', 'success') : chip('Face sighting', '')) : s ? chip(s[0], s[1]) : '') + '</div>';
   }
 
   /* ======================================================================
@@ -593,7 +593,7 @@
       var camId = e.camera || e.raw.stream || '';
       var who = e.personId ? link('person', e.personId, e.person || ('#' + e.personId), { name: e.person }) : esc(e.person || '—');
       var details = kv([
-        ['Module', m[0]], e.att ? ['Type', chip('Staff face detection', 'success') + ' · attendance, not an alert', true] : ['Severity', s ? chip(s[0], s[1]) : '—', true],
+        ['Module', m[0]], e.att ? ['Type', (e.personId ? chip('Staff face detection', 'success') + ' · attendance' : chip('Face sighting', '') + ' · unidentified') + ', not an alert', true] : ['Severity', s ? chip(s[0], s[1]) : '—', true],
         e.att ? null : ['Status', es ? chip(es[0], es[1], true) : (e.verdict || e.status || '—'), !!es],
         ['Camera', camId ? link('camera', camId, ((window.KJPages && window.KJPages.camLabel ? window.KJPages.camLabel(camId) : camId) !== camId ? (window.KJPages && window.KJPages.camLabel ? window.KJPages.camLabel(camId) : camId) + ' (' + camId + ')' : (e.device ? e.device + ' (' + camId + ')' : camId))) : '—', true],
         ['Zone / policy', e.zone], ['Location', [e.location, e.plant].filter(Boolean).join(' · ')],

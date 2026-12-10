@@ -29,8 +29,11 @@ final class DashboardMapper
         }
         $sev = self::sevOf($e, $mod);
         $custom = self::isCustom($e);
-        // Known employee face match = attendance sighting, never an alert (see isAttendanceFace).
-        $attendance = !$custom && self::isAttendanceFace($e, $mod);
+        // Face module: only a stranger / blacklisted person is an alert. A known employee is an
+        // attendance sighting ("staff face detection"); an unidentified face without the stranger
+        // marker is a plain sighting. Neither is an incident (see isQuietFace).
+        $quiet      = !$custom && self::isQuietFace($e, $mod);
+        $attendance = $quiet && trim((string) ($e['person_id'] ?? '')) !== '';
         if ($custom) {
             // Custom detection (lib/CustomDetect.php): the case severity is authoritative —
             // no module escalation / zone de-escalation triggered by the case name.
@@ -100,6 +103,7 @@ final class DashboardMapper
             'groupLastTs' => $tsOf($e['group_last_at'] ?? null),
             // Known-employee face match: an attendance sighting, not an incident (UI shows a neutral chip).
             'attendance'  => $attendance,
+            'sighting'    => $quiet,   // any non-alert face event (staff or unidentified, no stranger marker)
         ];
     }
 
@@ -246,8 +250,18 @@ final class DashboardMapper
      */
     public static function isAttendanceFace(array $e, ?string $mod = null): bool
     {
+        return trim((string) ($e['person_id'] ?? '')) !== '' && self::isQuietFace($e, $mod);
+    }
+
+    /**
+     * Face-module event that is NOT an alert: no stranger marker (Person Group / targetValue
+     * -99, or an explicit "stranger" event / policy) and not a blacklisted person. A missing
+     * person id alone does not make a stranger — that is an unidentified face sighting.
+     */
+    public static function isQuietFace(array $e, ?string $mod = null): bool
+    {
         $pid = trim((string) ($e['person_id'] ?? ''));
-        if ($pid === '' || $pid === '-99' || ($mod ?? self::modOf($e)) !== 'face') {
+        if ($pid === '-99' || ($mod ?? self::modOf($e)) !== 'face') {
             return false;
         }
         return !self::isStranger($e) && empty($e['blacklist']) && !self::isBlacklisted($pid);
