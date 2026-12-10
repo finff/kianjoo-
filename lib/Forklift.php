@@ -223,6 +223,9 @@ final class Forklift
     /** Detection time of a stored event row: camera trigger time, else receive time. */
     public static function tsOf(array $r): int
     {
+        if (($ta = (string) ($r['trigger_at'] ?? '')) !== '' && ($ts = strtotime($ta))) {
+            return $ts;
+        }
         $t = (string) ($r['trigger_time'] ?? '');
         if ($t !== '') {
             $ts = strtotime(preg_replace('/\.\d+$/', '', $t) ?: $t);
@@ -358,7 +361,7 @@ final class Forklift
     private function recentEvents(string $stream, int $ts, int $win): array
     {
         $st = $this->pdo->prepare('SELECT id, uuid, stream, person_id, trigger_image_type, event_type, policy_name, policy_desc,
-                                          decoded_json, trigger_time, received_at, status
+                                          decoded_json, trigger_time, received_at, trigger_at, status
                                      FROM events WHERE stream = :s ORDER BY id DESC LIMIT 80');
         $st->execute(['s' => $stream]);
         return array_values(array_filter($st->fetchAll(), static fn ($r) => abs(self::tsOf($r) - $ts) <= $win));
@@ -367,7 +370,7 @@ final class Forklift
     /** Most recent forklift detection on a camera within ±$win s of $ts. */
     private function nearbyForklift(string $stream, int $ts, int $win): ?array
     {
-        $st = $this->pdo->prepare("SELECT r.id, r.op_ppe, e.trigger_time, e.received_at
+        $st = $this->pdo->prepare("SELECT r.id, r.op_ppe, e.trigger_time, e.received_at, e.trigger_at
                                      FROM forklift_events r JOIN events e ON e.id = r.event_id
                                     WHERE r.stream = :s AND (r.kind IS NULL OR r.kind = 'forklift')
                                     ORDER BY r.id DESC LIMIT 40");
@@ -441,7 +444,7 @@ final class Forklift
         );
         $op = is_array($j['op'] ?? null) ? $j['op'] : [];
         $st->execute([
-            'e' => $eventId, 't' => (string) ($row['received_at'] ?? date('Y-m-d H:i:s')),
+            'e' => $eventId, 't' => EventStore::at($row) ?: date('Y-m-d H:i:s'),
             's' => (string) ($row['stream'] ?? ''), 'd' => (string) ($row['device_name'] ?? ''),
             'l' => $loc, 'p' => $plant, 'z' => (string) ($zone['name'] ?? ''), 'ru' => $j['rule'],
             'po' => (string) ($row['policy_name'] ?? ''), 'v' => $j['verdict'], 'r' => $j['reason'],
@@ -496,7 +499,7 @@ final class Forklift
                 if ((int) $seen->fetchColumn() > 0) {
                     continue;
                 }
-                $j = self::judge($zone, strtotime((string) $r['received_at']) ?: time());
+                $j = self::judge($zone, strtotime(EventStore::at($r)) ?: time());
                 $this->record((int) $r['id'], $r, $zone, $j);
                 $dec = self::tag($dec, $zone, $j, (string) ($r['stream'] ?? ''));
                 $upd->execute(['j' => json_encode($dec, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), 'id' => $r['id']]);

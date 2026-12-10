@@ -368,10 +368,10 @@ final class AiReports
                     $chunk = $store->query(['from' => $from . ' 00:00:00', 'to' => $to . ' 23:59:59', 'limit' => 500, 'offset' => $off]);
                     foreach ($chunk as $row) {
                         $i   = DashboardMapper::incident($row);
-                        $day = substr((string) ($row['received_at'] ?? ''), 0, 10);
+                        $day = substr(EventStore::at($row), 0, 10);
                         $daily[$i['mod']][$day] = ($daily[$i['mod']][$day] ?? 0) + 1;
                         $byCam[$i['camera']] = ($byCam[$i['camera']] ?? 0) + 1;
-                        $all[] = [self::SEV_RANK[$i['sev']] ?? 9, (string) ($i['triggerTime'] ?: $i['received']), $i];
+                        $all[] = [self::SEV_RANK[$i['sev']] ?? 9, (string) ($i['detectedAt'] ?: $i['triggerTime'] ?: $i['received']), $i];
                     }
                     if (count($chunk) < 500) {
                         break;

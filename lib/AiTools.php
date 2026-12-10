@@ -460,16 +460,16 @@ final class AiTools
             }
             $ids = array_values(array_unique($ids));
             $in  = implode(',', array_fill(0, count($ids), '?'));
-            $st  = $this->pdo->prepare("SELECT COUNT(*) n, MAX(received_at) last FROM events WHERE person_id IN ($in)");
+            $st  = $this->pdo->prepare("SELECT COUNT(*) n, MAX(trigger_at) last FROM events WHERE person_id IN ($in)");
             $st->execute($ids);
             $agg = $st->fetch() ?: [];
-            $st  = $this->pdo->prepare("SELECT id, received_at, stream, device_name FROM events WHERE person_id IN ($in)
+            $st  = $this->pdo->prepare("SELECT id, received_at, trigger_at, stream, device_name FROM events WHERE person_id IN ($in)
                                         AND ((trigger_img_url IS NOT NULL AND trigger_img_url <> '') OR (bk_image_url IS NOT NULL AND bk_image_url <> ''))
-                                        ORDER BY id DESC LIMIT 3");
+                                        ORDER BY trigger_at DESC, id DESC LIMIT 3");
             $st->execute($ids);
             $shots = [];
             foreach ($st->fetchAll() as $e) {
-                $shots[] = ['thumb' => '/api/movement/thumb/' . (int) $e['id'], 'at' => (string) $e['received_at'],
+                $shots[] = ['thumb' => '/api/movement/thumb/' . (int) $e['id'], 'at' => EventStore::at($e),
                             'camera' => strtoupper((string) ($e['stream'] ?: $e['device_name'] ?: ''))];
             }
             $name = (string) $h['name'];

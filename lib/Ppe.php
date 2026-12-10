@@ -444,7 +444,7 @@ final class Ppe
              VALUES (:e, :t, :s, :d, :l, :p, :r, :m, :u, :i, :pid, :sid, :sn, :src)'
         );
         $st->execute([
-            'e' => $eventId, 't' => (string) ($row['received_at'] ?? date('Y-m-d H:i:s')),
+            'e' => $eventId, 't' => EventStore::at($row) ?: date('Y-m-d H:i:s'),
             's' => (string) ($row['stream'] ?? ''), 'd' => (string) ($row['device_name'] ?? ''),
             'l' => $location, 'p' => $plant,
             'r' => implode(',', $eval['required']), 'm' => implode(',', $eval['missing']),
@@ -479,7 +479,7 @@ final class Ppe
             $q->execute(['f' => $since]);
             $cur = max(0, (int) $q->fetchColumn() - 1);
         }
-        $st = $this->pdo->prepare('SELECT id, stream, device_name, received_at, trigger_img_url, person_id, decoded_json,
+        $st = $this->pdo->prepare('SELECT id, stream, device_name, received_at, trigger_at, trigger_img_url, person_id, decoded_json,
                                           trigger_image_type, event_type, policy_name, policy_desc, msg_source
                                      FROM events WHERE id > :c ORDER BY id ASC LIMIT ' . self::CATCHUP_BATCH);
         $done = 0;
@@ -499,7 +499,7 @@ final class Ppe
             }
             $dec = json_decode((string) ($r['decoded_json'] ?? ''), true) ?: [];
             $loc = $this->locationOf($r['stream'] ?? null, $r['device_name'] ?? null);
-            $chk = self::check($dec, $loc, strtotime((string) $r['received_at']) ?: time(), $this->config, self::policyText($r),
+            $chk = self::check($dec, $loc, strtotime(EventStore::at($r)) ?: time(), $this->config, self::policyText($r),
                 (string) (($r['stream'] ?? '') ?: ($r['device_name'] ?? '')));
             $req = $chk['req'];
             $ev  = $chk['eval'];

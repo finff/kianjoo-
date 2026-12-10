@@ -833,21 +833,21 @@ final class DailyReport
     }
 
     /**
-     * The day's detections. trigger_time (fallback received_at) decides the day;
-     * a widened received_at window catches Vision AI events stored hours late.
+     * The day's detections: events.trigger_at (the camera / Vision AI trigger time,
+     * see EventStore::detectedAt) decides the day, so events stored late still count.
      */
     private static function collectAlerts(array $config, PDO $pdo, string $date): array
     {
         require_once __DIR__ . '/DashboardMapper.php';
         require_once __DIR__ . '/EventStore.php';
         require_once __DIR__ . '/Text.php';
-        $from = date('Y-m-d 00:00:00', strtotime($date . ' -1 day'));
-        $to   = date('Y-m-d 00:00:00', strtotime($date . ' +3 days'));
+        $from = date('Y-m-d 00:00:00', strtotime($date));
+        $to   = date('Y-m-d 00:00:00', strtotime($date . ' +1 day'));
         $sql  = 'SELECT id, uuid, stream, device_serial, device_name, policy_name, policy_desc, trigger_image_type, event_type,'
-              . ' alert_level, person_name, person_id, similarity, trigger_time, received_at, status, assignee, acked_at,'
+              . ' alert_level, person_name, person_id, similarity, trigger_time, received_at, trigger_at, status, assignee, acked_at,'
               . ' resolved_at, severity_override, ticket_no, ticketed_at, feed_kind, msg_source, attributes_json, decoded_json,'
               . " CASE WHEN raw_json LIKE '%\"targetValue\":\"-99\"%' OR raw_json LIKE '%\"targetValue\":-99%' THEN 1 ELSE 0 END AS raw99"
-              . ' FROM events WHERE received_at >= :f AND received_at < :t ORDER BY id LIMIT ' . self::MAX_SCAN;
+              . ' FROM events WHERE trigger_at >= :f AND trigger_at < :t ORDER BY trigger_at, id LIMIT ' . self::MAX_SCAN;
         $st = $pdo->prepare($sql);
         $st->execute(['f' => $from, 't' => $to]);
 
@@ -864,7 +864,7 @@ final class DailyReport
             $e['raw']    = (int) ($row['raw99'] ?? 0) === 1 ? ['triggerTargets' => [['targetValue' => '-99']]] : [];
             $e['images'] = [];
             foreach (['uuid', 'stream', 'device_serial', 'device_name', 'policy_name', 'policy_desc', 'trigger_image_type',
-                      'event_type', 'assignee', 'trigger_time', 'received_at'] as $k) {
+                      'event_type', 'assignee', 'trigger_time', 'received_at', 'trigger_at'] as $k) {
                 $e[$k] = (string) ($e[$k] ?? '');
             }
             $inc = DashboardMapper::incident($e);
@@ -1266,7 +1266,7 @@ final class DailyReport
         $qMs = null;
         try {
             $qMs = $ms(static function () use ($pdo, $date, &$dayRows): void {
-                $st = $pdo->prepare('SELECT COUNT(*) FROM events WHERE received_at >= :a AND received_at < :b');
+                $st = $pdo->prepare('SELECT COUNT(*) FROM events WHERE trigger_at >= :a AND trigger_at < :b');
                 $st->execute(['a' => $date . ' 00:00:00', 'b' => date('Y-m-d 00:00:00', strtotime($date . ' +1 day'))]);
                 $dayRows = (int) $st->fetchColumn();
             });

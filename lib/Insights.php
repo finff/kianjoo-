@@ -12,6 +12,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/DashboardMapper.php';
+require_once __DIR__ . '/EventStore.php';
 
 final class Insights
 {
@@ -25,8 +26,8 @@ final class Insights
         $from = date('Y-m-d H:i:s', time() - $days * 86400);
         $stmt = $pdo->prepare(
             'SELECT stream, trigger_image_type, event_type, policy_name, policy_desc,
-                    alert_level, decoded_json, received_at
-             FROM events WHERE received_at >= :f ORDER BY id DESC LIMIT 5000'
+                    alert_level, decoded_json, received_at, trigger_at
+             FROM events WHERE trigger_at >= :f ORDER BY trigger_at DESC, id DESC LIMIT 5000'
         );
         $stmt->execute(['f' => $from]);
 
@@ -46,7 +47,7 @@ final class Insights
             ];
             $mod = DashboardMapper::modOf($e);
             $sv  = DashboardMapper::sevOf($e, $mod);
-            $ts  = strtotime((string) $r['received_at']) ?: time();
+            $ts  = strtotime(EventStore::at($r)) ?: time();
             $day = date('Y-m-d', $ts);
             if (!isset($daily[$day])) {
                 $daily[$day] = ['total' => 0, 'fire' => 0, 'ppe' => 0, 'intr' => 0, 'face' => 0, 'forklift' => 0];
@@ -264,7 +265,7 @@ final class Reporter
     {
         $days = ['daily' => 1, 'weekly' => 7, 'monthly' => 30][$period] ?? 7;
         $from = date('Y-m-d H:i:s', time() - $days * 86400);
-        $stmt = $pdo->prepare('SELECT * FROM events WHERE received_at >= :f ORDER BY id DESC LIMIT 500');
+        $stmt = $pdo->prepare('SELECT * FROM events WHERE trigger_at >= :f ORDER BY trigger_at DESC, id DESC LIMIT 500');
         $stmt->execute(['f' => $from]);
 
         require_once __DIR__ . '/DashboardMapper.php';

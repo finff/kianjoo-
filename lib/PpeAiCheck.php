@@ -166,7 +166,7 @@ final class PpeAiCheck
 
         // One PPE check per person judged. A "missing" below the confidence floor counts as unclear.
         $min   = (float) ($this->config['ai']['pipeline']['min_confidence'] ?? 0.6);
-        $req   = Ppe::requirement($loc, strtotime((string) ($rec['received_at'] ?? '')) ?: time(), $this->config, $camera);
+        $req   = Ppe::requirement($loc, strtotime(EventStore::at($rec)) ?: time(), $this->config, $camera);
         $ppe   = new Ppe($this->pdo, $this->config, $store);
         $miss  = [];
         $n     = 0;

@@ -322,7 +322,7 @@ final class PocScorecard
             require_once __DIR__ . '/Attendance.php';
             $att = new Attendance($store, $config);
             $plantOf = [];
-            $st = $pdo->prepare("SELECT person_id, stream, similarity, received_at FROM events WHERE received_at >= :a AND person_id IS NOT NULL AND person_id <> '' LIMIT 50000");
+            $st = $pdo->prepare("SELECT person_id, stream, similarity, received_at, trigger_at FROM events WHERE trigger_at >= :a AND person_id IS NOT NULL AND person_id <> '' LIMIT 50000");
             $st->execute(['a' => $since]);
             $simS = $simN = 0;
             foreach ($st as $r) {
@@ -343,7 +343,7 @@ final class PocScorecard
                 if ($loc !== '') {
                     $plantOf[$loc] ??= $att->plantOf($loc);
                     if ($plantOf[$loc] !== '') {
-                        $plantDays[$pid . '|' . substr((string) $r['received_at'], 0, 10)][$plantOf[$loc]] = true;
+                        $plantDays[$pid . '|' . substr(EventStore::at($r), 0, 10)][$plantOf[$loc]] = true;
                     }
                 }
             }
@@ -352,7 +352,7 @@ final class PocScorecard
         }
         $multiCam = count(array_filter($camsPer, static fn ($c) => count($c) >= 2));
         $cross = count(array_filter($plantDays, static fn ($p) => count($p) >= 2));
-        $strangers = $n($one("SELECT COUNT(*) FROM events WHERE received_at >= :a AND (raw_json LIKE '%\"-99\"%' OR LOWER(policy_name) LIKE '%stranger%' OR LOWER(event_type) LIKE '%stranger%')", ['a' => $since]));
+        $strangers = $n($one("SELECT COUNT(*) FROM events WHERE trigger_at >= :a AND (raw_json LIKE '%\"-99\"%' OR LOWER(policy_name) LIKE '%stranger%' OR LOWER(event_type) LIKE '%stranger%')", ['a' => $since]));
 
         $out['FR-01'] = ['text' => $recog . ' recognitions of ' . count($people) . ' enrolled employees (' . count($profiles) . ' enrolled)'
             . ($avg ? ' · avg similarity ' . $avg . '%' : ''), 'ok' => $recog > 0, 'page' => 'attendance'];
@@ -377,7 +377,7 @@ final class PocScorecard
         $cv = $n($one("SELECT COUNT(*) FROM ppe_checks WHERE checked_at >= :a AND schedule_id IS NOT NULL AND schedule_id <> '' AND missing <> ''", ['a' => $since]));
         $out['PPE-03'] = ['text' => $cc . ' PPE checks during cleaning windows · ' . $cv . ' missing gloves / goggles', 'ok' => $cc > 0, 'page' => 'cleaning'];
 
-        $pol = static fn (string $re) => $n($one("SELECT COUNT(*) FROM events WHERE received_at >= :a AND ({$re})", ['a' => $since]));
+        $pol = static fn (string $re) => $n($one("SELECT COUNT(*) FROM events WHERE trigger_at >= :a AND ({$re})", ['a' => $since]));
         $like = static function (array $words, string $col = "LOWER(COALESCE(policy_name,'') || ' ' || COALESCE(policy_desc,'') || ' ' || COALESCE(event_type,''))") {
             return implode(' OR ', array_map(static fn ($w) => "{$col} LIKE '%{$w}%'", $words));
         };
@@ -387,7 +387,7 @@ final class PocScorecard
         $line5 = array_keys(array_filter($locMap, static fn ($l) => stripos((string) $l, 'line 5') !== false || stripos((string) $l, 'line5') !== false));
         $presence = 0;
         if ($line5) {
-            $presence = $n($one('SELECT COUNT(*) FROM events WHERE received_at >= ? AND stream IN (' . implode(',', array_fill(0, count($line5), '?')) . ')',
+            $presence = $n($one('SELECT COUNT(*) FROM events WHERE trigger_at >= ? AND stream IN (' . implode(',', array_fill(0, count($line5), '?')) . ')',
                 array_merge([$since], $line5)));
         }
         $loiter = $pol($like(['loiter', 'linger', 'wander', 'dwell', 'stay', 'chit'], $concat));
@@ -429,7 +429,7 @@ final class PocScorecard
                'ok' => ($nt['summary']['fail'] ?? 1) === 0 && ($nt['summary']['pass'] ?? 0) > 0, 'page' => 'settings']
             : ['text' => 'No network test run yet — Settings → Live Video → Run network test', 'ok' => false, 'page' => 'settings'];
 
-        $sight = $n($one("SELECT COUNT(*) FROM events WHERE received_at >= :a AND person_id IS NOT NULL AND person_id <> ''", ['a' => $since]));
+        $sight = $n($one("SELECT COUNT(*) FROM events WHERE trigger_at >= :a AND person_id IS NOT NULL AND person_id <> ''", ['a' => $since]));
         $out['REP-01'] = ['text' => count($people) . ' employees with attendance evidence in ' . $days . ' days — Attendance register + CSV', 'ok' => count($people) > 0, 'page' => 'attendance'];
         $out['REP-02'] = ['text' => $sight . ' identified sightings searchable by person / date (movement CSV)', 'ok' => $sight > 0, 'page' => 'attendance'];
         $pc = $n($one('SELECT COUNT(*) FROM ppe_checks WHERE checked_at >= :a', ['a' => $since]));

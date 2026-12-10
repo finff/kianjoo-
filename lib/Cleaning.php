@@ -108,7 +108,7 @@ final class Cleaning
         foreach ($this->pdo->query('SELECT * FROM cleaning_log ORDER BY id ASC')->fetchAll() as $c) {
             $conf[$c['schedule_id'] . '|' . substr((string) $c['session_date'], 0, 10)] = $c;   // latest wins
         }
-        $obs = $this->pdo->prepare('SELECT COUNT(*) FROM events WHERE stream = :s AND received_at >= :a AND received_at < :b');
+        $obs = $this->pdo->prepare('SELECT COUNT(*) FROM events WHERE stream = :s AND trigger_at >= :a AND trigger_at < :b');
         $chk = $this->pdo->prepare("SELECT COUNT(*) c, SUM(CASE WHEN missing <> '' THEN 1 ELSE 0 END) v
                                       FROM ppe_checks WHERE schedule_id = :id AND checked_at >= :a AND checked_at < :b");
 

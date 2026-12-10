@@ -23,7 +23,7 @@
  *   priority = severity_override ?: DashboardMapper::sevOf (alertLevel + hazards)
  *   status   = events.status: open | ack | resolved (NULL/unknown = open)
  *   SLA      = Reporter::SLA[sev].resolve minutes from the detection time
- *              (trigger_time, else received_at); met/breached at resolved_at.
+ *              (events.trigger_at, else received_at); met/breached at resolved_at.
  *
  * RBAC (same as GET /tickets): ticket workers see every ticket + incidents;
  * everyone else sees only tickets they raised, never incidents or cameras.
@@ -51,7 +51,7 @@ final class TicketTable
     /** events columns an incident row needs (DashboardMapper::incident + SLA). */
     private const EV_COLS = 'id, uuid, stream, device_serial, device_name, policy_name, policy_desc, trigger_image_type, event_type,
         alert_level, person_name, person_id, similarity, feed_kind, trigger_time, trigger_img_url, bk_image_url, match_image_url,
-        attributes_json, decoded_json, raw_json, received_at, status, assignee, acked_at, resolved_at, severity_override,
+        attributes_json, decoded_json, raw_json, received_at, trigger_at, status, assignee, acked_at, resolved_at, severity_override,
         ticketed_at, ticket_no, esc_level, esc_at, esc_min';
 
     private bool $sq;
@@ -337,7 +337,7 @@ final class TicketTable
         $now  = time();
 
         $keyExpr = [
-            'created' => 'received_at',
+            'created' => 'trigger_at',
             'updated' => $this->evUpdatedExpr(),
             'status'  => "CASE {$stCol} WHEN 'ack' THEN 1 WHEN 'resolved' THEN 3 ELSE 0 END",
             'no'      => 'UPPER(ticket_no)',
@@ -352,7 +352,7 @@ final class TicketTable
             $cnt->execute($args);
             $total = (int) $cnt->fetchColumn();
             $st = $this->pdo->prepare('SELECT ' . $this->evCols() . ', ' . $this->evUpdatedExpr() . ' AS upd_at FROM events' . $sqlW
-                . " ORDER BY {$keyExpr} {$d}, received_at {$d}, id {$d} LIMIT " . $need);
+                . " ORDER BY {$keyExpr} {$d}, trigger_at {$d}, id {$d} LIMIT " . $need);
             $st->execute($args);
             $rows = array_map(fn ($e) => $this->incidentRow($e, $f['sort'], $now), $st->fetchAll());
             return ['rows' => $rows, 'total' => $total, 'capped' => false];
@@ -388,7 +388,7 @@ final class TicketTable
     /** Latest activity on an incident: detection (latest of the episode), ticketing, ack, resolve, last log entry. */
     private function evUpdatedExpr(): string
     {
-        $b = "COALESCE(received_at, '1970-01-01 00:00:00')";
+        $b = "COALESCE(trigger_at, received_at, '1970-01-01 00:00:00')";
         $parts = [$b, "COALESCE(ticketed_at, {$b})", "COALESCE(acked_at, {$b})", "COALESCE(resolved_at, {$b})",
                   "COALESCE((SELECT MAX(l.created_at) FROM incident_log l WHERE l.uuid = events.uuid), {$b})"];
         if (IncidentGroups::ready()) {
@@ -422,12 +422,12 @@ final class TicketTable
             'status' => $inc['status'], 'priority' => $inc['sev'],
             'camera' => $inc['camera'] ?: null, 'location' => $inc['zone'] ?: null,
             'assignee' => ($e['assignee'] ?? '') !== '' ? (string) $e['assignee'] : null,
-            'created_at' => $e['received_at'],
-            'updated_at' => ($upd !== '' && $upd !== '1970-01-01 00:00:00') ? $upd : $e['received_at'],
+            'created_at' => EventStore::at($e),
+            'updated_at' => ($upd !== '' && $upd !== '1970-01-01 00:00:00') ? $upd : EventStore::at($e),
             'image' => $inc['image'] ?: ($inc['imageBk'] ?: null), 'comments' => 0, 'attachments' => 0, 'sla' => $sla,
-        ] + self::episode((string) $e['received_at'], $e);
+        ] + self::episode(EventStore::at($e), $e);
         $q = implode(' ', [$r['no'], $r['title'], $r['camera'], $r['location'], $r['assignee'], $inc['person'], $inc['personId'], $e['device_name'] ?? '']);
-        return $r + ['_k' => self::sortKey($r, $sort), '_c' => (string) $e['received_at'], '_s' => (int) $e['id'], '_q' => $q,
+        return $r + ['_k' => self::sortKey($r, $sort), '_c' => EventStore::at($e), '_s' => (int) $e['id'], '_q' => $q,
                      '_ua' => (string) ($e['assignee'] ?? '') === ''];
     }
 

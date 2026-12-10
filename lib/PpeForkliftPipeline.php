@@ -124,7 +124,7 @@ final class PpeForkliftPipeline
         }
 
         $st = $this->pdo->prepare("SELECT id, uuid, stream, device_serial, device_name, person_id, person_name, feed_kind,
-                                          trigger_time, received_at, bk_image_url, trigger_img_url, detect_json
+                                          trigger_time, received_at, trigger_at, bk_image_url, trigger_img_url, detect_json
                                    FROM events
                                    WHERE id > :c AND person_id IS NOT NULL AND person_id <> ''
                                    ORDER BY id ASC LIMIT " . $this->opt['batch']);
@@ -150,20 +150,20 @@ final class PpeForkliftPipeline
                 continue;
             }
             $loc = $this->locationOf($label, $r);
-            $ts  = strtotime((string) $r['received_at']) ?: time();
+            $ts  = strtotime(EventStore::at($r)) ?: time();   // detection time (episodes / tickets)
 
             // 1) Ongoing confirmed event → extend the ticket, skip review.
             $open = $this->openTicket($pid, $loc);
             if ($open && $ts - (strtotime((string) $open['event_last_at']) ?: 0) <= $this->opt['gap_sec']) {
                 if (!$dry) {
-                    $this->extend($open, $r['received_at']);
+                    $this->extend($open, EventStore::at($r));
                 }
                 $stats['skipped_confirmed']++;
                 $stats['tickets_extended']++;
                 $lastDone = (int) $r['id'];
                 continue;
             }
-            if (time() - $ts > $this->opt['max_age_sec']) {
+            if (time() - (strtotime((string) $r['received_at']) ?: time()) > $this->opt['max_age_sec']) {   // stale ingest: no paid review
                 $stats['skipped_stale']++;
                 $lastDone = (int) $r['id'];
                 continue;
@@ -407,8 +407,8 @@ final class PpeForkliftPipeline
     /** First detection of this person's continuous episode on this camera, and how many detections it holds. */
     private function episode(string $pid, string $stream, string $at): array
     {
-        $st = $this->pdo->prepare('SELECT received_at FROM events WHERE person_id = :p AND stream = :s
-                                   AND received_at <= :t AND received_at >= :f ORDER BY id DESC LIMIT 500');
+        $st = $this->pdo->prepare('SELECT trigger_at FROM events WHERE person_id = :p AND stream = :s
+                                   AND trigger_at <= :t AND trigger_at >= :f ORDER BY trigger_at DESC, id DESC LIMIT 500');
         $st->execute(['p' => $pid, 's' => $stream, 't' => $at, 'f' => date('Y-m-d H:i:s', (strtotime($at) ?: time()) - 4 * 3600)]);
         $first = strtotime($at) ?: time();
         $n = 0;
@@ -475,7 +475,7 @@ final class PpeForkliftPipeline
 
     private function openOrJoin(Tickets $tickets, array $r, string $pid, string $loc, string $label, array $v, array $res, int $reviewId, ?array $bbox = null): array
     {
-        [$first, $count] = $this->episode($pid, (string) $r['stream'], (string) $r['received_at']);
+        [$first, $count] = $this->episode($pid, (string) $r['stream'], EventStore::at($r));
         $base = 'fkppe:' . sha1($pid . '|' . $loc) . ':' . date('YmdHis', strtotime($first) ?: time());
         $dedup = $base;
         $st =$this->pdo->prepare('SELECT * FROM tickets WHERE dedup_key = :k');
@@ -483,7 +483,7 @@ final class PpeForkliftPipeline
         $existing = $st->fetch() ?: null;
         if ($existing) {
             if (!in_array($existing['status'], ['resolved', 'closed'], true)) {
-                $this->extend($existing, (string) $r['received_at']);
+                $this->extend($existing, EventStore::at($r));
                 return ['created' => false, 'ticket' => $existing];
             }
             $dedup = $base . ':' . (int) $r['id'];   // same episode re-offends after closure → new ticket
@@ -496,7 +496,7 @@ final class PpeForkliftPipeline
                 'description' => (string) ($v['reason'] ?? 'AI vision review confirmed a forklift operator without required PPE.'),
                 'priority' => 'high', 'category' => self::CATEGORY, 'source' => 'ai_pipeline',
                 'person_id' => $pid, 'location' => $loc, 'camera' => $label, 'event_id' => (int) $r['id'],
-                'dedup_key' => $dedup, 'event_first_at' => $first, 'event_last_at' => (string) $r['received_at'],
+                'dedup_key' => $dedup, 'event_first_at' => $first, 'event_last_at' => EventStore::at($r),
                 'detection_count' => $count, 'defer_notify' => true,
                 'meta' => ['review_id' => $reviewId, 'event_uuid' => $r['uuid'], 'model' => $res['model'] ?? null,
                            'confidence' => $v['confidence'] ?? null, 'missing_ppe' => $missing, 'person_name' => $name,
@@ -511,7 +511,7 @@ final class PpeForkliftPipeline
             if (!$t) {
                 throw $e;
             }
-            $this->extend($t, (string) $r['received_at']);
+            $this->extend($t, EventStore::at($r));
             return ['created' => false, 'ticket' => $t];
         }
     }
@@ -531,7 +531,7 @@ final class PpeForkliftPipeline
         $st->execute(['id' => (int) $item['review_id']]);
         $rv = $st->fetch() ?: [];
         $st = $this->pdo->prepare('SELECT id, uuid, stream, device_serial, device_name, person_id, person_name, feed_kind,
-                                          trigger_time, received_at, bk_image_url, trigger_img_url, detect_json
+                                          trigger_time, received_at, trigger_at, bk_image_url, trigger_img_url, detect_json
                                    FROM events WHERE id = :id');
         $st->execute(['id' => (int) $item['event_id']]);
         $r = $st->fetch();

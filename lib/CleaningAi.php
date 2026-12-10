@@ -407,6 +407,9 @@ final class CleaningAi
     /** Detection time: SenseStudio trigger time when parseable, else when we received it. */
     private static function eventTime(array $rec): string
     {
+        if (($ta = (string) ($rec['trigger_at'] ?? '')) !== '' && strtotime($ta)) {
+            return $ta;   // normalised at ingest (EventStore::detectedAt)
+        }
         $t = trim((string) ($rec['trigger_time'] ?? ''));
         $ts = $t !== '' ? (ctype_digit($t) ? (strlen($t) > 10 ? intdiv((int) $t, 1000) : (int) $t) : strtotime($t)) : false;
         if (!$ts || abs($ts - time()) > 2 * 86400) {

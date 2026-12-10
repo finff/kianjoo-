@@ -152,7 +152,11 @@ final class Integration
         return ['from' => $from, 'to' => $to] + self::paginate($rows, $q);
     }
 
-    /** MES / SOC: detections since a time. ?since=ISO|unix, ?until=, ?module=, ?severity=, ?camera=, ?plant= */
+    /**
+     * MES / SOC: detections since a time. ?since=ISO|unix, ?until=, ?module=, ?severity=, ?camera=, ?plant=
+     * The window is on received time (an incremental-sync cursor: a Vision AI detection pulled late
+     * is still delivered on the next poll); each row's `time` is the detection (trigger) time.
+     */
     public function events(array $q): array
     {
         $since = (string) ($q['since'] ?? '');
@@ -190,7 +194,8 @@ final class Integration
         $stream = (string) ($r['stream'] ?? '');
         $sev = (string) ($r['severity_override'] ?? '') ?: DashboardMapper::sevOf($e, $dm);
         return [
-            'id' => (int) $r['id'], 'uuid' => (string) ($r['uuid'] ?? ''), 'time' => date('c', strtotime((string) $r['received_at']) ?: time()),
+            'id' => (int) $r['id'], 'uuid' => (string) ($r['uuid'] ?? ''), 'time' => date('c', strtotime(EventStore::at($r)) ?: time()),
+            'received' => date('c', strtotime((string) ($r['received_at'] ?? '')) ?: time()),
             'module' => AiMetrics::moduleOf($e), 'dashboard_module' => $dm, 'severity' => $sev,
             'status' => (string) ($r['status'] ?? 'open'), 'ticket' => (string) ($r['ticket_no'] ?? ''),
             'camera' => $stream, 'camera_name' => (string) ($r['device_name'] ?? ''), 'location' => $this->locOf($stream),

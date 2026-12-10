@@ -16,7 +16,7 @@
  *   group_id       id of the episode's first event (the "leader"; leader.group_id = leader.id)
  *   group_key      the episode key (indexed with id → "previous event of this key" is one seek)
  *   group_count    detections in the episode   (leader row only)
- *   group_last_at  latest detection's received_at (leader row only)
+ *   group_last_at  latest detection's time — trigger_at (leader row only)
  * NULL group_id = not grouped yet (pre-v3 rows until catch-up reaches them):
  * such rows are listed as their own one-detection incident.
  *
@@ -92,15 +92,15 @@ final class IncidentGroups
      * Which episode a new event (not inserted yet) belongs to.
      * @return array{key:string, leader:?int, status:?string}
      */
-    public function plan(string $key, string $receivedAt): array
+    public function plan(string $key, string $detectedAt): array
     {
         $out = ['key' => $key, 'leader' => null, 'status' => null];
-        $st = $this->pdo->prepare('SELECT p.id, p.group_id, p.received_at, l.status AS lstatus, l.id AS lid
+        $st = $this->pdo->prepare('SELECT p.id, p.group_id, p.received_at, ' . self::atCol('p') . ' AS trigger_at, l.status AS lstatus, l.id AS lid
             FROM events p LEFT JOIN events l ON l.id = p.group_id
             WHERE p.group_key = :k ORDER BY p.id DESC LIMIT 1');
         $st->execute(['k' => $key]);
         $p = $st->fetch();
-        if (!$p || empty($p['lid']) || !$this->joinable((string) $p['received_at'], $receivedAt, (string) ($p['lstatus'] ?? ''))) {
+        if (!$p || empty($p['lid']) || !$this->joinable(EventStore::at($p), $detectedAt, (string) ($p['lstatus'] ?? ''))) {
             return $out;
         }
         $out['leader'] = (int) $p['lid'];
@@ -109,7 +109,7 @@ final class IncidentGroups
     }
 
     /** Columns to add to the INSERT row for a planned event. */
-    public static function insertCols(array $plan, string $receivedAt): array
+    public static function insertCols(array $plan, string $detectedAt): array
     {
         if ($plan['leader'] !== null) {
             $c = ['group_key' => $plan['key'], 'group_id' => $plan['leader']];
@@ -118,17 +118,17 @@ final class IncidentGroups
             }
             return $c;
         }
-        return ['group_key' => $plan['key'], 'group_count' => 1, 'group_last_at' => $receivedAt];
+        return ['group_key' => $plan['key'], 'group_count' => 1, 'group_last_at' => $detectedAt];
     }
 
     /** After the INSERT: a new leader points at itself; a member bumps its leader's count / last seen. */
-    public function commit(int $eventId, array $plan, string $receivedAt): void
+    public function commit(int $eventId, array $plan, string $detectedAt): void
     {
         if ($plan['leader'] === null) {
             $this->pdo->prepare('UPDATE events SET group_id = :id WHERE id = :id2')->execute(['id' => $eventId, 'id2' => $eventId]);
             return;
         }
-        $this->bumpLeader((int) $plan['leader'], 1, $receivedAt);
+        $this->bumpLeader((int) $plan['leader'], 1, $detectedAt);
     }
 
     private function bumpLeader(int $leader, int $n, string $lastAt): void
@@ -136,6 +136,12 @@ final class IncidentGroups
         $this->pdo->prepare('UPDATE events SET group_count = COALESCE(group_count, 1) + :n,
                 group_last_at = CASE WHEN group_last_at IS NULL OR group_last_at < :t THEN :t2 ELSE group_last_at END
              WHERE id = :g')->execute(['n' => $n, 't' => $lastAt, 't2' => $lastAt, 'g' => $leader]);
+    }
+
+    /** Detection-time column (trigger_at; received_at before the trigger_at migration ran). */
+    private static function atCol(string $alias = ''): string
+    {
+        return ($alias !== '' ? $alias . '.' : '') . (Database::$triggerAtReady ? 'trigger_at' : 'received_at');
     }
 
     private function joinable(string $prevAt, string $at, string $leaderStatus): bool
@@ -197,22 +203,22 @@ final class IncidentGroups
         $out['repaired'] = $this->repairOrphans();
 
         $st = $this->pdo->prepare('SELECT id, stream, device_serial, policy_name, policy_desc, trigger_image_type, event_type,
-                person_id, decoded_json, received_at, status, ticket_no
+                person_id, decoded_json, received_at, ' . self::atCol() . ' AS trigger_at, status, ticket_no
             FROM events WHERE group_id IS NULL ORDER BY id ASC LIMIT ' . max(1, min(5000, $limit)));
         $st->execute();
         $rows = $st->fetchAll();
         if (!$rows) {
             return $out;
         }
-        $prevQ = $this->pdo->prepare('SELECT p.id, p.group_id, p.received_at, l.status AS lstatus, l.id AS lid
+        $prevQ = $this->pdo->prepare('SELECT p.id, p.group_id, p.received_at, ' . self::atCol('p') . ' AS trigger_at, l.status AS lstatus, l.id AS lid
             FROM events p LEFT JOIN events l ON l.id = p.group_id
             WHERE p.group_key = :k AND p.id < :id AND p.group_id IS NOT NULL ORDER BY p.id DESC LIMIT 1');
         $asMember = $this->pdo->prepare('UPDATE events SET group_key = :k, group_id = :g WHERE id = :id AND group_id IS NULL');
         $asLeader = $this->pdo->prepare('UPDATE events SET group_key = :k, group_id = :id, group_count = 1, group_last_at = :t
             WHERE id = :id2 AND group_id IS NULL');
 
-        $mem  = [];   // key → [received_at, leader id, leader status]
-        $bump = [];   // leader id → [n, last received_at]
+        $mem  = [];   // key → [detection time, leader id, leader status]
+        $bump = [];   // leader id → [n, last detection time]
         $this->pdo->beginTransaction();
         try {
             foreach ($rows as $r) {
@@ -221,12 +227,12 @@ final class IncidentGroups
                     break;
                 }
                 $id  = (int) $r['id'];
-                $at  = (string) ($r['received_at'] ?? '');
+                $at  = EventStore::at($r);
                 $key = self::keyOf($r + ['decoded' => json_decode((string) ($r['decoded_json'] ?? ''), true) ?: []]);
                 if (!isset($mem[$key])) {
                     $prevQ->execute(['k' => $key, 'id' => $id]);
                     $p = $prevQ->fetch();
-                    $mem[$key] = ($p && !empty($p['lid'])) ? [(string) $p['received_at'], (int) $p['lid'], (string) ($p['lstatus'] ?: 'open')] : null;
+                    $mem[$key] = ($p && !empty($p['lid'])) ? [EventStore::at($p), (int) $p['lid'], (string) ($p['lstatus'] ?: 'open')] : null;
                 }
                 $prev = $mem[$key];
                 $ticketed = trim((string) ($r['ticket_no'] ?? '')) !== '';
@@ -272,7 +278,7 @@ final class IncidentGroups
         $st->execute(['m' => $min]);
         $n = 0;
         foreach ($st->fetchAll(PDO::FETCH_COLUMN) as $gid) {
-            $q = $this->pdo->prepare('SELECT MIN(id) AS lead, COUNT(*) AS c, MAX(received_at) AS last FROM events WHERE group_id = :g');
+            $q = $this->pdo->prepare('SELECT MIN(id) AS lead, COUNT(*) AS c, MAX(' . self::atCol() . ') AS last FROM events WHERE group_id = :g');
             $q->execute(['g' => (int) $gid]);
             $r = $q->fetch();
             if (!$r || empty($r['lead'])) {
@@ -316,18 +322,18 @@ final class IncidentGroups
             $c->execute(['g' => $gid]);
             $total = max(1, (int) $c->fetchColumn());
             $st = $this->pdo->prepare('SELECT id, uuid, stream, device_serial, device_name, person_id, person_name, similarity,
-                    trigger_time, received_at, trigger_img_url, bk_image_url, match_image_url, status
-                FROM events WHERE group_id = :g ORDER BY id DESC LIMIT ' . $limit . ' OFFSET ' . $offset);
+                    trigger_time, received_at, ' . self::atCol() . ' AS trigger_at, trigger_img_url, bk_image_url, match_image_url, status
+                FROM events WHERE group_id = :g ORDER BY ' . self::atCol() . ' DESC, id DESC LIMIT ' . $limit . ' OFFSET ' . $offset);
             $st->execute(['g' => $gid]);
             $members = $st->fetchAll();
         } else {
             $members = [$lead];
         }
         $inc = DashboardMapper::incident($lead);
-        $first = (string) ($lead['received_at'] ?? '');
+        $first = EventStore::at($lead);
         $last  = (string) (($lead['group_last_at'] ?? '') ?: $first);
         if ($total > 1 && $members) {
-            $last = max($last, (string) ($members[0]['received_at'] ?? ''));
+            $last = max($last, EventStore::at($members[0]));
         }
         return [
             'leader'  => $inc + ['eventId' => (int) $lead['id']],
@@ -341,7 +347,7 @@ final class IncidentGroups
             'members' => array_map(static function (array $m) use ($store): array {
                 return [
                     'id' => (string) ($m['uuid'] ?: $m['id']), 'eventId' => (int) $m['id'],
-                    'time' => (string) (($m['trigger_time'] ?? '') ?: ($m['received_at'] ?? '')),
+                    'time' => EventStore::at($m) ?: (string) ($m['trigger_time'] ?? ''),
                     'received' => (string) ($m['received_at'] ?? ''),
                     'image' => $store->fullUrl($m['trigger_img_url'] ?? null),
                     'imageBk' => $store->fullUrl($m['bk_image_url'] ?? null),
@@ -391,7 +397,7 @@ final class IncidentGroups
                 continue;
             }
             $lead  = (int) ($inc['eventId'] ?? 0) === $g;
-            $first = (strtotime((string) ($L['received'] ?? '')) ?: 0) * 1000 ?: (int) $L['ts'];
+            $first = (int) ($L['ts'] ?? 0) ?: (strtotime((string) ($L['received'] ?? '')) ?: 0) * 1000;
             $incidents[$i]['groupLead']   = $lead;
             $incidents[$i]['groupMember'] = !$lead;
             $incidents[$i]['groupCount']  = max(1, (int) ($L['groupCount'] ?? 1));

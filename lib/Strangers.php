@@ -298,7 +298,7 @@ final class Strangers
         $sql = " FROM events e
                  LEFT JOIN stranger_aliases sa ON sa.alias_id = e.person_id
                  LEFT JOIN stranger_profiles sp ON sp.stranger_id = COALESCE(sa.canonical_id, e.person_id)
-                WHERE e.received_at >= :f AND e.received_at < :t
+                WHERE e.trigger_at >= :f AND e.trigger_at < :t
                   AND e.person_id IS NOT NULL AND e.person_id <> ''
                   AND (e.person_name IS NULL OR e.person_name = '')
                   AND (e.feed_kind IS NULL OR e.feed_kind <> 'body')";
@@ -378,8 +378,8 @@ final class Strangers
         if ($out['total'] === 0) {
             return $out;
         }
-        $st = $this->pdo->prepare('SELECT ' . self::SID . ' AS sid, COUNT(*) AS n, MIN(e.received_at) AS first_seen,
-                                          MAX(e.received_at) AS last_seen, COUNT(DISTINCT e.stream) AS cams'
+        $st = $this->pdo->prepare('SELECT ' . self::SID . ' AS sid, COUNT(*) AS n, MIN(e.trigger_at) AS first_seen,
+                                          MAX(e.trigger_at) AS last_seen, COUNT(DISTINCT e.stream) AS cams'
             . $base . ' GROUP BY ' . self::SID . ' ORDER BY ' . $sort
             . ' LIMIT ' . $per . ' OFFSET ' . (($page - 1) * $per));
         $st->execute($bind);
@@ -411,8 +411,8 @@ final class Strangers
         $bind += ['f' => $from, 't' => $to];
 
         $cams = [];
-        $st = $this->pdo->prepare("SELECT person_id, stream, device_name, COUNT(*) AS n, MAX(received_at) AS last
-                                     FROM events WHERE person_id IN ({$in}) AND received_at >= :f AND received_at < :t
+        $st = $this->pdo->prepare("SELECT person_id, stream, device_name, COUNT(*) AS n, MAX(trigger_at) AS last
+                                     FROM events WHERE person_id IN ({$in}) AND trigger_at >= :f AND trigger_at < :t
                                       AND (person_name IS NULL OR person_name = '')
                                     GROUP BY person_id, stream, device_name");
         $st->execute($bind);
@@ -434,10 +434,10 @@ final class Strangers
 
         // Latest capture with a face crop per raw id (one row each via MAX(id)).
         $img = [];
-        $st = $this->pdo->prepare("SELECT e.id, e.uuid, e.person_id, e.stream, e.device_name, e.trigger_img_url, e.bk_image_url, e.received_at
+        $st = $this->pdo->prepare("SELECT e.id, e.uuid, e.person_id, e.stream, e.device_name, e.trigger_img_url, e.bk_image_url, e.received_at, e.trigger_at
                                      FROM events e JOIN (
                                           SELECT person_id, MAX(id) AS mid FROM events
-                                           WHERE person_id IN ({$in}) AND received_at >= :f AND received_at < :t
+                                           WHERE person_id IN ({$in}) AND trigger_at >= :f AND trigger_at < :t
                                              AND (person_name IS NULL OR person_name = '')
                                            GROUP BY person_id) m ON m.mid = e.id");
         $st->execute($bind);
@@ -518,7 +518,7 @@ final class Strangers
         $seen = [];
         foreach (array_chunk(array_keys($raw), 400) as $chunk) {
             [$in, $b] = self::inList($chunk, 'r');
-            $st = $this->pdo->prepare("SELECT DISTINCT person_id FROM events WHERE person_id IN ({$in}) AND received_at >= :p AND received_at < :t");
+            $st = $this->pdo->prepare("SELECT DISTINCT person_id FROM events WHERE person_id IN ({$in}) AND trigger_at >= :p AND trigger_at < :t");
             $st->execute($b + ['p' => date('Y-m-d', time() - 30 * 86400) . ' 00:00:00', 't' => $today . ' 00:00:00']);
             foreach ($st->fetchAll(PDO::FETCH_COLUMN) as $pid) {
                 $seen[$raw[(string) $pid] ?? (string) $pid] = true;
@@ -538,7 +538,7 @@ final class Strangers
         $per  = max(1, min(60, (int) ($f['per'] ?? 24)));
         $page = max(1, (int) ($f['page'] ?? 1));
         $bind = ['f' => $from, 't' => $to, 'neg' => self::NEG99];
-        $where = "received_at >= :f AND received_at < :t AND (person_id IS NULL OR person_id = '')
+        $where = "trigger_at >= :f AND trigger_at < :t AND (person_id IS NULL OR person_id = '')
                   AND (feed_kind IS NULL OR feed_kind <> 'body') AND raw_json LIKE :neg";
         $cam = trim((string) ($f['camera'] ?? ''));
         if ($cam !== '') {
@@ -558,14 +558,14 @@ final class Strangers
         $st = $this->pdo->prepare("SELECT COUNT(*) FROM (SELECT id FROM events WHERE {$where} LIMIT 1000) x");
         $st->execute($bind);
         $total = (int) $st->fetchColumn();
-        $st = $this->pdo->prepare("SELECT id, uuid, stream, device_name, received_at, trigger_img_url, bk_image_url
-                                     FROM events WHERE {$where} ORDER BY id DESC LIMIT {$per} OFFSET " . (($page - 1) * $per));
+        $st = $this->pdo->prepare("SELECT id, uuid, stream, device_name, received_at, trigger_at, trigger_img_url, bk_image_url
+                                     FROM events WHERE {$where} ORDER BY trigger_at DESC, id DESC LIMIT {$per} OFFSET " . (($page - 1) * $per));
         $st->execute($bind);
         $items = [];
         foreach ($st->fetchAll() as $r) {
             $ci = $this->camInfo((string) ($r['stream'] ?? ''), (string) ($r['device_name'] ?? ''));
             $items[] = [
-                'event_id' => (int) $r['id'], 'uuid' => (string) ($r['uuid'] ?? ''), 'time' => (string) $r['received_at'],
+                'event_id' => (int) $r['id'], 'uuid' => (string) ($r['uuid'] ?? ''), 'time' => EventStore::at($r),
                 'camera' => $ci['name'], 'camera_id' => $ci['id'], 'location' => $ci['location'], 'plant' => $ci['plant'],
                 'face' => $this->store->fullUrl(((string) ($r['trigger_img_url'] ?? '')) ?: null),
                 'scene' => $this->store->fullUrl(((string) ($r['bk_image_url'] ?? '')) ?: null),
@@ -590,9 +590,9 @@ final class Strangers
         $sid = $this->canonicalOf($id);
         $ids = $this->idsFor($sid);
         [$in, $bind] = self::inList($ids, 'p');
-        $st = $this->pdo->prepare("SELECT id, uuid, person_id, stream, device_name, received_at, trigger_img_url, bk_image_url, similarity
-                                     FROM events WHERE person_id IN ({$in}) AND received_at >= :f AND received_at < :t
-                                    ORDER BY received_at ASC, id ASC LIMIT " . (self::MAX_STEPS + 1));
+        $st = $this->pdo->prepare("SELECT id, uuid, person_id, stream, device_name, received_at, trigger_at, trigger_img_url, bk_image_url, similarity
+                                     FROM events WHERE person_id IN ({$in}) AND trigger_at >= :f AND trigger_at < :t
+                                    ORDER BY trigger_at ASC, id ASC LIMIT " . (self::MAX_STEPS + 1));
         $st->execute($bind + ['f' => $from, 't' => $to]);
         $rows = $st->fetchAll();
         $truncated = count($rows) > self::MAX_STEPS;
@@ -607,16 +607,16 @@ final class Strangers
             $face = $this->store->fullUrl(((string) ($r['trigger_img_url'] ?? '')) ?: null);
             $step = [
                 'event_id' => (int) $r['id'], 'uuid' => (string) ($r['uuid'] ?? ''), 'raw_id' => (string) $r['person_id'],
-                'time' => (string) $r['received_at'], 'camera' => $ci['name'], 'camera_id' => $ci['id'],
+                'time' => EventStore::at($r), 'camera' => $ci['name'], 'camera_id' => $ci['id'],
                 'location' => $ci['location'], 'plant' => $ci['plant'],
                 'face' => $face, 'scene' => $this->store->fullUrl(((string) ($r['bk_image_url'] ?? '')) ?: null),
                 'similarity' => (string) ($r['similarity'] ?? ''),
             ];
             $steps[] = $step;
             $byId[(int) $r['id']] = $step;
-            $days[substr((string) $r['received_at'], 0, 10)] = true;
-            $dets[] = ['event_id' => (int) $r['id'], 'cam' => $ci['id'], 'ts' => strtotime((string) $r['received_at']) ?: 0,
-                       'time' => (string) $r['received_at'], 'has_image' => $face !== null && $face !== ''];
+            $days[substr(EventStore::at($r), 0, 10)] = true;
+            $dets[] = ['event_id' => (int) $r['id'], 'cam' => $ci['id'], 'ts' => strtotime(EventStore::at($r)) ?: 0,
+                       'time' => EventStore::at($r), 'has_image' => $face !== null && $face !== ''];
         }
         require_once __DIR__ . '/Floorplans.php';
         $gap = (int) (($this->config['movement']['gap_min'] ?? null) ?: Floorplans::DEFAULT_GAP_MIN);
@@ -842,7 +842,7 @@ final class Strangers
         $out  = [];
         foreach (array_slice($hits, 0, 10) as $h) {
             [$in, $bind] = self::inList($this->idsFor($h['id']), 'p');
-            $st = $this->pdo->prepare("SELECT COUNT(*) AS n, MAX(received_at) AS last, MAX(id) AS mid FROM events WHERE person_id IN ({$in}) AND received_at >= :f");
+            $st = $this->pdo->prepare("SELECT COUNT(*) AS n, MAX(trigger_at) AS last, MAX(id) AS mid FROM events WHERE person_id IN ({$in}) AND trigger_at >= :f");
             $st->execute($bind + ['f' => $from]);
             $agg  = $st->fetch() ?: [];
             $face = null;
@@ -945,7 +945,7 @@ final class Strangers
         $who   = $label !== '' ? $label . ' (stranger #' . $sid . ')' : 'Unknown person · stranger #' . $sid;
         $cam   = $this->camInfo((string) ($row['stream'] ?? ''), (string) ($row['device_name'] ?? ''));
         $img   = $this->store->fullUrl(((string) ($row['trigger_img_url'] ?? '')) ?: null);
-        $time  = (string) (($row['trigger_time'] ?? '') ?: ($row['received_at'] ?? ''));
+        $time  = EventStore::at($row) ?: (string) ($row['trigger_time'] ?? '');
         $title = 'Stranger alert — ' . $reason;
         $logDir = dirname((string) ($this->config['storage']['raw_log'] ?? (dirname(__DIR__) . '/storage/x')));
         $host  = rtrim((string) ($this->config['app']['url'] ?? ''), '/');

@@ -212,7 +212,7 @@ final class Behaviour
             : (self::KINDS[$kind] ?? $kind) . ' reported by SenseStudio policy "' . $pol . '"';
         $this->insert([
             'event_id' => $eventId, 'kind' => $kind, 'sub' => $sub, 'source' => 'policy',
-            'started_at' => (string) ($row['received_at'] ?? date('Y-m-d H:i:s')), 'ended_at' => null,
+            'started_at' => EventStore::at($row) ?: date('Y-m-d H:i:s'), 'ended_at' => null,
             'stream' => $stream, 'location' => $loc, 'plant' => $this->plantOf($loc), 'persons' => 1, 'dwell_sec' => 0,
             'reason' => substr($reason, 0, 255), 'image' => $row['trigger_img_url'] ?? null,
         ]);
@@ -256,6 +256,16 @@ final class Behaviour
             $now  = time();
             @file_put_contents($file, json_encode(['last' => $cur ?: $now, 'at' => date('c')]), LOCK_EX);   // claim the slot first
             $from = max($now - 7 * 86400, ($cur ?: $now - 86400) - self::LOOKBACK);
+            if ($cur > 0) {
+                // Detections stored since the last scan but seen earlier (Vision AI pulled late):
+                // re-scan from their detection time so they land in the right episodes.
+                $q = $this->pdo->prepare('SELECT MIN(trigger_at) FROM events WHERE received_at >= :c');
+                $q->execute(['c' => date('Y-m-d H:i:s', $cur)]);
+                $late = strtotime((string) $q->fetchColumn()) ?: 0;
+                if ($late > 0) {
+                    $from = max($now - 7 * 86400, min($from, $late - self::LOOKBACK));
+                }
+            }
             $n    = $this->scan($from, $now);
             @file_put_contents($file, json_encode(['last' => $now, 'at' => date('c')]), LOCK_EX);
             return $n;
@@ -368,9 +378,9 @@ final class Behaviour
             // employee columns not migrated yet
         }
         $in = implode(',', array_fill(0, count($cams), '?'));
-        $st = $this->pdo->prepare("SELECT id, stream, person_id, received_at, decoded_json, trigger_img_url FROM events
-                                    WHERE stream IN ({$in}) AND received_at >= ? AND received_at < ?
-                                    ORDER BY received_at ASC, id ASC LIMIT 200000");
+        $st = $this->pdo->prepare("SELECT id, stream, person_id, received_at, trigger_at, decoded_json, trigger_img_url FROM events
+                                    WHERE stream IN ({$in}) AND trigger_at >= ? AND trigger_at < ?
+                                    ORDER BY trigger_at ASC, id ASC LIMIT 200000");
         $st->execute(array_merge($cams, [date('Y-m-d H:i:s', $fromTs), date('Y-m-d H:i:s', $toTs)]));
         $out = [];
         foreach ($st->fetchAll() as $r) {
@@ -380,7 +390,7 @@ final class Behaviour
             }
             $pid = (string) ($r['person_id'] ?? '');
             $out[(string) $r['stream']][] = [
-                'id' => (int) $r['id'], 'ts' => strtotime((string) $r['received_at']) ?: 0,
+                'id' => (int) $r['id'], 'ts' => strtotime(EventStore::at($r)) ?: 0,
                 'pid' => $alias[$pid] ?? $pid, 'dec' => $dec, 'image' => (string) ($r['trigger_img_url'] ?? ''),
             ];
         }
@@ -806,10 +816,10 @@ final class Behaviour
     public function heatmap(int $days, string $mod, string $sev, ?array $pick = null): array
     {
         $days = in_array($days, [1, 7, 30, 90], true) ? $days : 7;
-        $st = $this->pdo->prepare("SELECT id, uuid, stream, received_at, trigger_image_type, event_type, policy_name, policy_desc,
+        $st = $this->pdo->prepare("SELECT id, uuid, stream, received_at, trigger_at, trigger_image_type, event_type, policy_name, policy_desc,
                                           alert_level, severity_override, decoded_json, attributes_json, trigger_img_url, person_name, status,
                                           CASE WHEN raw_json LIKE :strg THEN 1 ELSE 0 END AS strg
-                                     FROM events WHERE received_at >= :f ORDER BY id DESC LIMIT 60000");
+                                     FROM events WHERE trigger_at >= :f ORDER BY trigger_at DESC, id DESC LIMIT 60000");
         $st->execute(['f' => date('Y-m-d H:i:s', time() - $days * 86400), 'strg' => '%"targetValue":"-99"%']);
         $cam = $dow = $camTot = $byMod = $items = [];
         $total = 0;
@@ -832,7 +842,7 @@ final class Behaviour
             if ($sev !== '' && ($rank[$s] ?? 0) < ($rank[$sev] ?? 0)) {
                 continue;   // severity filter = "this level and above"
             }
-            $ts = strtotime((string) $r['received_at']) ?: 0;
+            $ts = strtotime(EventStore::at($r)) ?: 0;
             $h  = (int) date('G', $ts);
             $d  = (int) date('N', $ts);
             $c  = strtolower((string) ($r['stream'] ?: 'unknown'));
@@ -842,7 +852,7 @@ final class Behaviour
             $total++;
             if ($pick && count($items) < 60 && (int) $pick['hour'] === $h
                 && (($pick['type'] === 'cam' && (string) $pick['row'] === $c) || ($pick['type'] === 'dow' && (int) $pick['row'] === $d))) {
-                $items[] = ['uuid' => (string) ($r['uuid'] ?: $r['id']), 'time' => (string) $r['received_at'], 'mod' => $m, 'sev' => $s,
+                $items[] = ['uuid' => (string) ($r['uuid'] ?: $r['id']), 'time' => EventStore::at($r), 'mod' => $m, 'sev' => $s,
                             'camera' => strtoupper($c), 'location' => (string) ($locs[$c] ?? ''), 'title' => DashboardMapper::titleOf($e, $m),
                             'status' => (string) ($r['status'] ?: 'open'), 'image' => $this->store->fullUrl(((string) ($r['trigger_img_url'] ?? '')) ?: null)];
             }

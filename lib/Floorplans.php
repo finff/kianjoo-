@@ -706,10 +706,10 @@ final class Floorplans
             $last = null;
             $face = null;
             try {
-                $st = $this->pdo->prepare("SELECT received_at, trigger_img_url FROM events WHERE person_id IN ({$in}) AND received_at >= ? ORDER BY received_at DESC LIMIT 1");
+                $st = $this->pdo->prepare("SELECT received_at, trigger_at, trigger_img_url FROM events WHERE person_id IN ({$in}) AND trigger_at >= ? ORDER BY trigger_at DESC LIMIT 1");
                 $st->execute(array_merge($ids, [$since]));
                 if ($ev = $st->fetch()) {
-                    $last = (string) $ev['received_at'];
+                    $last = EventStore::at($ev);
                     $face = $store->fullUrl(((string) ($ev['trigger_img_url'] ?? '')) ?: null);
                 }
             } catch (Throwable $e) {
@@ -776,23 +776,19 @@ final class Floorplans
             $in[] = ':p' . $i;
             $bind['p' . $i] = $id;
         }
-        // When the person was SEEN (camera trigger time), not when the detection was stored:
-        // Vision AI detections are pulled in batches, hours late after an outage. The stored
-        // window is widened by a day each side, then filtered on the seen time.
-        $bind['f'] = date('Y-m-d H:i:s', (strtotime($from) ?: time()) - 86400);
-        $bind['t'] = date('Y-m-d H:i:s', (strtotime($to) ?: time()) + 86400);
-        $st = $this->pdo->prepare('SELECT id, stream, device_name, received_at, trigger_time, trigger_img_url, bk_image_url FROM events
-                                   WHERE person_id IN (' . implode(',', $in) . ') AND received_at >= :f AND received_at <= :t
-                                   ORDER BY received_at ASC, id ASC LIMIT ' . self::MAX_PATH_ROWS);
+        // When the person was SEEN (camera trigger time, events.trigger_at), not when the
+        // detection was stored: Vision AI detections are pulled in batches, hours late.
+        $bind['f'] = date('Y-m-d H:i:s', strtotime($from) ?: time());
+        $bind['t'] = date('Y-m-d H:i:s', strtotime($to) ?: time());
+        $st = $this->pdo->prepare('SELECT id, stream, device_name, received_at, trigger_at, trigger_img_url, bk_image_url FROM events
+                                   WHERE person_id IN (' . implode(',', $in) . ') AND trigger_at >= :f AND trigger_at <= :t
+                                   ORDER BY trigger_at ASC, id ASC LIMIT ' . self::MAX_PATH_ROWS);
         $st->execute($bind);
         $fTs = strtotime($from) ?: 0;
         $tTs = strtotime($to) ?: PHP_INT_MAX;
         $out = [];
         foreach ($st->fetchAll() as $r) {
-            $rcv = strtotime((string) $r['received_at']) ?: 0;
-            $trg = strtotime((string) ($r['trigger_time'] ?? '')) ?: 0;
-            // trust the trigger time unless it is implausible (camera clock far off)
-            $ts  = ($trg > 0 && $trg <= $rcv + 3600 && $trg >= $rcv - 3 * 86400) ? $trg : $rcv;
+            $ts = strtotime(EventStore::at($r)) ?: 0;
             if ($ts < $fTs || $ts > $tTs) {
                 continue;
             }
@@ -979,8 +975,8 @@ final class Floorplans
         $now     = $now ?? time();
         $since   = date('Y-m-d H:i:s', $now - $minutes * 60);
         $until   = date('Y-m-d H:i:s', $now);
-        $st = $this->pdo->prepare('SELECT stream, device_name, person_id, received_at FROM events
-                                   WHERE received_at >= :s AND received_at <= :u ORDER BY id DESC LIMIT 50000');
+        $st = $this->pdo->prepare('SELECT stream, device_name, person_id, received_at, trigger_at FROM events
+                                   WHERE trigger_at >= :s AND trigger_at <= :u ORDER BY trigger_at DESC, id DESC LIMIT 50000');
         $st->execute(['s' => $since, 'u' => $until]);
         $agg = [];
         $everyone = [];
@@ -993,8 +989,8 @@ final class Floorplans
                 $a['people'][$this->canonical($pid)] = true;
                 $everyone[$this->canonical($pid)] = true;
             }
-            if ($a['last_seen'] === null || strcmp((string) $r['received_at'], $a['last_seen']) > 0) {
-                $a['last_seen'] = (string) $r['received_at'];
+            if ($a['last_seen'] === null || strcmp(EventStore::at($r), $a['last_seen']) > 0) {
+                $a['last_seen'] = EventStore::at($r);
             }
             $agg[$cam] = $a;
         }
@@ -1081,8 +1077,8 @@ final class Floorplans
     {
         $label = EventStore::streamLabel($cam);
         $limit = max(1, min(50, $limit));
-        $st = $this->pdo->prepare("SELECT id, stream, device_name, person_id, received_at, trigger_img_url, bk_image_url FROM events
-                                   WHERE received_at >= :f AND person_id IS NOT NULL AND person_id <> '' ORDER BY id DESC LIMIT 2000");
+        $st = $this->pdo->prepare("SELECT id, stream, device_name, person_id, received_at, trigger_at, trigger_img_url, bk_image_url FROM events
+                                   WHERE trigger_at >= :f AND person_id IS NOT NULL AND person_id <> '' ORDER BY trigger_at DESC, id DESC LIMIT 2000");
         $st->execute(['f' => date('Y-m-d H:i:s', time() - 7 * 86400)]);
         $out = [];
         $names = [];
@@ -1094,7 +1090,7 @@ final class Floorplans
             $names[$pid] ??= $this->person($pid);
             $img = trim((string) ($r['bk_image_url'] ?? '')) !== '' || trim((string) ($r['trigger_img_url'] ?? '')) !== '';
             $out[] = ['event_id' => (int) $r['id'], 'person_id' => $pid, 'name' => $names[$pid]['name'],
-                      'time' => (string) $r['received_at'], 'thumb' => $img ? '/api/movement/thumb/' . (int) $r['id'] : null];
+                      'time' => EventStore::at($r), 'thumb' => $img ? '/api/movement/thumb/' . (int) $r['id'] : null];
             if (count($out) >= $limit) {
                 break;
             }

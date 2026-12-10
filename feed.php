@@ -156,7 +156,7 @@ function hourlyTrend(EventStore $store): array
     }
     $now = time();
     foreach ($rows as $e) {
-        $ts = strtotime((string) ($e['received_at'] ?? '')) ?: $now;
+        $ts = strtotime(EventStore::at($e)) ?: $now;
         $hoursAgo = (int) floor(($now - $ts) / 3600);
         if ($hoursAgo < 0 || $hoursAgo > 23) {
             continue;
@@ -236,13 +236,13 @@ try {
         $results = [];
         foreach ($store->findPeople($_GET) as $e) {
             $dec = is_array($e['decoded'] ?? null) ? $e['decoded'] : [];
-            $ts  = strtotime((string) (($e['trigger_time'] ?: $e['received_at']) ?? '')) ?: time();
+            $ts  = strtotime(EventStore::at($e)) ?: time();
             $results[] = [
                 'uuid'   => $e['uuid'],
                 'camera' => strtoupper((string) ($e['stream'] ?: ($e['device_serial'] ?? 'CAM'))),
                 'device' => $e['device_name'] ?: '',
                 'zone'   => $e['policy_name'] ?: '',
-                'time'   => $e['trigger_time'] ?: $e['received_at'],
+                'time'   => EventStore::at($e),
                 'ts'     => $ts * 1000,
                 'person' => trim(($dec['Age'] ?? '') . ' ' . (in_array($dec['Gender'] ?? '', ['Male', 'Female'], true) ? $dec['Gender'] : 'person')),
                 'attrs'  => array_intersect_key($dec, array_flip(
@@ -359,10 +359,11 @@ try {
             }
         }
         if ($remote === null) {
-            usort($events, static fn ($a, $b) => (int) $b['id'] <=> (int) $a['id']);
+            // Newest detection (trigger time) first; id breaks ties.
+            usort($events, static fn ($a, $b) => strcmp(EventStore::at($b), EventStore::at($a)) ?: (int) $b['id'] <=> (int) $a['id']);
         } else {
-            // Relay rows have no local id: order everything by time, newest first.
-            $at = static fn (array $e): string => (string) (($e['received_at'] ?? '') ?: ($e['trigger_time'] ?? ''));
+            // Relay rows have no local id: order everything by detection time, newest first.
+            $at = static fn (array $e): string => (string) (($e['trigger_at'] ?? '') ?: ($e['trigger_time'] ?? '') ?: ($e['received_at'] ?? ''));
             usort($events, static fn ($a, $b) => strcmp($at($b), $at($a)));
         }
     }

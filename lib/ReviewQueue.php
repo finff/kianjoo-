@@ -89,7 +89,7 @@ final class ReviewQueue
             return null;
         }
         $key = 'ai:' . sha1($pid . '|' . $loc);
-        $now = (string) ($r['received_at'] ?? date('Y-m-d H:i:s'));
+        $now = EventStore::at($r) ?: date('Y-m-d H:i:s');
         $st = $this->pdo->prepare("SELECT id, last_seen_at, confidence FROM review_queue WHERE dedup_key = :k AND status = 'pending' ORDER BY id DESC LIMIT 1");
         $st->execute(['k' => $key]);
         $open = $st->fetch();
@@ -151,7 +151,7 @@ final class ReviewQueue
             'person_id' => (string) ($row['person_id'] ?? ''), 'person_name' => mb_substr(Text::latin((string) ($row['person_name'] ?? ''), ''), 0, 160),
             'image_url' => $this->fullUrl((string) (($row['trigger_img_url'] ?? '') ?: ($row['bk_image_url'] ?? ''))),
             'meta_json' => json_encode(['sev' => $sev, 'threshold' => $thr], JSON_UNESCAPED_SLASHES),
-            'last_seen_at' => (string) ($row['received_at'] ?? date('Y-m-d H:i:s')),
+            'last_seen_at' => EventStore::at($row) ?: date('Y-m-d H:i:s'),
         ], null);
         $this->notifyReviewers();
         return $id;

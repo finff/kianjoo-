@@ -680,7 +680,8 @@ final class Simulator
     private function backdate(int $id, int $ts): void
     {
         $t = date('Y-m-d H:i:s', $ts);
-        $this->pdo->prepare('UPDATE events SET received_at = :t WHERE id = :id')->execute(['t' => $t, 'id' => $id]);
+        $this->pdo->prepare('UPDATE events SET received_at = :t' . (Database::$triggerAtReady ? ', trigger_at = :t2' : '') . ' WHERE id = :id')
+            ->execute(['t' => $t, 'id' => $id] + (Database::$triggerAtReady ? ['t2' => $t] : []));
         foreach (['ppe_checks' => 'checked_at', 'restricted_events' => 'detected_at', 'forklift_events' => 'detected_at',
                   'behaviour_events' => 'started_at'] as $table => $col) {
             try {

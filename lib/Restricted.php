@@ -130,7 +130,7 @@ final class Restricted
              VALUES (:e, :t, :s, :d, :l, :p, :z, :po, :v, :r, :pid, :pn, :sid, :i)'
         );
         $st->execute([
-            'e' => $eventId, 't' => (string) ($row['received_at'] ?? date('Y-m-d H:i:s')),
+            'e' => $eventId, 't' => EventStore::at($row) ?: date('Y-m-d H:i:s'),
             's' => (string) ($row['stream'] ?? ''), 'd' => (string) ($row['device_name'] ?? ''),
             'l' => $loc, 'p' => $plant, 'z' => (string) ($zone['name'] ?? ''), 'po' => (string) ($row['policy_name'] ?? ''),
             'v' => $j['verdict'], 'r' => $j['reason'], 'pid' => $j['personId'] ?: null,
@@ -179,7 +179,7 @@ final class Restricted
                 if ((int) $seen->fetchColumn() > 0) {
                     continue;
                 }
-                $j = self::judge($zone, $r['person_id'] ?? null, strtotime((string) $r['received_at']) ?: time(), $profiles, $alias);
+                $j = self::judge($zone, $r['person_id'] ?? null, strtotime(EventStore::at($r)) ?: time(), $profiles, $alias);
                 $this->record((int) $r['id'], $r, $zone, $j);
                 $dec['RaVerdict'] = $j['verdict'];
                 $dec['RaZone']    = (string) $zone['name'];

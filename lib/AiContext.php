@@ -287,7 +287,7 @@ final class AiContext
                 'name'       => Text::latin((string) ($r['device_name'] ?? ''), strtoupper($key)),
                 'serial'     => (string) ($r['device_serial'] ?? ''),
                 'policies'   => [],
-                'last_event' => (string) ($r['received_at'] ?? ''),
+                'last_event' => EventStore::at($r),
                 'online'     => (strtotime((string) ($r['received_at'] ?? '')) ?: 0) > (time() - 900),
             ];
         }

@@ -1127,8 +1127,8 @@ try {
                 'confident'  => $pct >= 75,
                 'captures'   => count($rows),
                 'cameras'    => array_keys($cams),
-                'firstSeen'  => $oldest['received_at'] ?? null,
-                'lastSeen'   => $newest['received_at'] ?? null,
+                'firstSeen'  => $oldest ? EventStore::at($oldest) : null,
+                'lastSeen'   => $newest ? EventStore::at($newest) : null,
                 'eventUuid'  => $newest['uuid'] ?? null,
             ];
         }

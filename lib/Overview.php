@@ -397,7 +397,7 @@ final class Overview
                 'id' => $i['id'], 'mod' => $mod, 'type' => $type,
                 'who' => $emp['name'] ?? ($i['person'] !== '' ? $i['person'] : $i['title']),
                 'location' => $loc !== '' ? $loc : ($i['device'] ?: $i['camera']),
-                'time' => (string) ($e['received_at'] ?? date('Y-m-d H:i:s', intdiv($i['ts'], 1000))),
+                'time' => date('Y-m-d H:i:s', intdiv((int) $i['ts'], 1000)),
                 'status' => $i['status'], 'sev' => $i['sev'], 'image' => $i['image'],
                 'relayOnly' => $i['relayOnly'],
             ];

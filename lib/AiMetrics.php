@@ -341,9 +341,9 @@ final class AiMetrics
      */
     private function detections(string $from, string $to, array $f): array
     {
-        $st = $this->pdo->prepare('SELECT id, uuid, stream, device_name, received_at, policy_name, policy_desc, trigger_image_type,
+        $st = $this->pdo->prepare('SELECT id, uuid, stream, device_name, received_at, trigger_at, policy_name, policy_desc, trigger_image_type,
                                           event_type, decoded_json, person_id, person_name, similarity, feed_kind, trigger_img_url, raw_json
-                                     FROM events WHERE received_at >= :a AND received_at < :b ORDER BY id DESC LIMIT ' . self::MAX_ROWS);
+                                     FROM events WHERE trigger_at >= :a AND trigger_at < :b ORDER BY trigger_at DESC, id DESC LIMIT ' . self::MAX_ROWS);
         $st->execute(['a' => $from . ' 00:00:00', 'b' => date('Y-m-d', strtotime($to) + 86400) . ' 00:00:00']);
         $lv = $this->logVerdicts();
         $tv = $this->tableVerdicts();
@@ -372,8 +372,8 @@ final class AiMetrics
             }
             $out[] = [
                 'id' => (int) $r['id'], 'uuid' => (string) $r['uuid'], 'mod' => $mod, 'cam' => $cam,
-                'camName' => (string) ($r['device_name'] ?: $cam), 'time' => (string) $r['received_at'],
-                'period' => self::periodOf((string) $r['received_at']),
+                'camName' => (string) ($r['device_name'] ?: $cam), 'time' => EventStore::at($r),
+                'period' => self::periodOf(EventStore::at($r)),
                 'v' => $ver['v'] ?? null, 'src' => $ver['src'] ?? null,
                 'sim' => self::pct($r['similarity'] ?? null), 'pid' => (string) ($r['person_id'] ?? ''),
                 'stranger' => $stranger, 'image' => $this->store->fullUrl($r['trigger_img_url'] ?? null),
@@ -629,7 +629,7 @@ final class AiMetrics
     {
         $out = [];
         try {
-            $st = $this->pdo->prepare('SELECT stream, MAX(device_name) n FROM events WHERE received_at >= :a GROUP BY stream');
+            $st = $this->pdo->prepare('SELECT stream, MAX(device_name) n FROM events WHERE trigger_at >= :a GROUP BY stream');
             $st->execute(['a' => date('Y-m-d H:i:s', time() - 30 * 86400)]);
             foreach ($st as $r) {
                 if ((string) $r['stream'] !== '') {
