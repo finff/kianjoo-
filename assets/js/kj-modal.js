@@ -153,6 +153,15 @@
   function normEvent(e) {
     if (!e) return null;
     var img = e.images || {};
+    var o = normEvent0(e, img);
+    // Staff face detection: "NAME — seen at <location>", neutral (attendance, not an alert).
+    if (o.att && o.person) {
+      var loc = window.KJPages && window.KJPages.camLoc ? window.KJPages.camLoc(o.camera) : '';
+      o.title = o.person + ' — seen at ' + (loc || o.camera || 'camera');
+    }
+    return o;
+  }
+  function normEvent0(e, img) {
     return {
       id: e.id != null && e.uuid == null ? e.id : (e.uuid || e.id),
       mod: e.mod || e.feed_kind || '', sev: e.sev || e.severity || e.alert_level || '',
@@ -167,6 +176,7 @@
       similarity: e.similarity || '', ticket: e.ticket || e.ticket_no || null,
       ticketedTs: e.ticketedTs || null, ackedTs: e.ackedTs || null, resolvedTs: e.resolvedTs || null,
       escLevel: e.escLevel || 0, verdict: e.verdictLabel || e.verdict || '', policyDesc: e.policyDesc || e.policy_desc || '',
+      att: !!e.attendance,   // staff face detection (attendance) — neutral, no severity / status
       raw: e
     };
   }
@@ -471,12 +481,12 @@
   }
   function eventRow(e) {
     var m = MOD[e.mod] || ['Detection', 'radar', 'primary'];
-    var s = SEV[e.sev];
+    var s = e.att ? null : SEV[e.sev];
     return '<div class="kj-list-item" data-kj-modal="' + esc(spec('event', e.id)) + '"' + attrSeed(e.raw && e.raw.uuid == null && !appEvent(e.id) ? e.raw : null) + '>' +
       (e.image ? '<img class="kj-thumb" src="' + esc(e.image) + '" alt="" loading="lazy">' : '<span class="kj-thumb kj-stat-ico">' + ico(m[1]) + '</span>') +
       '<div class="kj-list-main"><div class="kj-list-title kj-truncate">' + esc(e.title) + '</div>' +
       '<div class="kj-list-sub kj-truncate">' + esc([m[0], (window.KJPages && window.KJPages.camLabel ? window.KJPages.camLabel(e.camera) : e.camera), e.zone || e.location, fmtTime(e.ts)].filter(Boolean).join(' · ')) + '</div></div>' +
-      (s ? chip(s[0], s[1]) : '') + '</div>';
+      (e.att ? chip('Staff face detection', 'success') : s ? chip(s[0], s[1]) : '') + '</div>';
   }
 
   /* ======================================================================
@@ -574,7 +584,7 @@
     },
     render: function (ctx, e) {
       var m = MOD[e.mod] || ['Detection', 'radar', 'primary'];
-      var s = SEV[e.sev], es = EST[e.status];
+      var s = e.att ? null : SEV[e.sev], es = e.att ? null : EST[e.status];
       var imgs = [[e.image, 'Trigger'], [e.imageBk, 'Scene'], [e.imageMatch, 'Enrolled match']].filter(function (x) { return x[0]; });
       var hero = media(imgs[0] && imgs[0][0], e.title, (s ? chip(s[0], s[1]) : ''));
       var gal = imgs.length > 1 ? '<div class="kj-gallery">' + imgs.map(function (x) {
@@ -583,7 +593,8 @@
       var camId = e.camera || e.raw.stream || '';
       var who = e.personId ? link('person', e.personId, e.person || ('#' + e.personId), { name: e.person }) : esc(e.person || '—');
       var details = kv([
-        ['Module', m[0]], ['Severity', s ? chip(s[0], s[1]) : '—', true], ['Status', es ? chip(es[0], es[1], true) : (e.verdict || e.status || '—'), !!es],
+        ['Module', m[0]], e.att ? ['Type', chip('Staff face detection', 'success') + ' · attendance, not an alert', true] : ['Severity', s ? chip(s[0], s[1]) : '—', true],
+        e.att ? null : ['Status', es ? chip(es[0], es[1], true) : (e.verdict || e.status || '—'), !!es],
         ['Camera', camId ? link('camera', camId, ((window.KJPages && window.KJPages.camLabel ? window.KJPages.camLabel(camId) : camId) !== camId ? (window.KJPages && window.KJPages.camLabel ? window.KJPages.camLabel(camId) : camId) + ' (' + camId + ')' : (e.device ? e.device + ' (' + camId + ')' : camId))) : '—', true],
         ['Zone / policy', e.zone], ['Location', [e.location, e.plant].filter(Boolean).join(' · ')],
         ['Person', who, true], ['Similarity', e.similarity],
@@ -598,7 +609,7 @@
         title: e.title, kicker: m[0] + ' event', icon: m[1], tone: s ? s[1] : m[2],
         body: hero + gal + section('Details', '<div class="kj-card">' + details + '</div>') + (e.policyDesc ? section('Policy', '<div class="kj-card-flat kj-text-2">' + esc(e.policyDesc) + '</div>') : '') + section('Activity', log),
         foot: (camId ? btn('cam', 'Camera', 'cctv') : '') + (e.personId ? btn('person', 'Person', 'user-round') : '') +
-          (e.inApp ? btn('full', e.ticket ? 'Open ticket workspace' : 'Open incident actions', 'external-link', 'kj-btn-primary') : ''),
+          (e.inApp && !e.att ? btn('full', e.ticket ? 'Open ticket workspace' : 'Open incident actions', 'external-link', 'kj-btn-primary') : ''),
         actions: {
           cam: function () { open('camera', camId); },
           person: function () { open('person', e.personId, { name: e.person }); },

@@ -442,6 +442,20 @@
     return '<span class="kj-chip is-' + s[1] + (sev === 'critical' ? ' kjd-sev-crit' : '') + '">' + esc(s[0]) + '</span>';
   }
   function statusChip(status) { var s = EST[status]; return s ? '<span class="kj-chip kj-chip-dot is-' + s[1] + '">' + esc(s[0]) + '</span>' : ''; }
+  /* Known-employee face match = attendance sighting, not an alert (DashboardMapper::isAttendanceFace):
+   * a neutral chip replaces severity + status. */
+  function attChip() { return '<span class="kj-chip is-success" title="Known employee — logged for attendance, not an alert">' + ico('user-check') + 'Staff face detection</span>'; }
+  function sevOrAtt(ev) { return ev.att ? attChip() : sevChip(ev.sev); }
+  function stOrAtt(ev) { return ev.att ? '' : statusChip(ev.status); }
+  /* /api/events rows carry no `attendance` flag — same rule client-side (blacklist from the feed's profiles). */
+  function isAttRow(r, mod) {
+    var pid = String(r.person_id || '').trim();
+    if (mod !== 'face' || !pid || pid === '-99' || /stranger/i.test(String(r.event_type || '') + String(r.policy_name || ''))) return false;
+    if ((r.attributes || []).some(function (a) { return String(a.key) === '0' && String(a.value) === '-99'; })) return false;
+    if (((r.raw || {}).triggerTargets || []).some(function (t) { return String(t.targetValue) === '-99'; })) return false;
+    var pr = (st().profiles || {})[pid];
+    return !(pr && pr.blacklist);
+  }
   function camName(cam) {
     var k = up(cam); if (!k) return '';
     var loc = window.KJPages && window.KJPages.camLoc ? window.KJPages.camLoc(cam) : '';
@@ -464,7 +478,7 @@
       status: e.status || '', image: e.image || img.trigger || null, imageBk: e.imageBk || img.background || null,
       imageMatch: e.imageMatch || img.match || null, box: e.box || pxBox(e.detect),
       person: e.person || e.name || e.person_name || e.who || '', personId: String(e.personId || e.person_id || ''),
-      ticket: e.ticket || e.ticket_no || e.groupTicket || null, conf: e.conf || '', finding: '', raw: e,
+      ticket: e.ticket || e.ticket_no || e.groupTicket || null, conf: e.conf || '', finding: '', raw: e, att: !!e.attendance,
       // Incident episode (feed.php / lib/IncidentGroups.php): repeats of the same violation share groupId.
       // (/api/events rows of other days carry the raw columns group_id / group_count / group_last_at.)
       groupId: String(e.groupId || e.group_id || ''),
@@ -475,6 +489,8 @@
     };
     if (e.groupMember && e.groupStatus) o.status = e.groupStatus;
     if (extra) Object.keys(extra).forEach(function (k) { if (extra[k] != null && extra[k] !== '') o[k] = extra[k]; });
+    // Staff face detection: "NAME — seen at <location>", no severity (attendance, not an alert).
+    if (o.att) { o.sev = ''; if (o.person) o.title = o.person + ' — seen at ' + (camName(o.camera) || o.camera || 'camera'); }
     return o;
   }
   /* One entry per incident episode (list is newest first): the episode keeps the slot of its
@@ -504,8 +520,11 @@
       : /clean/.test(t) ? 'cleaning'
       : /ppe|helmet|vest|hard.?hat|mask|glove/.test(t) ? 'ppe' : 'face';
     var al = String(r.alert_level || '').toLowerCase();
-    var sev = r.severity_override || (/crit|4/.test(al) ? 'critical' : /high|3/.test(al) ? 'high' : /med|2/.test(al) ? 'medium' : (mod === 'fire' ? 'high' : 'low'));
-    return norm(r, { mod: mod, sev: sev, title: r.policy_name || r.event_type || MOD[mod][0] + ' detection', status: r.status || 'open' });
+    // Face recognition is Low whatever alertLevel the policy carries (DashboardMapper::sevOf) — the
+    // Vision AI "Face Recognition" policy sends alertLevel 3, which used to read as High/Critical here.
+    var sev = r.severity_override || (mod === 'face' ? 'low' : /crit|4/.test(al) ? 'critical' : /high|3/.test(al) ? 'high' : /med|2/.test(al) ? 'medium' : (mod === 'fire' ? 'high' : 'low'));
+    var att = !r.severity_override && isAttRow(r, mod);
+    return norm(r, { mod: mod, sev: sev, att: att, title: (mod === 'face' && r.person_name ? 'Face match — ' + r.person_name : '') || r.policy_name || r.event_type || MOD[mod][0] + ' detection', status: r.status || 'open' });
   }
   function appEvent(id) {
     var s = String(id);
@@ -655,10 +674,10 @@
     var cam = ev.camera ? '<button type="button" class="kjd-cam" title="Open camera ' + esc(ev.camera) + '" data-kj-modal="' + esc(spec('camera', ev.camera)) + '">' + ico('cctv') + esc(camName(ev.camera) || ev.camera) + '</button>' : '';
     var who = ev.personId ? '<button type="button" class="kj-link" data-kj-modal="' + esc(spec('person', ev.personId)) + '"' + seedAttr({ name: ev.person }) + '>' + esc(ev.person || ('#' + ev.personId)) + '</button>'
       : '<span>' + esc(ev.person || 'Unidentified') + '</span>';
-    return '<article class="kjd-ev' + (ev.sev ? ' is-sev-' + esc(ev.sev) : '') + '" data-kj-modal="' + esc(spec('event', ev.id)) + '"' + seedAttr(evSeed(ev)) + ' aria-label="' + esc(m[0] + ': ' + ev.title) + '">' +
+    return '<article class="kjd-ev' + (ev.sev && !ev.att ? ' is-sev-' + esc(ev.sev) : '') + '" data-kj-modal="' + esc(spec('event', ev.id)) + '"' + seedAttr(evSeed(ev)) + ' aria-label="' + esc(m[0] + ': ' + ev.title) + '">' +
       '<div class="kjd-ev-media">' + (ev.image ? '<img src="' + esc(ev.image) + '" alt="" loading="lazy" decoding="async">' : '<span class="kjd-ev-noimg">' + ico('image-off') + '</span>') +
         '<span class="kjd-ev-type">' + ico(m[1]) + esc(m[0]) + '</span>' +
-        (ev.sev ? '<span class="kjd-ev-sev">' + sevChip(ev.sev) + '</span>' : '') +
+        (ev.sev || ev.att ? '<span class="kjd-ev-sev">' + sevOrAtt(ev) + '</span>' : '') +
         (isWebp(ev.image) ? '<span class="kjd-ev-webp">.webp</span>' : '') +
         (ev.n > 1 ? '<span class="kjd-ev-n" title="' + esc(fmtN(ev.n) + ' detections merged into one incident · ' + dur((ev.last || ev.ts) - (ev.first || ev.ts))) + '">' + ico('layers') + '×' + esc(fmtN(ev.n)) + '</span>' : '') +
         '<span class="kjd-ev-time">' + esc(ev.n > 1 ? hm(ev.first || ev.ts) + '–' + hm(ev.last || ev.ts) : hm(ev.ts)) + '</span></div>' +
@@ -666,7 +685,7 @@
         ppeItemsHtml(ev) +
         '<div class="kjd-ev-meta">' + ico('user-round') + who + '</div>' +
         '<div class="kjd-ev-meta">' + cam + (ev.zone ? '<span>· ' + esc(ev.zone) + '</span>' : '') + '</div>' +
-        '<div class="kjd-ev-foot">' + statusChip(ev.status) + '<span class="kjd-spacer"></span>' + ticketBadge(ev) + '</div></div></article>';
+        '<div class="kjd-ev-foot">' + stOrAtt(ev) + '<span class="kjd-spacer"></span>' + ticketBadge(ev) + '</div></div></article>';
   }
   function evTable(list) {
     return '<div class="kj-table-wrap"><table class="kj-table"><thead><tr><th>Proof</th><th>Type</th><th>Person</th><th>Camera</th><th>Zone</th><th>Time</th><th>Severity</th><th>Status</th><th>Ticket</th></tr></thead><tbody>' +
@@ -678,7 +697,7 @@
           '<td>' + (ev.personId ? '<button type="button" class="kj-link" data-kj-modal="' + esc(spec('person', ev.personId)) + '"' + seedAttr({ name: ev.person }) + '>' + esc(ev.person || ('#' + ev.personId)) + '</button>' : esc(ev.person || 'Unidentified')) + '</td>' +
           '<td>' + (ev.camera ? '<button type="button" class="kjd-cam" title="' + esc(ev.camera) + '" data-kj-modal="' + esc(spec('camera', ev.camera)) + '">' + ico('cctv') + esc(camName(ev.camera) || ev.camera) + '</button>' : '—') + '</td>' +
           '<td>' + esc(ev.zone || '—') + '</td><td class="kj-mono">' + esc(hms(ev.ts)) + (ev.n > 1 ? ' <span class="kjd-tbl-n" title="Detections merged into this incident">' + esc(spanTxt(ev)) + '</span>' : '') + '</td>' +
-          '<td>' + sevChip(ev.sev) + '</td><td>' + statusChip(ev.status) + '</td><td>' + (ticketBadge(ev) || '—') + '</td></tr>';
+          '<td>' + sevOrAtt(ev) + '</td><td>' + (stOrAtt(ev) || (ev.att ? '—' : '')) + '</td><td>' + (ticketBadge(ev) || '—') + '</td></tr>';
       }).join('') + '</tbody></table></div>';
   }
   /* KPI tile: o = {icon, val, lbl, tone, act, arg, modal, on} */
@@ -954,8 +973,8 @@
 
     // KPI tiles (each one filters the wall)
     // Action counts are per incident episode; the first tile still counts raw detections.
-    var open = dayEp.filter(function (e) { return e.status === 'open'; }).length;
-    var hi = dayEp.filter(function (e) { return e.sev === 'critical' || e.sev === 'high'; }).length;
+    var open = dayEp.filter(function (e) { return e.status === 'open' && !e.att; }).length;
+    var hi = dayEp.filter(function (e) { return !e.att && (e.sev === 'critical' || e.sev === 'high'); }).length;
     var tk = dayEp.filter(function (e) { return e.ticket || ticketFor(e); }).length;
     var proof = day.filter(function (e) { return e.image; }).length;
     var kpis = '<div class="kjd-kpis">' +
@@ -1004,7 +1023,8 @@
       (list.length > shown.length ? '<div class="kjd-more"><button type="button" class="kj-btn kj-btn-secondary" data-kjd-act="more">' + ico('chevron-down') + '<span>Show ' + Math.min(PAGE, list.length - shown.length) + ' more of ' + fmtN(list.length - shown.length) + '</span></button></div>' : '');
     var galTitle = (f.mod ? MOD[f.mod][0] + ' · ' : '') + (Lead.view === 'table' ? 'Event list' : 'Proof gallery');
     var note = !isToday && Lead.ext.err ? '<div class="kjd-note">Could not load that day from the event log.</div>' : (!isToday ? '<div class="kjd-note">Historical day from the event log — type is inferred from the detection policy.</div>' : '');
-    return types + kpis + timeline + card(galTitle, fmtN(list.length) + ' incident' + (list.length === 1 ? '' : 's') + ' · repeats merged · newest first', wall + note, seg);
+    var unit = f.mod === 'face' ? ' face detection' : ' incident';
+    return types + kpis + timeline + card(galTitle, fmtN(list.length) + unit + (list.length === 1 ? '' : 's') + ' · repeats merged · newest first', wall + note, seg);
   }
 
   /* ── per-type leads ──────────────────────────────────────────────────── */
@@ -1315,15 +1335,15 @@
 
         var who = e.personId ? h.link('person', e.personId, e.person || ('#' + e.personId), { name: e.person }) : esc(e.person || 'Unidentified');
         var kind = '<div class="kjd-m-kind"><span class="kj-chip is-' + m[2] + '">' + ico(m[1]) + esc(m[0] + (e.verdict ? ' · ' + e.verdict : (e.mod && e.mod !== 'face' ? ' violation' : ''))) + '</span>' +
-          (s ? sevChip(e.sev) : '') + (es ? statusChip(e.status) : '') + (tk ? '<span class="kj-chip is-purple">' + ico('bot') + 'AI pipeline ticket</span>' : '') + '</div>';
+          (e.att ? attChip() : (s ? sevChip(e.sev) : '') + (es ? statusChip(e.status) : '')) + (tk ? '<span class="kj-chip is-purple">' + ico('bot') + 'AI pipeline ticket</span>' : '') + '</div>';
         var grid = '<div class="kjd-m-grid">' +
           row('user-round', 'Person', who, true) +
           row('cctv', 'Camera', camId ? h.link('camera', camId, camId + (camName(camId) ? ' · ' + camName(camId) : '')) : '—', !!camId) +
           row('map-pin', 'Zone', [e.zone, e.raw && e.raw.plant].filter(Boolean).join(' · ')) +
           row('clock', 'First detected', first ? when(first) : '—') +
           row('history', 'Last detected', last ? when(last) : '—') +
-          row('triangle-alert', 'Severity', s ? sevChip(e.sev) : '—', !!s) +
-          row('list-checks', 'Status', es ? statusChip(e.status) + (e.raw && e.raw.assignee && e.raw.assignee !== 'Unassigned' ? ' <span class="kj-muted">· ' + esc(e.raw.assignee) + '</span>' : '') : (e.verdict || '—'), !!es) +
+          row('triangle-alert', e.att ? 'Type' : 'Severity', e.att ? attChip() + ' <span class="kj-muted">· attendance, not an alert</span>' : (s ? sevChip(e.sev) : '—'), !!s || e.att) +
+          (e.att ? '' : row('list-checks', 'Status', es ? statusChip(e.status) + (e.raw && e.raw.assignee && e.raw.assignee !== 'Unassigned' ? ' <span class="kj-muted">· ' + esc(e.raw.assignee) + '</span>' : '') : (e.verdict || '—'), !!es)) +
           row('ticket', 'Linked ticket', tkNo ? h.link('ticket', tkNo, tkNo) : '—', !!tkNo) +
           row('fingerprint', 'Event ID', String(e.uuid || e.id)) +
           (e.finding ? row('search', 'Finding', e.finding) : '') +
@@ -1352,16 +1372,16 @@
           return '<li>' + esc(txt) + '<div class="kj-timeline-time">' + esc([l.actor, when(toMs(l.at || l.created_at || l.ts))].filter(Boolean).join(' · ')) + '</div></li>';
         }).join('') + '</ol>' : h.empty('history', 'No activity yet', 'Acknowledgements, comments and escalations appear here.');
 
-        var canTri = e.inApp && can('triage');
+        var canTri = e.inApp && can('triage') && !e.att;   // staff face detection: nothing to triage
         var foot = '';
         if (canTri && e.status === 'open') foot += h.btn('ack', 'Acknowledge', 'check');
         if (canTri && e.status !== 'resolved' && e.status !== 'closed') foot += h.btn('resolve', 'Resolve', 'check-check');
         if (canTri && e.status !== 'resolved' && (!e.raw.assignee || e.raw.assignee === 'Unassigned')) foot += h.btn('assign', 'Assign to me', 'user-check');
         if (camId) foot += h.btn('cam', 'Camera', 'cctv');
         if (e.uuid && !e.raw.relayOnly) foot += '<button type="button" class="kj-btn kj-btn-ghost kj-btn-sm" data-kj-playback="' + esc(e.uuid) + '">' + ico('film') + 'Playback</button>';   // agent B: assets/js/kj-playback.js
-        if (e.inApp) foot += h.btn('full', 'Incident workspace', 'external-link');
+        if (e.inApp && !e.att) foot += h.btn('full', 'Incident workspace', 'external-link');
         if (tkNo) foot += h.btn('ticket', 'Open ticket', 'ticket', 'kj-btn-primary');
-        else if (e.inApp && can('tickets') && appRef() && typeof appRef().makeTicket === 'function') foot += h.btn('raise', 'Raise ticket', 'ticket', 'kj-btn-primary');
+        else if (e.inApp && !e.att && can('tickets') && appRef() && typeof appRef().makeTicket === 'function') foot += h.btn('raise', 'Raise ticket', 'ticket', 'kj-btn-primary');
         foot += '<button type="button" class="kj-btn kj-btn-secondary" data-kj-close>Close</button>';
 
         var triage = function (fnName, msg) {
@@ -1371,7 +1391,7 @@
           };
         };
         return {
-          title: e.title, kicker: m[0] + ' · detection details', icon: m[1], tone: s ? s[1] : m[2],
+          title: e.title, kicker: e.att ? 'Staff face detection · attendance' : m[0] + ' · detection details', icon: e.att ? 'user-check' : m[1], tone: e.att ? 'success' : (s ? s[1] : m[2]),
           body: kind + proof + thumbs + grid + h.section('Timeline · first → last', span) + ai + (e.raw && e.raw.policyDesc ? h.section('Policy', '<div class="kj-card-flat kj-text-2">' + esc(e.raw.policyDesc) + '</div>') : '') + h.section('Activity', log),
           foot: foot,
           mount: function (c) { mountProofBox(c, e); },

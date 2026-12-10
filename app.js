@@ -1594,7 +1594,7 @@ class Component extends DCLogic {
       :(e.status==='ack'?{p:55,col:'var(--gold)',label:'In progress'}:{p:15,col:'var(--crit)',label:'Open'});
     // One register row per incident episode: repeats of the same violation (feed.php
     // groupMember) collapse onto the episode's first detection, shown as "× N detections".
-    const allInc=st.events.filter(e=>!e.groupMember).map(e=>{
+    const allInc=st.events.filter(e=>!e.groupMember&&!e.attendance).map(e=>{
       const m=this.MODS[e.mod]; const sm=statusMeta[e.status];
       const sla=slaOf(e); const pr=progOf(e);
       const elapsedMs=(e.status==='resolved'&&e.resolvedTs)?(e.resolvedTs-e.ts):(st.now-e.ts);
@@ -1972,7 +1972,7 @@ class Component extends DCLogic {
               ['Email alerts', mailOn?('Immediate → '+mailTo):'Off']],
         ppe: [['Detection source','SenseTime body attributes'],
               ['Email alerts', mailOn?('On → '+mailTo):'Off']],
-        face:[['Stranger rule','Person Group −99 → HIGH'],
+        face:[['Stranger rule','Person Group −99 → alert (Low) · known employee → attendance only'],
               ['Email alerts', mailOn?('On → '+mailTo):'Off']],
       };
       const rep=st.report;
@@ -1993,7 +1993,7 @@ class Component extends DCLogic {
       ['fire','FIRE','var(--high)','Fire & smoke → email', 'Any smoke/flame push from VisionAI', 'critical','var(--crit)'],
       ['ppe','PPE','var(--gold)','PPE violation → email', 'Missing vest / helmet body attribute', 'medium','var(--med)'],
       ['intr','INTR','var(--crit)','Intrusion detection', 'Person in monitored zone · armed window applies', 'high','var(--high)'],
-      ['face','FACE','var(--low)','Face & body / stranger', 'Stranger (Person Group −99) escalates HIGH', 'high','var(--high)'],
+      ['face','FACE','var(--low)','Face & body / stranger', 'Stranger / blacklist only — known employees are logged for attendance, never alerted', 'low','var(--low)'],
       ['forklift','FORK','var(--brand)','Forklift zone violation', 'Vehicle / forklift in a prohibited or time-restricted zone', 'high','var(--high)'],
     ];
     const arRules = ac? arModDefs.map(([mod,tag,tagBg,name,cond,sevL,sevC])=>{

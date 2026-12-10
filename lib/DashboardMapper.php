@@ -24,8 +24,13 @@ final class DashboardMapper
     public static function incident(array $e): array
     {
         $mod = self::modOf($e);
+        if ($mod === 'face' && self::isBlacklisted((string) ($e['person_id'] ?? ''))) {
+            $e['blacklist'] = true;   // title + severity below
+        }
         $sev = self::sevOf($e, $mod);
         $custom = self::isCustom($e);
+        // Known employee face match = attendance sighting, never an alert (see isAttendanceFace).
+        $attendance = !$custom && self::isAttendanceFace($e, $mod);
         if ($custom) {
             // Custom detection (lib/CustomDetect.php): the case severity is authoritative —
             // no module escalation / zone de-escalation triggered by the case name.
@@ -44,7 +49,10 @@ final class DashboardMapper
             'camera'   => strtoupper((string) ($e['stream'] ?: ($e['device_serial'] ?? 'CAM'))),
             // SenseStudio may return Chinese names — the dashboard is English-only.
             'zone'     => Text::latin($e['policy_name'] ?: ($e['device_name'] ?: ''), 'Zone'),
-            'title'    => $custom ? self::customTitle($e) : self::titleOf($e, $mod),
+            'title'    => $custom ? self::customTitle($e)
+                : ($attendance && trim((string) ($e['person_name'] ?? '')) !== ''
+                    ? Text::latin((string) $e['person_name'], '') . ' — staff face detection'
+                    : self::titleOf($e, $mod)),
             'ts'       => self::tsOf($e),
             'status'   => $status,
             'assignee' => $e['assignee'] ?: 'Unassigned',
@@ -90,6 +98,8 @@ final class DashboardMapper
             'groupId'     => !empty($e['group_id']) ? (int) $e['group_id'] : null,
             'groupCount'  => !empty($e['group_count']) ? (int) $e['group_count'] : null,
             'groupLastTs' => $tsOf($e['group_last_at'] ?? null),
+            // Known-employee face match: an attendance sighting, not an incident (UI shows a neutral chip).
+            'attendance'  => $attendance,
         ];
     }
 
@@ -207,6 +217,42 @@ final class DashboardMapper
         return stripos(($e['event_type'] ?? '') . ($e['policy_name'] ?? ''), 'stranger') !== false;
     }
 
+    /** Person ids (incl. SenseStudio / Vision AI uid aliases) whose profile is marked Blacklist. */
+    private static ?array $blacklist = null;
+
+    /** Loaded by EventStore::personProfiles() / EventStore::primeBlacklist(). */
+    public static function setBlacklist(array $ids): void
+    {
+        self::$blacklist = array_fill_keys(array_map('strval', array_filter($ids, static fn ($v) => (string) $v !== '')), true);
+    }
+
+    public static function blacklistLoaded(): bool
+    {
+        return self::$blacklist !== null;
+    }
+
+    public static function isBlacklisted(string $personId): bool
+    {
+        $personId = trim($personId);
+        return $personId !== '' && isset((self::$blacklist ?? [])[$personId]);
+    }
+
+    /**
+     * Site rule: a face match of a KNOWN employee is attendance, never an alert —
+     * no open incident, KPI, escalation, e-mail / Telegram or review item.
+     * Known = recognised against the face library (person id present), not a
+     * stranger (Person Group -99) and not marked Blacklist on the profile.
+     * Only module 'face' — a face event re-tagged as PPE (PpeMissing) stays a PPE alert.
+     */
+    public static function isAttendanceFace(array $e, ?string $mod = null): bool
+    {
+        $pid = trim((string) ($e['person_id'] ?? ''));
+        if ($pid === '' || $pid === '-99' || ($mod ?? self::modOf($e)) !== 'face') {
+            return false;
+        }
+        return !self::isStranger($e) && empty($e['blacklist']) && !self::isBlacklisted($pid);
+    }
+
     /**
      * Is a module "armed" right now for a window spec like "22:00-06:00"?
      * "always"/'' → true, "off" → false. Overnight spans wrap midnight.
@@ -289,7 +335,8 @@ final class DashboardMapper
         // re-tagged to another module (e.g. PpeMissing → ppe) keep their own rules;
         // an operator's severity_override still wins in incident().
         if ($mod === 'face') {
-            return 'low';
+            // …except a person marked Blacklist on their profile (critical e-mail too).
+            return !empty($e['blacklist']) ? 'critical' : 'low';
         }
         return $sev;
     }
