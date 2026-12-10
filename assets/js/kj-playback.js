@@ -85,15 +85,15 @@
         (retryIn ? '<span class="kjp-retry-note" data-kjp-countdown>Trying again in ' + esc(retryIn) + ' s…</span>' : '') + '</div></div></div>';
   }
   function cameraLine(d) {
-    var c = d.camera || {}, cam = String(c.stream || '').toUpperCase();
-    return [cam + (c.name || d.device ? ' · ' + (c.name || d.device) : ''), d.start ? day(d.start) + ' ' + hms(d.start) + ' → ' + hms(d.end) + ' (site time)' : '']
+    var c = d.camera || {}, cam = String(c.stream || '').toUpperCase(), loc = window.KJPages && window.KJPages.camLoc ? window.KJPages.camLoc(cam) : '';
+    return [(loc ? loc + ' · ' : '') + cam + (c.name || d.device ? ' · ' + (c.name || d.device) : ''), d.start ? day(d.start) + ' ' + hms(d.start) + ' → ' + hms(d.end) + ' (site time)' : '']
       .filter(Boolean).join(' · ');
   }
   function playerHtml(d) {
     var poster = posterOf(d);
     return '<div class="kjp-stage" data-kjp-state="connecting">' +
         '<video class="kjp-video" muted playsinline' + (poster ? ' poster="' + esc(poster) + '"' : '') + '></video>' +
-        '<span class="kjp-badge">' + ico('film') + 'Recording · ' + esc(String((d.camera || {}).stream || '').toUpperCase()) + '</span>' +
+        '<span class="kjp-badge">' + ico('film') + 'Recording · ' + esc((window.KJPages && window.KJPages.camLabel ? window.KJPages.camLabel(String((d.camera || {}).stream || '').toUpperCase()) : String((d.camera || {}).stream || '').toUpperCase())) + '</span>' +
         '<div class="kjp-overlay" data-kjp-overlay><span class="kjp-spin" aria-hidden="true"></span><span data-kjp-status>Connecting to the recorder…</span></div>' +
         '<div class="kjp-msg is-hidden" data-kjp-err role="alert">' + ico('video-off') + '<div><b>Recording not available</b><span data-kjp-reason></span>' +
           '<button type="button" class="kj-btn kj-btn-secondary kj-btn-sm" data-kjp-act="retry">' + ico('refresh-cw') + 'Retry</button></div></div>' +

@@ -1207,7 +1207,7 @@
     var er = S.escRes; if (!er) return '';
     var rows = (er.escalated || []).slice(0, 20).map(function (x) {
       return '<div class="kj-list-item"' + (x.id || x.event_id ? ' data-kj-modal="event:' + esc(encodeURIComponent(x.id || x.event_id)) + '"' : '') + '><span class="kj-list-main"><span class="kj-list-title">L' + esc(x.level) + ' · ' + esc(x.title || '') + '</span><span class="kj-list-sub">' +
-        esc([x.camera, x.level_name, 'unattended ' + x.unattended_min + ' min'].filter(Boolean).join(' · ')) + '</span></span></div>';
+        esc([x.camera ? (window.KJPages && window.KJPages.camLabel ? window.KJPages.camLabel(x.camera) : x.camera) : '', x.level_name, 'unattended ' + x.unattended_min + ' min'].filter(Boolean).join(' · ')) + '</span></span></div>';
     }).join('');
     return '<div class="kjs-card"><div class="kjs-btns">' + chip(er.dry_run ? 'Preview' : 'Run', 'info') + '<span class="kjs-muted">' + esc((er.ran_at || '') + ' · ' + (er.checked || 0) + ' open alerts checked · ' + (er.escalated || []).length + ' due · ' + (er.pending || []).length + ' upcoming') + '</span></div>' +
       (rows ? '<div class="kj-list">' + rows + '</div>' : '<div class="kjs-muted">Nothing to escalate right now.</div>') + '</div>';

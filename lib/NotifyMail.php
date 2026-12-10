@@ -40,7 +40,7 @@ final class NotifyMail
     private static function camLabel(string $cam): string
     {
         $k   = strtolower((string) preg_replace('/[^a-z0-9]+/i', '', $cam));
-        $loc = (string) ((self::$cfg['poc']['cam_locations'] ?? [])[$k] ?? '');
+        $loc = (string) ((self::config()['poc']['cam_locations'] ?? [])[$k] ?? '');
         return $loc !== '' && strcasecmp($loc, $cam) !== 0 ? $loc . ' (' . $cam . ')' : $cam;
     }
 

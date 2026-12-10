@@ -219,6 +219,7 @@ final class Escalation
     private static function notify(array $config, array $inc, array $rec, int $lv, array $level, int $mins): array
     {
         $loc   = (string) ($config['poc']['cam_locations'][strtolower((string) ($rec['stream'] ?? ''))] ?? '');
+        $camL  = $loc !== '' && strcasecmp($loc, (string) $inc['camera']) !== 0 ? $loc . ' (' . $inc['camera'] . ')' : (string) $inc['camera'];   // "Lobby Exit (CAM07)"
         $label = 'L' . $lv . ' ESCALATION · ' . strtoupper($level['name']);
         $lead  = 'Unattended for ' . $mins . ' minutes — no one has acknowledged this alert. It has been escalated to '
             . $level['name'] . ' (level ' . $lv . ' of ' . NotifySettings::LEVELS . ').';
@@ -232,15 +233,15 @@ final class Escalation
                 $sevCol = EmailTemplate::sevColor($inc['sev']);
                 $banCol = $lv >= 3 ? EmailTemplate::COLORS['critical'] : ($lv === 2 ? EmailTemplate::COLORS['high'] : EmailTemplate::COLORS['brand']);
                 $content = EmailTemplate::heading($inc['title'], $banCol)
-                    . EmailTemplate::sub(Alerting::modLabel($inc['mod']) . ' alert on camera ' . $inc['camera'] . ' is still OPEN.')
+                    . EmailTemplate::sub(Alerting::modLabel($inc['mod']) . ' alert at ' . $camL . ' is still OPEN.')
                     . '<div style="margin:0 0 16px;">' . EmailTemplate::chip('L' . $lv . ' · ' . strtoupper($level['name']), $banCol) . ' '
                     . EmailTemplate::chip(strtoupper($inc['sev']), $sevCol) . '</div>'
                     . EmailTemplate::p(htmlspecialchars($lead, ENT_QUOTES, 'UTF-8'))
-                    . EmailTemplate::image($inc['image'] ?? null, 'Detection frame · ' . $inc['camera'])
+                    . EmailTemplate::image($inc['image'] ?? null, 'Detection frame · ' . $camL)
                     . EmailTemplate::rows([
                         ['Escalation level', 'L' . $lv . ' — ' . $level['name'], $banCol],
                         ['Unattended', $mins . ' min'],
-                        ['Camera', $inc['camera'] . ($inc['device'] ? ' · ' . $inc['device'] : '')],
+                        ['Camera', $camL . ($inc['device'] ? ' · ' . $inc['device'] : '')],
                         ['Location', $loc ?: '—'],
                         ['Zone / Policy', $inc['zone'] ?: '—'],
                         ['Severity', strtoupper($inc['sev']), $sevCol],
@@ -252,7 +253,7 @@ final class Escalation
                     'Sent automatically by the Kian Joo VisionAI escalation workflow. Acknowledge the alert to stop further escalation.');
                 $mc = $config['mail'];
                 $mc['to'] = $level['emails'];
-                $ok = (new Mailer($mc))->send('[Kian Joo VisionAI] ' . $label . ' — ' . $inc['title'] . ' @ ' . $inc['camera'], $html, $level['emails']);
+                $ok = (new Mailer($mc))->send('[Kian Joo VisionAI] ' . $label . ' — ' . $inc['title'] . ' @ ' . $camL, $html, $level['emails']);
                 $email = $ok ? 'sent' : 'failed';
                 Alerting::logSend('email', $ok, 'escalation', $inc['id'], 'L' . $lv . ' ' . implode(',', $level['emails']), false, self::dir($config));
             } catch (Throwable $e) {
@@ -266,7 +267,7 @@ final class Escalation
         if (Telegram::ready($tgCfg, $level['chats'])) {
             $text = Alerting::eventText([
                 'banner' => '⏫ ' . $label, 'title' => $inc['title'], 'lead' => $lead, 'sev' => $inc['sev'], 'mod' => $inc['mod'],
-                'camera' => $inc['camera'], 'location' => $loc, 'zone' => $inc['zone'], 'ticket' => (string) ($inc['ticket'] ?? ''),
+                'camera' => $camL, 'location' => $loc, 'zone' => $inc['zone'], 'ticket' => (string) ($inc['ticket'] ?? ''),
                 'time' => $inc['received'] ?? '', 'url' => $host,
             ]);
             $r  = Telegram::send($tgCfg, $text, $inc['image'] ?? null, $level['chats']);

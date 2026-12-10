@@ -47,6 +47,17 @@ final class DailyReport
 {
     public const KINDS = ['attendance', 'alerts', 'tickets', 'health'];
 
+    /** @var array<string,string> Settings camera points (cam07 => "Lobby Exit"), set by the collectors for the renderers. */
+    private static array $camLocs = [];
+
+    /** "Lobby Exit (CAM07)" — a camera's location name with its id; the bare id when unmapped. */
+    private static function camL(string $cam): string
+    {
+        $k   = strtolower((string) preg_replace('/[^a-z0-9]+/i', '', $cam));
+        $loc = (string) (self::$camLocs[$k] ?? '');
+        return $loc !== '' && strcasecmp($loc, $cam) !== 0 ? $loc . ' (' . $cam . ')' : $cam;
+    }
+
     private const STATE        = 'daily_report_last.json';
     private const POC_STATE    = 'daily_report_poc_last.json';
     private const POC_DEFAULT  = ['azri@weststar-engineering.com'];
@@ -838,6 +849,7 @@ final class DailyReport
      */
     private static function collectAlerts(array $config, PDO $pdo, string $date): array
     {
+        self::$camLocs = (array) ($config['poc']['cam_locations'] ?? []);
         require_once __DIR__ . '/DashboardMapper.php';
         require_once __DIR__ . '/EventStore.php';
         require_once __DIR__ . '/Text.php';
@@ -1039,6 +1051,7 @@ final class DailyReport
     /** Server health as of build time. Every check is isolated: one failure never breaks the report. */
     private static function collectHealth(array $config, PDO $pdo, string $date, array $alerts = []): array
     {
+        self::$camLocs = (array) ($config['poc']['cam_locations'] ?? []);
         $root   = dirname(__DIR__);
         $checks = [];
         $cams   = [];
@@ -1912,7 +1925,7 @@ final class DailyReport
 
         $camRows = [];
         foreach (array_slice((array) ($d['byCam'] ?? []), 0, 40, true) as $c => $n) {
-            $camRows[] = [(string) $c, (string) $n, round(100 * $n / $total) . '%'];
+            $camRows[] = [self::camL((string) $c), (string) $n, round(100 * $n / $total) . '%'];
         }
         $body .= '<h2>By camera</h2>' . ($camRows ? self::table(['Camera', 'Detections', 'Share'], $camRows, count((array) ($d['byCam'] ?? [])), [1, 2]) : '<p class="muted">No detections.</p>');
 
@@ -1937,7 +1950,7 @@ final class DailyReport
         $body .= $inc ? self::table(['Time', 'Detections', 'Camera', 'Module', 'Severity', 'Title', 'Person', 'Status'],
             array_map(static fn ($r) => [
                 date('H:i', (int) $r['ts']) . (isset($r['last']) && (int) $r['last'] - (int) $r['ts'] >= 60 ? '–' . date('H:i', (int) $r['last']) : ''),
-                (string) ($r['n'] ?? 1), $r['camera'], self::MOD_LABELS[$r['mod']] ?? ucfirst((string) $r['mod']),
+                (string) ($r['n'] ?? 1), self::camL((string) $r['camera']), self::MOD_LABELS[$r['mod']] ?? ucfirst((string) $r['mod']),
                 ['html' => '<b style="color:' . (self::SEV_COLORS[$r['sev']] ?? '#525A78') . '">' . self::h(ucfirst((string) $r['sev'])) . '</b>'],
                 $r['title'], $r['person'], ucfirst((string) $r['status']) . ($r['ticket'] !== '' ? ' · ' . $r['ticket'] : ''),
             ], $inc), (int) ($d['incidentsTotal'] ?? count($inc)), [], 'small')
@@ -2037,7 +2050,7 @@ final class DailyReport
         $cams = (array) ($d['cameras'] ?? []);
         if ($cams) {
             $body .= '<h2>Cameras — detections on the report day</h2>' . self::table(['Camera', 'Serial', 'Status', 'Detections'], array_map(static fn ($c) => [
-                (string) $c['name'], (string) $c['serial'],
+                self::camL((string) $c['name']), (string) $c['serial'],
                 $c['online'] === null ? 'Unknown' : ['html' => '<b style="color:' . ($c['online'] ? '#199468' : '#E23434') . '">' . ($c['online'] ? 'Online' : 'Offline') . '</b>'],
                 (int) $c['detections'] === 0 ? ['html' => '<b style="color:#D89A16">0</b>'] : (string) $c['detections'],
             ], $cams), null, [3]);
@@ -2144,7 +2157,7 @@ final class DailyReport
                     }
                     $cams = [];
                     foreach ((array) $x['byCam'] as $c => $n) {
-                        $cams[] = [(string) $c, (string) $n, round(100 * $n / $total) . '%'];
+                        $cams[] = [self::camL((string) $c), (string) $n, round(100 * $n / $total) . '%'];
                     }
                     $body .= '<table class="layout"><tr><td style="width:50%;padding-right:8px">'
                         . '<h2>Per module</h2>' . ($mods ? self::table(['Module', 'Count', 'Share'], $mods, null, [1, 2], 'small') : '<p class="muted">None.</p>')

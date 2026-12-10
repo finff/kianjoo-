@@ -1262,6 +1262,13 @@ class Component extends DCLogic {
   // stays the raw detection log.
   todayStr(){ const d=new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); }
 
+  // Camera display: location name first (Settings → camera points, e.g. CAM07 → "Lobby Exit"),
+  // the camera id only as secondary text. Ids stay as-is for filtering / matching / links.
+  camLoc(c){ if(!c) return ''; const K=window.KJPages; if(K&&K.camLoc) return K.camLoc(c)||'';
+    const k=String(c).toLowerCase().replace(/[^a-z0-9]+/g,''); const v=String(((window.TMNS&&window.TMNS.camLocs)||{})[k]||'');
+    return v&&v.toLowerCase().replace(/[^a-z0-9]+/g,'')!==k?v:''; }
+  camName(c){ return this.camLoc(c)||String(c||''); }                                   // "Lobby Exit" (else "CAM07")
+  camFull(c){ const l=this.camLoc(c); return l?(l+' ('+c+')'):String(c||''); }        // "Lobby Exit (CAM07)"
   ago(ts){ const d=Math.max(0,Math.floor((this.state.now-ts)/1000)); if(d<60)return d+'s ago'; const m=Math.floor(d/60); if(m<60)return m+'m ago'; return Math.floor(m/60)+'h ago'; }
   // VisionAI sends the face-match score as a 0…1 float (0.9551 = 95.5 %).
   // Anything already on a 0…100 scale is passed through untouched.
@@ -1318,10 +1325,10 @@ class Component extends DCLogic {
       ['FACE MATCH RATE', pct(fc.matchRate), tone(fc.matchRate,90,75), (fc.matched||0)+' matched · '+(fc.strangers||0)+' unknown'+(fc.avgSim!=null?' · avg '+fc.avgSim+'%':'')],
     ].map(([label,value,tone,sub])=>({label,value,tone,sub}));
     const optList=(list,blank)=>[{v:'',label:blank}, ...(list||[]).map(o=>typeof o==='string'?{v:o,label:o}:o)];
-    const aipQueue=(ad.queue||[]).map(q=>({title:q.title||'Detection', sub:q.label+' · '+q.camera, time:q.time,
+    const aipQueue=(ad.queue||[]).map(q=>({title:q.title||'Detection', sub:q.label+' · '+this.camFull(q.camera), time:q.time,
       sim:q.sim!=null?(q.sim+'% match'):'', hasImg:!!q.image, thumb:q.image?('url("'+q.image+'") center/cover'):'var(--bg4)',
       onImg:()=>this.openLightbox(q.image, q.title), onCorrect:()=>this.aipVerify(q,'correct'), onWrong:()=>this.aipVerify(q,'wrong')}));
-    const aipRecent=(ad.recent||[]).map(r=>({title:r.title||'Detection', sub:r.label+' · '+r.camera+' · '+r.time, src:r.source||'',
+    const aipRecent=(ad.recent||[]).map(r=>({title:r.title||'Detection', sub:r.label+' · '+this.camFull(r.camera)+' · '+r.time, src:r.source||'',
       verdict:r.verdict==='tp'?'TRUE POSITIVE':'FALSE POSITIVE', col:r.verdict==='tp'?'var(--ok)':'var(--crit)', bg:pill(r.verdict==='tp'?'var(--ok)':'var(--crit)')}));
     const aipMissed=(ad.missed||[]).map(m=>({label:m.label, cam:m.cameraName||m.camera, time:m.time, note:m.note||'—', by:m.actor||'',
       sim:m.sim?'simulated':'', onDel:()=>this.aipDelMiss(m)}));
@@ -1600,6 +1607,8 @@ class Component extends DCLogic {
         tag:m.tag, tagBg:m.tagBg, sev:e.sev, sevColor:this.SEV[e.sev],
         title:((prof&&prof.name)? ('Face match — '+prof.name) : e.title)+(nDet>1?(' · ×'+nDet+' detections over '+this.fmtDur(Math.max(0,(e.groupLast||e.ts)-(e.groupFirst||e.ts)))):''),
         camera:e.camera, zone:e.zone, device:e.device, ago:this.ago(e.ts), assignee:e.assignee,
+        camLbl:this.camName(e.camera), camFull:this.camFull(e.camera),
+        camSub:[this.camLoc(e.camera)?e.camera:'', e.zone].filter(Boolean).join(' · '),
         status:e.status, statusLabel:sm.label, statusCol:sm.col,
         slaLabel:sla.label, slaCol:sla.col, prog:pr.p, progW:pr.p+'%', progCol:pr.col, progLabel:pr.label,
         elapsedMs, elapsed:this.fmtDur(elapsedMs),
@@ -1624,9 +1633,9 @@ class Component extends DCLogic {
       (st.incSev==='all' ? true : x.sev===st.incSev) &&
       elOk(x) &&
       (st.incCam==='all' ? true : x.camera===st.incCam) &&
-      (!incQ || (x.title+' '+x.camera+' '+x.zone+' '+x.ticket+' '+x.code).toLowerCase().includes(incQ)))
+      (!incQ || (x.title+' '+x.camera+' '+x.camLbl+' '+x.zone+' '+x.ticket+' '+x.code).toLowerCase().includes(incQ)))
       .sort(cmp(iSort.d));
-    const incHead=[['sevRank','SEVERITY'],['title','TICKET / INCIDENT'],['camera','CAMERA'],['tsMs','DETECTED'],['slaRank','SLA'],
+    const incHead=[['sevRank','SEVERITY'],['title','TICKET / INCIDENT'],['camLbl','CAMERA'],['tsMs','DETECTED'],['slaRank','SLA'],
       ['prog','PROGRESS'],['elapsedMs','ELAPSED'],['statusRank','STATUS'],['tickRank','TICKET']].map(([k,label])=>({
         label:label+(iSort.k===k?(iSort.d>0?' ▲':' ▼'):''),
         onClick:()=>this.setState({incSort:{k, d:(iSort.k===k? -iSort.d : 1)}, incPage:0})}));
@@ -1641,7 +1650,7 @@ class Component extends DCLogic {
     const incSevSel=mkSel([['all','All'],['critical','Critical'],['high','High'],['medium','Medium'],['low','Low']], st.incSev, v=>this.setIncSev(v));
     const incElSel=mkSel([['all','Any'],['1h','< 1h'],['12h','1–12h'],['12h+','> 12h']], st.incEl, v=>this.setIncEl(v));
     const camsSeen=[...new Set(allInc.map(x=>x.camera))].slice(0,30);
-    const incCamSel=mkSel([['all','All']].concat(camsSeen.map(c=>[c,c])), st.incCam, v=>this.setIncCam(v));
+    const incCamSel=mkSel([['all','All']].concat(camsSeen.map(c=>[c,this.camFull(c)])), st.incCam, v=>this.setIncCam(v));
     // Report is an action, not a filter — the select resets to its placeholder after firing.
     const incRepSel={value:'', onChange:(e)=>{ const v=e&&e.target?e.target.value:'';
       if(v) this.repIncidents(v); },
@@ -1698,11 +1707,11 @@ class Component extends DCLogic {
         notTicket:!tk.ticket, onTicket:()=>this.makeTicket(tk.id),
         title:tk.title, sev:tk.sev, sevColor:this.SEV[tk.sev], statusLabel:sm.label, statusCol:sm.col,
         slaLabel:sla.label, slaCol:sla.col, prog:pr.p, progW:pr.p+'%', progCol:pr.col,
-        elapsed:this.fmtDur(elapsedMs), camera:tk.camera, device:tk.device||tk.zone,
+        elapsed:this.fmtDur(elapsedMs), camera:this.camFull(tk.camera), device:tk.device||tk.zone,
         received:tk.received||'', assignee:tk.assignee||'—',
         // evidence — link back to the source detection
         thumb: tk.image? ("url('"+tk.image+"') center/cover no-repeat") : 'linear-gradient(160deg,#141830,#0c0f1d)',
-        onExpand:()=>{ if(tk.image) this.openLightbox(tk.image, (tk.ticket||'Detection')+' · '+tk.camera+' · '+(tk.received||'')); },
+        onExpand:()=>{ if(tk.image) this.openLightbox(tk.image, (tk.ticket||'Detection')+' · '+this.camFull(tk.camera)+' · '+(tk.received||'')); },
         onViewDetection:()=>this.openModal('event', tk),
         ...this.escChip(tk),                                  // Workstream A: auto-escalation level
         escUp:()=>{ if(si<3) this.tktPost(tk.id,'severity',{severity:sevOrder[si+1], actor:this.UNAME, note:st.tktNote||null},'Escalated ▲'); },
@@ -1724,7 +1733,7 @@ class Component extends DCLogic {
           thumb: img?("url('"+img+"') center/cover no-repeat"):'linear-gradient(160deg,var(--bg4),var(--bg2))',
           time:String(e.trigger_at||e.trigger_time||e.received_at||'').slice(11,19)||'—',
           kind:e.trigger_image_type||e.event_type||'detection',
-          onClick:()=>{ if(img) this.openLightbox(img,(e.trigger_image_type||'Detection')+' · '+tk.camera+' · '+(e.trigger_at||e.trigger_time||e.received_at||'')); }};
+          onClick:()=>{ if(img) this.openLightbox(img,(e.trigger_image_type||'Detection')+' · '+this.camFull(tk.camera)+' · '+(e.trigger_at||e.trigger_time||e.received_at||'')); }};
       });
       tktNearEmpty = !tktNearLoading && tktNearV.length===0;
       const log=st.tktLog||[];
@@ -1736,7 +1745,7 @@ class Component extends DCLogic {
       // change history with per-step elapsed time
       const parseTs=(s)=> s?(Date.parse(String(s).replace(' ','T'))||null):null;
       const entries=[{kind:'detected', actor:'inference engine', created:tk.ts, when:this.ago(tk.ts),
-          text:'Detection received from VisionAI · '+tk.camera, col:kindCol.detected}]
+          text:'Detection received from VisionAI · '+this.camFull(tk.camera), col:kindCol.detected}]
         .concat(log.map(l=>({kind:l.kind, actor:l.actor||'—', created:parseTs(l.created_at)||tk.ts, when:l.created_at||'',
           text: l.kind==='status'?('Status '+(l.from_val||'?')+' → '+(l.to_val||'?'))
               : l.kind==='severity'?('Level '+(l.from_val||'auto')+' → '+(l.to_val||''))
@@ -1903,7 +1912,7 @@ class Component extends DCLogic {
           canExpand:!!img, onExpand:()=>{ if(img) this.openLightbox(img, name+' · '+k); },
           onOpen:()=>this.openCamera(String(c.stream||k).toLowerCase())}; });
       const thumbOf=(img)=> img?`url('${img}') center/cover no-repeat`:'linear-gradient(160deg,var(--bg4),var(--bg2))';
-      let recent=modEvents.map(e=>({title:e.title, camera:e.camera, ago:this.ago(e.ts), sevColor:this.SEV[e.sev], sev:e.sev,
+      let recent=modEvents.map(e=>({title:e.title, camera:this.camFull(e.camera), ago:this.ago(e.ts), sevColor:this.SEV[e.sev], sev:e.sev,
         conf:(e.conf!=null?Number(e.conf).toFixed(2):'—'), image:e.image, canExpand:!!e.image,
         thumb:thumbOf(e.image), hasImg:!!e.image, cursor:e.image?'zoom-in':'default', rowCursor:'pointer',
         thumbTitle:e.image?'Click to enlarge':'No detection frame', rowTitle:'Open detection details',
@@ -1927,7 +1936,7 @@ class Component extends DCLogic {
         recent=pp.list.slice(0,8).map(r=>{ const lbl=(r.vest?'PPE OK':'No vest')+' · '+(r.device||'');
           const open=()=>{ if(r.image) this.openLightbox(r.image, lbl); };
           return {title:(r.vest?'PPE OK — ':'No vest — ')+(r.person||'person')+(r.tops?' · '+String(r.tops).toLowerCase():''),
-            camera:String(r.device||r.stream||'').toUpperCase(), ago:String(r.time||'').replace(/\.\d+$/,''),
+            camera:this.camFull(String(r.device||r.stream||'').toUpperCase()), ago:String(r.time||'').replace(/\.\d+$/,''),
             sevColor:r.vest?'var(--ok)':'var(--high)', sev:r.vest?'low':'high', conf:'—', image:r.image, canExpand:!!r.image,
             thumb:thumbOf(r.image), hasImg:!!r.image, cursor:r.image?'zoom-in':'default', rowCursor:r.image?'zoom-in':'default',
             thumbTitle:r.image?'Click to enlarge':'No detection frame', rowTitle:r.image?'Click to enlarge':'',
@@ -2186,7 +2195,7 @@ class Component extends DCLogic {
     // Incidents modal — every incident with full details
     const mIncidents=st.events.map((e,i)=>{ const m=this.MODS[e.mod];
       return {id:e.id, code:'INC-'+(1042-i), tag:m.tag, tagBg:m.tagBg, sev:sevLabel[e.sev]||e.sev, sevColor:this.SEV[e.sev],
-        title:e.title, camera:e.camera, zone:e.zone, device:e.device, when:fmtTs(e.ts), ago:this.ago(e.ts),
+        title:e.title, camera:this.camFull(e.camera), zone:e.zone, device:e.device, when:fmtTs(e.ts), ago:this.ago(e.ts),
         status:e.status, thumb:bgOf(e.image), onView:()=>this.openModal('event',e)}; });
 
     // Event detail modal (alert view) — from modal.data
@@ -2264,7 +2273,7 @@ class Component extends DCLogic {
         hasThumb: !!x.image,
         // Trigger clock time — VisionAI appends milliseconds, drop them.
         time: String(x.triggerTime || fmtTs(x.ts) || '').replace(/\.\d+$/, '').slice(-8),
-        camera: x.camera,
+        camera: this.camName(x.camera),
         // Match score for this capture + the photo on file, side by side.
         hasSim: this.matchPct(x.similarity) != null,
         sim: (this.matchPct(x.similarity) == null ? '' : this.matchPct(x.similarity) + '%'),
@@ -2273,8 +2282,8 @@ class Component extends DCLogic {
         refBg: bgOf(x.imageMatch || refImg),
         isCurrent: String(x.id) === String(ev.id),
         ring: String(x.id) === String(ev.id) ? 'var(--brand)' : 'transparent',
-        onOpen: () => this.openLightbox(x.image || x.imageBk, (x.title || 'Detection') + ' · ' + x.camera + ' · ' + (x.triggerTime || '')),
-        onOpenScene: () => this.openLightbox(x.imageBk || x.image, 'Scene · ' + x.camera + ' · ' + (x.triggerTime || '')),
+        onOpen: () => this.openLightbox(x.image || x.imageBk, (x.title || 'Detection') + ' · ' + this.camFull(x.camera) + ' · ' + (x.triggerTime || '')),
+        onOpenScene: () => this.openLightbox(x.imageBk || x.image, 'Scene · ' + this.camFull(x.camera) + ' · ' + (x.triggerTime || '')),
       }));
       const galTab = st.evGalTab === 'scenes' ? 'scenes' : 'faces';
       // Paged collection: big, fully visible cards instead of one long scroll.
@@ -2307,7 +2316,7 @@ class Component extends DCLogic {
                     : ('All captures of unidentified person #' + personId))
                  + ' · ' + galItems.length + ' in record'
                  + ((fetched && fetched.rows.length) ? '' : ' (recent window)'))
-              : ('Recent face captures on ' + ev.camera + ' — no person id on this event')),
+              : ('Recent face captures on ' + this.camFull(ev.camera) + ' — no person id on this event')),
       };
       return {
         tag, tagBg:(this.MODS[ev.mod]||{}).tagBg,
@@ -2334,9 +2343,9 @@ class Component extends DCLogic {
         onExpandRef: (e2)=>{ if(e2&&e2.stopPropagation)e2.stopPropagation();
           if(refImg) this.openLightbox(refImg, ((enrolled&&enrolled.name)||person||('Person #'+personId))+' · photo on file'); },
         onExpandProfile: ()=>this.openLightbox(profileImg, person || ev.title),
-        trigTime:(ev.triggerTime||fmtTs(ev.ts)), camera:ev.camera,
+        trigTime:(ev.triggerTime||fmtTs(ev.ts)), camera:this.camFull(ev.camera),
         rows:[
-          {k:'Camera', v:ev.camera, plain:true},
+          {k:'Camera', v:this.camFull(ev.camera), plain:true},
           {k:'Device', v:ev.device||'—', plain:true},
           {k:'Zone / Policy', v:ev.zone, plain:true},
           ...(ev.personId ? [{k:'Person ID', v:ev.personId + (person? ' · '+person : ' · stranger'), plain:true}] : []),
@@ -2356,7 +2365,7 @@ class Component extends DCLogic {
           this.tktPost(ev.id,'log',{kind:'remark', note:'[False alarm] Marked as false alarm from alert view', actor:this.UNAME},'Marked false alarm ✓'); this.resolve(ev.id); } },
         onEscalate:()=>{ if(window.confirm('Escalate this detection into an INCIDENT TICKET?\n\nIt will get a ticket number, SLA tracking and a change log.\n\n'+ev.title)){
           this.makeTicket(ev.id); this.openTicket(ev); } },
-        copySummary:()=>{ try{ navigator.clipboard.writeText([ev.title,'ID '+idStr,'Camera '+ev.camera+' · '+(ev.device||''),
+        copySummary:()=>{ try{ navigator.clipboard.writeText([ev.title,'ID '+idStr,'Camera '+this.camFull(ev.camera)+' · '+(ev.device||''),
           'Severity '+ev.sev,'Trigger '+(ev.triggerTime||''),'Status '+ev.status].join('\n')); this.setState({tktMsg:'Copied ✓'}); }catch(e){} },
         cards, hasProfile:cards.length>0||acc.length>0, acc, hasAcc:acc.length>0, detSummary,
         attrs:Object.entries(dec).map(([k,v])=>({k, v:String(v)})),
@@ -2407,20 +2416,20 @@ class Component extends DCLogic {
     // or event id), tracked people, and cameras.
     const qid = q.replace(/^#/,'');
     const searchInc = q? st.events.filter(e=>(
-        e.title+' '+e.camera+' '+e.zone+' '+(e.device||'')+' '+(e.person||'')+' '+
+        e.title+' '+e.camera+' '+this.camName(e.camera)+' '+e.zone+' '+(e.device||'')+' '+(e.person||'')+' '+
         (e.personId||'')+' '+(e.ticket||'')+' '+(e.id||'')+' '+(e.policy||'')+' '+e.sev+' '+e.status
       ).toLowerCase().includes(q)).slice(0,6)
-      .map(e=>({label:e.title, sub:e.camera+' · '+this.ago(e.ts), col:this.SEV[e.sev], onClick:()=>this.openModal('event',e)})) : [];
+      .map(e=>({label:e.title, sub:this.camFull(e.camera)+' · '+this.ago(e.ts), col:this.SEV[e.sev], onClick:()=>this.openModal('event',e)})) : [];
     // People — tracked persons and strangers, by id or (profile) name.
     const _prof=(st.people&&st.people.profiles)||{};
     const searchPpl = q? ((st.people&&st.people.rows)||[]).filter(p=>{
         const pr=_prof[p.personId]||null;
-        return (String(p.personId)+' '+((pr&&pr.name)||'')+' '+(p.senseName||'')+' '+(p.cameras||[]).join(' '))
+        return (String(p.personId)+' '+((pr&&pr.name)||'')+' '+(p.senseName||'')+' '+(p.cameras||[]).join(' ')+' '+(p.cameras||[]).map(c=>this.camName(c)).join(' '))
           .toLowerCase().includes(q);
       }).slice(0,5).map(p=>{
         const pr=_prof[p.personId]||null;
         return {label:(pr&&pr.name)||p.senseName||('Person #'+p.personId),
-          sub:'#'+p.personId+' · '+p.captures+' captures · '+((p.cameras||[]).join(', ')||'—'),
+          sub:'#'+p.personId+' · '+p.captures+' captures · '+((p.cameras||[]).map(c=>this.camName(c)).join(', ')||'—'),
           col: pr?'var(--ok)':'var(--gold)',
           onClick:()=>{ this.setSearch(''); this.setPage('face');
             this.asOpenCaptures({personId:p.personId, photo:(pr&&pr.photo)||p.image,
@@ -2443,7 +2452,7 @@ class Component extends DCLogic {
     const searchPidRow = (_pid && _pid.id===qid && _pid.count>0
         && !searchPpl.some(x=>x.sub.startsWith('#'+_pid.id+' ')))
       ? [{label:'Person #'+_pid.id, col:'var(--brand)',
-          sub:_pid.count+' captures on record · '+((_pid.cameras||[]).join(', ')||'—')
+          sub:_pid.count+' captures on record · '+((_pid.cameras||[]).map(c=>this.camName(c)).join(', ')||'—')
               +(_pid.lastSeen?' · last '+String(_pid.lastSeen).slice(5,16):''),
           onClick:()=>{ this.setSearch(''); this.setPage('face');
             this.asOpenCaptures({personId:_pid.id, photo:_pid.image, name:'', registered:false,
@@ -2461,7 +2470,7 @@ class Component extends DCLogic {
     const notifCount=notifEv.filter(e=>e.status==='open' && !st.notifSeen[e.id]).length;
     const notifItems=notifEv.slice(0,10).map(e=>{ const m=this.MODS[e.mod]||{};
       const unread=e.status==='open' && !st.notifSeen[e.id];
-      return {tag:m.tag||'EVT', tagBg:m.tagBg||'var(--low)', title:e.title, sub:e.camera+' · '+this.ago(e.ts),
+      return {tag:m.tag||'EVT', tagBg:m.tagBg||'var(--low)', title:e.title, sub:this.camFull(e.camera)+' · '+this.ago(e.ts),
         dotCol:this.SEV[e.sev]||'var(--low)', weight:unread?'700':'500',
         bg:unread?'rgba(56,38,242,.10)':'transparent', onClick:()=>this.openFromNotif(e)}; });
     const mailLine=mailOn?('Email alerts on → '+mailTo):'Email alerts off — configure MAIL_* in .env';
@@ -2483,10 +2492,10 @@ class Component extends DCLogic {
         bg:active?'var(--brand)':'var(--bg3)', color:active?'#fff':'var(--text2)', border:active?'var(--brand)':'var(--line)'};
     })}));
     const frs=st.find.results||[];
-    const findResults=frs.map(r=>({person:r.person||'person', camera:r.camera||'', time:String(r.time||'').replace(/\.\d+$/,''),
+    const findResults=frs.map(r=>({person:r.person||'person', camera:this.camFull(r.camera||''), time:String(r.time||'').replace(/\.\d+$/,''),
       attrs:Object.values(r.attrs||{}).slice(0,4).join(' · ')||'—',
       thumb:r.image?`url('${r.image}') center/cover no-repeat`:grad, cursor:r.image?'zoom-in':'default',
-      onExpand:()=>{ if(r.image) this.openLightbox(r.image, (r.person||'person')+' · '+(r.camera||'')+' · '+(r.time||'')); }}));
+      onExpand:()=>{ if(r.image) this.openLightbox(r.image, (r.person||'person')+' · '+this.camFull(r.camera||'')+' · '+(r.time||'')); }}));
     // ── People roster: one row per tracked person, enrolled or not ──
     const pplState=st.people||{rows:[],profiles:{}};
     const pplProfiles=pplState.profiles||{};
@@ -2514,7 +2523,7 @@ class Component extends DCLogic {
         badgeCol: isReg ? 'var(--ok)' : 'var(--text3)',
         notes: pr ? (pr.notes||'') : '',
         captures:String(p.captures),
-        cameras:(p.cameras||[]).join(' · ')||'—',
+        cameras:(p.cameras||[]).map(c=>this.camName(c)).join(' · ')||'—',
         lastSeen:shortTime(p.lastSeen),
         firstSeen:shortTime(p.firstSeen),
         btnLabel: pr ? 'Edit profile' : '+ Create profile',
@@ -3111,11 +3120,11 @@ class Component extends DCLogic {
     // Restricted / forklift recent lists
     const ovRa=(Array.isArray(ora.recent)?ora.recent:[]).slice(0,3).map(r=>{ const pl=pill(r.severity);
       return {thumb:thumbOf(r.image), title:r.verdictLabel||(r.verdict==='review'?'Needs review':'Unauthorized entry'),
-        sub:[r.zone||r.location].filter(Boolean).join(' – ')||r.camera||'', time:String(r.time||'').slice(0,16),
+        sub:[r.zone||r.location].filter(Boolean).join(' – ')||this.camFull(r.camera||''), time:String(r.time||'').slice(0,16),
         pill:pl[0], pillCol:pl[1], pillBg:pl[2], onOpen:()=>this.setPage('intr')}; });
     const ovFk=(Array.isArray(ofk.recent)?ofk.recent:[]).slice(0,3).map(r=>{ const pl=pill(r.severity);
       return {thumb:thumbOf(r.image), title:r.verdictLabel||({violation:'Zone violation', logged:'Forklift detected', cleared:'Cleared'}[r.verdict]||'Forklift event'),
-        sub:[r.zone||r.location].filter(Boolean).join(' – ')||r.camera||'', time:String(r.time||'').slice(0,16),
+        sub:[r.zone||r.location].filter(Boolean).join(' – ')||this.camFull(r.camera||''), time:String(r.time||'').slice(0,16),
         pill:pl[0], pillCol:pl[1], pillBg:pl[2], onOpen:()=>this.setPage('forklift')}; });
     const ovFkStats={today:fmtN(ofk.today), violations:fmtN(ofk.violationsToday), violCol:N(ofk.violationsToday)?'var(--crit)':'var(--text)'};
     // Cleaning card
@@ -3324,7 +3333,7 @@ class Component extends DCLogic {
       liveViewLabel:c.liveViewLabel, liveColor:c.liveColor, liveBg:c.liveBg, liveBorder:c.liveBorder, liveHint:c.liveHint, onToggleLive:c.onToggleLive,
       onOpen:c.onOpen}));
     const cxEvents=st.events.slice(0,8).map(e=>{ const m=this.MODS[e.mod]||{}; const s=EST[e.status]||EST.open;
-      return {camera:e.camera, zone:e.zone||'', tag:m.tag||'EVT', tagBg:m.tagBg||'var(--low)', title:e.title, ago:this.ago(e.ts),
+      return {camera:this.camFull(e.camera), zone:e.zone||'', tag:m.tag||'EVT', tagBg:m.tagBg||'var(--low)', title:e.title, ago:this.ago(e.ts),
         status:s[0], statusCol:s[1], statusBg:s[2], onOpen:()=>this.openModal('event', e)}; });
 
     // ===== Workstream C: BEHAVIOUR ANALYTICS (/api/behaviour/summary) =====

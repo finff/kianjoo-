@@ -299,7 +299,10 @@ final class Reporter
                 $slaOk++;
             }
             $elapsedMin = (int) round((($i['resolvedTs'] ?: $now) - $i['ts']) / 60000);
-            $rows[] = [$i['ticket'] ?: '—', strtoupper($i['sev']), $i['title'], $i['camera'] . ' · ' . $i['zone'],
+            $ck  = strtolower((string) preg_replace('/[^a-z0-9]+/i', '', (string) $i['camera']));
+            $cl  = (string) (($config['poc']['cam_locations'] ?? [])[$ck] ?? '');
+            $cam = $cl !== '' && strcasecmp($cl, (string) $i['camera']) !== 0 ? $cl . ' (' . $i['camera'] . ')' : (string) $i['camera'];   // "Lobby Exit (CAM07)"
+            $rows[] = [$i['ticket'] ?: '—', strtoupper($i['sev']), $i['title'], $cam . ' · ' . $i['zone'],
                        $i['status'], $i['received'], $elapsedMin . 'm'];
         }
         $fmt = static fn (array $a) => $a ? sprintf('%d:%02d', intdiv((int) (array_sum($a) / count($a)), 60), ((int) (array_sum($a) / count($a))) % 60) : '—';

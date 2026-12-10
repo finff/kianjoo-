@@ -595,7 +595,7 @@
           return '<div class="kj-dash-item"' + modalAttr('event', e.id) + '>' + proof +
             '<span class="kj-dash-modico is-' + tone + '">' + ico(MOD_ICON[e.mod] || 'triangle-alert') + '</span>' +
             '<span class="kj-dash-item-main"><span class="kj-dash-item-title">' + esc(e.title || 'Detection') + '</span>' +
-            '<span class="kj-dash-item-sub">' + esc([e.zone, e.device].filter(Boolean).join(' – ') || e.camera) + '</span></span>' +
+            '<span class="kj-dash-item-sub">' + esc([e.zone, e.device].filter(Boolean).join(' – ') || (window.KJPages && window.KJPages.camLabel ? window.KJPages.camLabel(e.camera) : e.camera)) + '</span></span>' +
             '<span class="kj-dash-item-time">' + esc(fmtWhen(e.ts)) + '</span>' +
             '<span class="kj-chip is-' + tone + '">' + esc(cap(e.sev || 'info')) + '</span>' + chev() + '</div>';
         }).join('') + '</div>';
@@ -759,7 +759,7 @@
     var by = {}, names = {};
     camStats(c.st).fleet.forEach(function (f) { names[String(f.stream || '').toUpperCase()] = f.name; });
     fEvents(c, { def: 'today', cam: 1, sev: 1 }).filter(function (e) { return e.mod !== 'face'; }).forEach(function (e) {
-      var k = String(e.camera || 'CAM').toUpperCase(), r = by[k] || (by[k] = { cam: k, name: names[k] || e.device || k, n: 0, hours: new Array(12).fill(0), mods: {} });
+      var k = String(e.camera || 'CAM').toUpperCase(), r = by[k] || (by[k] = { cam: k, name: ((window.KJPages && window.KJPages.camLabel ? window.KJPages.camLabel(k) : k) !== k ? (window.KJPages && window.KJPages.camLabel ? window.KJPages.camLabel(k) : k) : (names[k] || e.device || k)), n: 0, hours: new Array(12).fill(0), mods: {} });
       r.n++; r.hours[Math.floor(new Date(tsOfEvent(e)).getHours() / 2)]++; r.mods[e.mod] = (r.mods[e.mod] || 0) + 1;
     });
     return Object.keys(by).map(function (k) { return by[k]; }).sort(function (a, b) { return b.n - a.n; });
@@ -1005,13 +1005,13 @@
         var main = '<button type="button" class="kj-dd kj-dash-fig"' + navAttr('detections/fire') + '><span class="kj-dwx-well kj-dwfs-shield is-' + (clear ? 'success' : 'danger') + '">' + ico(clear ? 'shield-check' : 'flame') + '</span>' +
           '<span class="kj-dash-fig-main"><span class="kj-dash-status"><span class="kj-dash-dot' + (clear ? '' : ' is-danger') + '"></span>' + (clear ? 'All clear' : (open.length ? fmtN(open.length) + ' open' : 'Resolved')) + '</span>' +
           '<span class="kj-dash-big">' + fmtN(td.length) + '</span><span class="kj-dash-cmp">fire / smoke ' + esc(c.win ? '· ' + c.win.label : 'today') + '</span></span>' + chev() + '</button>';
-        var lastBtn = last ? '<button type="button" class="kj-dwfs-last"' + modalAttr('event', last.id) + '>' + ico('history') + 'Last event ' + esc(fmtWhen(last.ts)) + ' · ' + esc(last.camera || '') + '</button>'
+        var lastBtn = last ? '<button type="button" class="kj-dwfs-last"' + modalAttr('event', last.id) + '>' + ico('history') + 'Last event ' + esc(fmtWhen(last.ts)) + ' · ' + esc((window.KJPages && window.KJPages.camLabel ? window.KJPages.camLabel(last.camera || '') : last.camera || '')) + '</button>'
           : '<button type="button" class="kj-dwfs-last"' + navAttr('detections/fire') + '>' + ico('history') + 'No fire events in the live feed</button>';
         if (c.cols < 2) { el.innerHTML = main + lastBtn; return; }
         var rec = all.slice(0, 3);
         el.innerHTML = '<div class="kj-dash-split"><div class="kj-dwx-col">' + main + lastBtn + '</div><div class="kj-dash-list">' + (rec.length ? rec.map(function (e) {
           return '<div class="kj-dash-item"' + modalAttr('event', e.id) + '><span class="kj-dash-modico' + (e.status === 'resolved' ? ' is-info' : '') + '">' + ico('flame') + '</span>' +
-            '<span class="kj-dash-item-main"><span class="kj-dash-item-title">' + esc(e.title || 'Fire / smoke') + '</span><span class="kj-dash-item-sub">' + esc([e.zone || e.camera, fmtWhen(e.ts)].filter(Boolean).join(' · ')) + '</span></span>' + chev() + '</div>';
+            '<span class="kj-dash-item-main"><span class="kj-dash-item-title">' + esc(e.title || 'Fire / smoke') + '</span><span class="kj-dash-item-sub">' + esc([e.zone || (window.KJPages && window.KJPages.camLabel ? window.KJPages.camLabel(e.camera) : e.camera), fmtWhen(e.ts)].filter(Boolean).join(' · ')) + '</span></span>' + chev() + '</div>';
         }).join('') : '<div class="kj-dash-item"' + navAttr('detections/fire') + '><span class="kj-dash-modico is-info">' + ico('circle-check') + '</span><span class="kj-dash-item-main"><span class="kj-dash-item-title">No fire or smoke detected</span><span class="kj-dash-item-sub">Open fire & smoke</span></span>' + chev() + '</div>') + '</div></div>';
       } },
 
@@ -2004,7 +2004,7 @@
         var evRow = function (r, tag) {
           return '<button type="button" class="kj-list-item"' + modalAttr('event', r.uuid, { title: r.title, camera: r.camera, time: r.time, image: r.image, mod: r.module }) + '>' +
             (r.image ? '<img class="kj-thumb" src="' + esc(r.image) + '" alt="" loading="lazy">' : '<span class="kj-dash-modico is-info">' + ico(MOD_ICON[r.module] || 'scan-eye') + '</span>') +
-            '<span class="kj-list-main"><span class="kj-list-title">' + esc(r.title || r.label) + '</span><span class="kj-list-sub">' + esc([r.label, r.camera, r.time].filter(Boolean).join(' · ')) + '</span></span>' + tag + '</button>';
+            '<span class="kj-list-main"><span class="kj-list-title">' + esc(r.title || r.label) + '</span><span class="kj-list-sub">' + esc([r.label, (window.KJPages && window.KJPages.camLabel ? window.KJPages.camLabel(r.camera) : r.camera), r.time].filter(Boolean).join(' · ')) + '</span></span>' + tag + '</button>';
         };
         return {
           title: 'Detection accuracy · ' + pct(o.precision), kicker: 'AI performance · ' + esc(v.from || '') + ' → ' + esc(v.to || ''), icon: 'crosshair',

@@ -1799,13 +1799,15 @@ final class EventStore
         }
         $loc = $this->locOf($row['stream'] ?? null, $row['device_name'] ?? null,
             $this->cfg['poc']['cam_locations'] ?? []);
+        $camId  = strtoupper((string) ($row['stream'] ?: ''));
+        $camL   = $loc !== '' && $loc !== '—' && strcasecmp($loc, $camId) !== 0 ? $loc . ($camId !== '' ? ' (' . $camId . ')' : '') : $camId;   // "Lobby Exit (CAM07)"
         $logDir = dirname((string) $this->cfg['storage']['raw_log']);
 
         // Workstream A: Telegram (photo + caption when the frame URL is public).
         if ($tgOn) {
             $text = Alerting::eventText([
                 'sev' => $sev, 'mod' => $mod, 'banner' => $sevTag . ' ' . $modLabel . ' ALERT', 'title' => $what,
-                'camera' => strtoupper((string) ($row['stream'] ?: '')) . (($row['device_name'] ?? '') !== '' ? ' · ' . $row['device_name'] : ''),
+                'camera' => $camL . (($row['device_name'] ?? '') !== '' ? ' · ' . $row['device_name'] : ''),
                 'location' => $loc, 'zone' => (string) ($row['policy_name'] ?? ''),
                 'person' => $personRow ? (string) $personRow[1] : '', 'rule' => $cond !== null && !$eligible ? 'Condition · ' . $cond['name'] : '',
                 'time' => self::at($row), 'url' => EmailTemplate::host() . '/',
@@ -1818,13 +1820,13 @@ final class EventStore
         }
 
         $content = EmailTemplate::heading($what)
-            . EmailTemplate::sub($modLabel . ' detection on camera ' . strtoupper((string) ($row['stream'] ?: '')) . ' — action may be required.')
+            . EmailTemplate::sub($modLabel . ' detection at ' . $camL . ' — action may be required.')
             . '<div style="margin:0 0 16px;">' . EmailTemplate::chip($sevTag . ' SEVERITY', $sevCol) . ' '
             . EmailTemplate::chip('OPEN', EmailTemplate::COLORS['low']) . '</div>'
             . EmailTemplate::image($img, 'Detection frame · ' . (string) ($row['device_name'] ?: $row['stream']))
             . EmailTemplate::rows([
                 $personRow,
-                ['Camera', strtoupper((string) ($row['stream'] ?: '—'))],
+                ['Camera', $camL !== '' ? $camL : '—'],
                 ['Location', $loc],
                 ['Device', (string) ($row['device_name'] ?: '—')],
                 ['Zone / Policy', (string) ($row['policy_name'] ?: '—')],
@@ -1862,7 +1864,7 @@ final class EventStore
         }
 
         try {
-            $sentOk = (new Mailer($mailCfg))->send('[Kian Joo VisionAI] ' . $sevTag . ' ' . $modLabel . ' — ' . $what . ' @ ' . ($row['device_name'] ?: ($row['stream'] ?? '')), $html, $to);
+            $sentOk = (new Mailer($mailCfg))->send('[Kian Joo VisionAI] ' . $sevTag . ' ' . $modLabel . ' — ' . $what . ' @ ' . ($camL !== '' ? $camL : (string) ($row['device_name'] ?? '')), $html, $to);
             Alerting::logSend('email', $sentOk, 'alert', (string) ($row['uuid'] ?? ''), $what, false, $logDir);
         } catch (Throwable $e) {
             error_log('[mailer] ' . $e->getMessage());
