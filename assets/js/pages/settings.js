@@ -1221,7 +1221,7 @@
     ['fire', 'FIRE', 'flame', 'Fire & smoke', 'Any smoke / flame push from VisionAI', 'critical'],
     ['ppe', 'PPE', 'hard-hat', 'PPE violation', 'Missing vest / helmet body attribute', 'medium'],
     ['intr', 'INTR', 'shield-alert', 'Intrusion detection', 'Person in a monitored zone · the armed window applies', 'high'],
-    ['face', 'FACE', 'scan-face', 'Face & body / stranger', 'Stranger (Person Group −99) escalates to HIGH', 'high'],
+    ['face', 'FACE', 'scan-face', 'Face & body / stranger', 'Stranger (Person Group −99) or blacklisted person only — known employees are logged for attendance, never alerted (blacklist e-mails as critical)', 'low'],
     ['forklift', 'FORK', 'forklift', 'Forklift zone violation', 'Vehicle / forklift in a prohibited or time-restricted zone', 'high']
   ];
   var SEV_TONE = { critical: 'danger', high: 'orange', medium: 'info', low: '' };
