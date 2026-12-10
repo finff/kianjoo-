@@ -230,7 +230,7 @@ try {
 
     // Incident-ticket evidence images (lib/TicketEvidence.php) — permanent copies of a ticket's photos.
     //   GET  /evidence/status                      footprint + VAI image cache size     [provision / read token]
-    //   POST /evidence/backfill {budget?, reset?}  copy open tickets' images, resumable [provision token]
+    //   POST /evidence/backfill {budget?, reset?, resolved?}  copy open (+resolved) tickets' images [provision token]
     //   GET  /evidence?ticket=INC-…                one ticket's kept images             [signed in (view) / read token]
     //   GET  /evidence/{id}                        one kept image                       [signed in (view) / read token]
     if (($seg[0] ?? '') === 'evidence') {
@@ -243,7 +243,7 @@ try {
             $in = json_decode(file_get_contents('php://input') ?: '', true) ?: [];
             $budget = max(5.0, min(50.0, (float) ($in['budget'] ?? 45)));
             @set_time_limit((int) $budget + 45);
-            Response::ok(TicketEvidence::backfill($evPdo, $config, $budget, !empty($in['reset'])));
+            Response::ok(TicketEvidence::backfill($evPdo, $config, $budget, !empty($in['reset']), !empty($in['resolved'])));
         }
         if ($sub === 'status' && $method === 'GET') {
             $given = $token();

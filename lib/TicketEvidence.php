@@ -537,8 +537,9 @@ SQL);
      * Copy what is still retrievable for open / ongoing incident tickets, oldest
      * first, within $budget seconds. Resumable (storage/evidence_backfill.json);
      * call again while done = false. $reset starts over (already-kept images are skipped).
+     * $resolved = true also covers resolved tickets (they still exist and keep their photos).
      */
-    public static function backfill(PDO $pdo, array $config, float $budget = 45.0, bool $reset = false): array
+    public static function backfill(PDO $pdo, array $config, float $budget = 45.0, bool $reset = false, bool $resolved = false): array
     {
         if (!self::$ready) {
             return ['done' => true, 'error' => 'ticket_evidence table not migrated'];
@@ -548,8 +549,9 @@ SQL);
         $s  = !$reset && is_file($f) ? (json_decode((string) @file_get_contents($f), true) ?: []) : [];
         $s += ['cursor' => 0, 'tickets' => 0, 'started' => date('c')] + self::blank();
         unset($s['partial']);
+        $open = $resolved ? '' : "AND COALESCE(NULLIF(status, ''), 'open') <> 'resolved'";
         $sel = $pdo->prepare("SELECT id, ticket_no FROM events WHERE ticket_no IS NOT NULL AND ticket_no <> ''
-            AND COALESCE(NULLIF(status, ''), 'open') <> 'resolved' AND id > :c ORDER BY id LIMIT 50");
+            {$open} AND id > :c ORDER BY id LIMIT 50");
         $run = self::blank();
         $done = false;
         while (microtime(true) < $deadline) {
@@ -581,7 +583,7 @@ SQL);
         $s['done'] = $done;
         @file_put_contents($f, json_encode($s, JSON_UNESCAPED_SLASHES), LOCK_EX);
         $left = $pdo->prepare("SELECT COUNT(*) FROM events WHERE ticket_no IS NOT NULL AND ticket_no <> ''
-            AND COALESCE(NULLIF(status, ''), 'open') <> 'resolved' AND id > :c");
+            {$open} AND id > :c");
         $left->execute(['c' => (int) $s['cursor']]);
         return ['done' => $done, 'this_call' => $run + ['stopped_mid_ticket' => $partial],
                 'totals' => $s, 'tickets_left' => (int) $left->fetchColumn()];
