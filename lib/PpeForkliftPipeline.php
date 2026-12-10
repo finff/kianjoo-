@@ -149,6 +149,13 @@ final class PpeForkliftPipeline
                 $lastDone = (int) $r['id'];
                 continue;
             }
+            // Forklift switched off for this camera (lib/CamDetect.php): no AI review, no ticket.
+            require_once __DIR__ . '/CamDetect.php';
+            if (!CamDetect::on($this->config, $label, 'forklift')) {
+                $stats['skipped_zone']++;
+                $lastDone = (int) $r['id'];
+                continue;
+            }
             $loc = $this->locationOf($label, $r);
             $ts  = strtotime(EventStore::at($r)) ?: time();   // detection time (episodes / tickets)
 

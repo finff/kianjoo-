@@ -303,6 +303,10 @@ final class Behaviour
                 $cleanCams[] = (string) $k;
             }
         }
+        // Per-camera switches (lib/CamDetect.php): loitering / group / idle = behaviour, the proxy = cleaning.
+        require_once __DIR__ . '/CamDetect.php';
+        $scope     = array_values(array_filter($scope, fn ($c) => CamDetect::on($this->config, (string) $c, 'behaviour')));
+        $cleanCams = array_values(array_filter($cleanCams, fn ($c) => CamDetect::on($this->config, (string) $c, 'cleaning')));
         $cams = array_values(array_unique(array_merge($scope, $cleanCams)));
         if (!$cams || empty($this->cfg['enabled'])) {
             return 0;

@@ -96,6 +96,9 @@ final class EventStore
         // forklift zone, restricted zone, behaviour) — they would re-judge it from
         // the case name (e.g. auto-resolve a "forklift …" case as a logged forklift).
         $custom = $this->str($payload, 'msgSource') === 'customDetect';
+        // Per-camera detection switches (lib/CamDetect.php); custom detections carry their own camera list.
+        require_once __DIR__ . '/CamDetect.php';
+        $camRule = $custom ? array_fill_keys(array_keys(CamDetect::MODULES), true) : CamDetect::rule($this->cfg, (string) $stream);
 
         // PPE area rule: a person at a location that requires PPE they are not
         // wearing is tagged PpeMissing → classified, titled and alerted as PPE.
@@ -133,7 +136,7 @@ final class EventStore
             'policy_desc' => $this->str($payload, 'policyDesc') ?? '',
             'decoded'     => $decoded['map'],
         ];
-        if (!$custom && (!empty($this->cfg['forklift']['zones']) || preg_match('/fork.?lift/i', implode(' ', array_slice($fkProbe, 0, 4))))) {
+        if (!$custom && $camRule['forklift'] && (!empty($this->cfg['forklift']['zones']) || preg_match('/fork.?lift/i', implode(' ', array_slice($fkProbe, 0, 4))))) {
             require_once __DIR__ . '/Forklift.php';
             [$fkRec, $fkZone] = (new Forklift($this->pdo, $this->cfg, $this))
                 ->applies($fkProbe, $stream, $this->str($payload, 'deviceName'));
@@ -202,6 +205,17 @@ final class EventStore
                 $decoded['map'] = Behaviour::tag($decoded['map'], $behKind[0], $behKind[1]);
             } else {
                 $behKind = null;
+            }
+        }
+
+        // Detection type switched off for this camera: stored (audit, attendance, movement)
+        // but tagged CamOff, resolved, and kept out of alerts / episodes / lists (lib/CamDetect.php).
+        $camOff = null;
+        if (!$custom && in_array(false, $camRule, true)) {
+            $offMod = CamDetect::moduleOf(['decoded' => $decoded['map'], 'attributes' => $attributesRaw] + $fkProbe);
+            if (!($camRule[$offMod] ?? true)) {
+                $camOff = $offMod;
+                $decoded['map']['CamOff'] = $offMod;
             }
         }
 
@@ -299,7 +313,7 @@ final class EventStore
             }
         }
 
-        if ($raJudge !== null) {
+        if ($raJudge !== null && $camRule['intr']) {
             try {
                 (new Restricted($this->pdo, $this->cfg, $this))->record($eventId, $row, $raZone, $raJudge);
             } catch (Throwable $e) {
@@ -320,7 +334,7 @@ final class EventStore
                 error_log('[ppe] ' . $e->getMessage());
             }
         }
-        if ($behKind !== null) {
+        if ($behKind !== null && ($camRule[$behKind[0] === 'cleaning' ? 'cleaning' : 'behaviour'] ?? true)) {
             try {
                 (new Behaviour($this->pdo, $this->cfg, $this))->record($eventId, $row, $behKind[0], $behKind[1]);
             } catch (Throwable $e) {
@@ -329,7 +343,18 @@ final class EventStore
         }
 
         $this->pruneIfNeeded();
-        if (!$this->silent) {
+        if ($camOff !== null) {
+            // Switched off for this camera: resolved at once, never escalated, no alert / review /
+            // webhook / stranger alert / forward (the detection stays for audit + attendance).
+            try {
+                // No acked_at / resolved_at: not an operator response, so response-time KPIs ignore it.
+                $this->pdo->prepare("UPDATE events SET status = 'resolved', esc_level = 3, esc_min = 0 WHERE id = :id")
+                    ->execute(['id' => $eventId]);
+                $row['status'] = 'resolved';
+            } catch (Throwable $e) {
+                error_log('[cam-detect] resolve: ' . $e->getMessage());
+            }
+        } elseif (!$this->silent) {
             $this->forwardFirebase($stream, $payload);
             $this->forwardWestarAI($payload);
             // One alert per episode: a detection that joined an open episode is
@@ -404,6 +429,12 @@ final class EventStore
         if (!empty($f['to'])) {
             $where[]      = 'trigger_at <= :to';
             $params['to'] = $f['to'];
+        }
+        // Detections switched off for their camera (lib/CamDetect.php) stay out of lists / KPIs;
+        // a person's own history (person_id) still shows them, like attendance and movement.
+        if (empty($f['person_id']) && empty($f['with_off'])) {
+            require_once __DIR__ . '/CamDetect.php';
+            $where[] = CamDetect::VISIBLE_SQL;
         }
 
         $sql = 'SELECT * FROM events';
@@ -733,7 +764,8 @@ final class EventStore
     {
         require_once __DIR__ . '/DashboardMapper.php';
         $from = date('Y-m-d H:i:s', time() - 86400);
-        $stmt = $this->pdo->prepare('SELECT * FROM events WHERE trigger_at >= :f ORDER BY trigger_at DESC, id DESC LIMIT 3000');
+        require_once __DIR__ . '/CamDetect.php';
+        $stmt = $this->pdo->prepare('SELECT * FROM events WHERE trigger_at >= :f AND ' . CamDetect::VISIBLE_SQL . ' ORDER BY trigger_at DESC, id DESC LIMIT 3000');
         $stmt->execute(['f' => $from]);
         $rows = array_map([$this, 'hydrate'], $stmt->fetchAll());
 
@@ -811,6 +843,7 @@ final class EventStore
                     COUNT(*) c, MAX(trigger_at) last
              FROM events
              WHERE trigger_at >= :f AND policy_name IS NOT NULL AND policy_name <> ''
+               AND (decoded_json IS NULL OR decoded_json NOT LIKE '%\"CamOff\":%')
              GROUP BY stream, device_serial, policy_name, trigger_image_type, event_type
              ORDER BY c DESC"
         );

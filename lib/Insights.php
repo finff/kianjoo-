@@ -13,6 +13,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/DashboardMapper.php';
 require_once __DIR__ . '/EventStore.php';
+require_once __DIR__ . '/CamDetect.php';
 
 final class Insights
 {
@@ -27,7 +28,8 @@ final class Insights
         $stmt = $pdo->prepare(
             'SELECT stream, trigger_image_type, event_type, policy_name, policy_desc,
                     alert_level, decoded_json, received_at, trigger_at
-             FROM events WHERE trigger_at >= :f ORDER BY trigger_at DESC, id DESC LIMIT 5000'
+             FROM events WHERE trigger_at >= :f AND ' . CamDetect::VISIBLE_SQL . '
+             ORDER BY trigger_at DESC, id DESC LIMIT 5000'
         );
         $stmt->execute(['f' => $from]);
 
@@ -265,7 +267,8 @@ final class Reporter
     {
         $days = ['daily' => 1, 'weekly' => 7, 'monthly' => 30][$period] ?? 7;
         $from = date('Y-m-d H:i:s', time() - $days * 86400);
-        $stmt = $pdo->prepare('SELECT * FROM events WHERE trigger_at >= :f ORDER BY trigger_at DESC, id DESC LIMIT 500');
+        $stmt = $pdo->prepare('SELECT * FROM events WHERE trigger_at >= :f AND ' . CamDetect::VISIBLE_SQL
+            . ' ORDER BY trigger_at DESC, id DESC LIMIT 500');
         $stmt->execute(['f' => $from]);
 
         require_once __DIR__ . '/DashboardMapper.php';

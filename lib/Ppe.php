@@ -31,6 +31,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/EventStore.php';
 require_once __DIR__ . '/Attendance.php';
 require_once __DIR__ . '/Cleaning.php';
+require_once __DIR__ . '/CamDetect.php';
 
 final class Ppe
 {
@@ -319,6 +320,10 @@ final class Ppe
      */
     public static function check(array $dec, string $location, int $ts, array $config, string $policyText, ?string $stream = null): array
     {
+        // PPE switched off for this camera (Settings → Cameras & RTSP → Detections per camera).
+        if ($stream !== null && $stream !== '' && !CamDetect::on($config, $stream, 'ppe')) {
+            return ['eval' => null, 'req' => null];
+        }
         $req = ($location !== '' || $stream !== null) ? self::requirement($location, $ts, $config, $stream) : ['items' => [], 'schedule' => null];
         $req['items'] = array_values(array_unique(array_merge($req['items'], self::customItems($policyText))));
         if (!$req['items']) {
@@ -345,6 +350,9 @@ final class Ppe
     {
         $cams = (array) ($config['ppe']['cams'] ?? []);
         if (!$cams || trim((string) $stream) === '') {
+            return null;
+        }
+        if (!CamDetect::on($config, $stream, 'ppe')) {
             return null;
         }
         $k = EventStore::streamLabel((string) $stream);

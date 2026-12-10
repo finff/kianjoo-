@@ -24,6 +24,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/SenseApi.php';
 require_once __DIR__ . '/EventStore.php';
+require_once __DIR__ . '/CamDetect.php';
 
 final class VaiEvents
 {
@@ -376,7 +377,9 @@ final class VaiEvents
                         // Forklift filter (AI): VAI's forklift rule flags anyone in the zone — keep
                         // only people actually on / operating a forklift.
                         $aiFk = null;
-                        if ($fkFilter && self::isForkliftTpl($tpl)) {
+                        // Forklift switched off for this camera (lib/CamDetect.php): stored suppressed, no AI spend.
+                        $rCam = (string) (($r['deviceName'] ?? '') ?: ($devices[(string) ($r['deviceId'] ?? '')] ?? '') ?: ($r['deviceId'] ?? ''));
+                        if ($fkFilter && self::isForkliftTpl($tpl) && CamDetect::on($this->config, $rCam, 'forklift')) {
                             $aiFk = $this->verifyForklift($api, $r);
                             if ($aiFk === null) {
                                 if ($this->verifyErr !== 'budget') {

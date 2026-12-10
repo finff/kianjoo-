@@ -311,6 +311,23 @@
 .kjs-bi-table .kjs-switch.is-on::after { transform: translateX(16px); }
 .kjs-bi-row.is-off .kjs-cell-name { color: var(--kj-text-2); }
 
+/* ── Cameras & RTSP → Detections per camera (cam_detect) ── */
+.kjs-cdt-table td { vertical-align: middle; }
+.kjs-cdt-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.kjs-cdt-note { display: inline-flex; align-items: center; gap: 4px; font-size: var(--kj-fs-xs); color: var(--kj-text-2); }
+.kjs-cdt-note .kj-ico { width: 14px; height: 14px; flex-shrink: 0; }
+.kjs-cdt-act { width: 1%; white-space: nowrap; text-align: right; }
+.kjs-cdt-row.is-open > td { border-bottom-color: transparent; }
+.kjs-cdt-detail > td { background: var(--kj-surface-2, transparent); padding-top: 0; }
+.kjs-cdt-panel { display: grid; gap: var(--kj-s-3, 12px); padding: var(--kj-s-2, 8px) 0; }
+.kjs-cdt-panel .kjs-row-extra { display: grid; gap: 6px; margin-top: 6px; }
+.kjs-cdt-panel .kjs-switch { flex-shrink: 0; }
+@media (max-width: 720px) {
+  .kjs-cdt-table thead { display: none; }
+  .kjs-cdt-table tr, .kjs-cdt-table td { display: block; width: auto; }
+  .kjs-cdt-act { text-align: left; }
+}
+
 /* Network access (Settings → Network access) */
 .kjs-ipa-list { margin: 0; padding-left: 18px; display: grid; gap: 6px; font-size: var(--kj-fs-sm); color: var(--kj-text-2); }
 .kjs-ipa-list code { font-size: 12px; }

@@ -608,12 +608,12 @@
       var name = String(r.name), pill = PILL[r.state] || ['Unknown', ''], pr = S.probe[name] || null;
       var probe = !pr ? '' : (pr.busy ? '<span class="kjs-muted">Probing…</span>' : (pr.ready ? chip('✓ frame' + (pr.ms != null && pr.ms !== '' ? ' ' + (n0(pr.ms) / 1000).toFixed(1) + ' s' : ''), 'success') : chip('✗ ' + (pr.error || 'no frame'), 'danger')));
       var snap = pr && pr.snap ? '<img class="kjs-snap" src="' + esc(pr.snap) + '" alt="Bridge snapshot of ' + esc(name) + '" data-kj-modal="image:' + esc(encodeURIComponent(pr.snap)) + '">' : '';
-      return '<tr><td><button type="button" class="kjs-click" data-kj-modal="camera:' + esc(encodeURIComponent(name)) + '"><span class="kjs-cell-name">' + esc(name) + '</span><div class="kjs-cell-sub">' + esc(r.fleetName || '—') + '</div></button></td>' +
+      return '<tr><td><button type="button" class="kjs-click" data-kj-modal="camera:' + esc(encodeURIComponent(name)) + '"><span class="kjs-cell-name">' + esc(name) + '</span><div class="kjs-cell-sub">' + esc([P.camLoc ? P.camLoc(name) : '', r.fleetName].filter(Boolean).join(' · ') || '—') + '</div></button></td>' +
         '<td class="kjs-mono">' + esc(mask(r.source) || '— (source unknown)') + '</td>' +
         '<td>' + chip(r.origin === 'fleet' ? 'VisionAI' : (r.origin === 'manual' ? 'Manual' : 'Bridge only'), r.origin === 'manual' ? 'purple' : '') + '</td>' +
         '<td>' + chip(pill[0], pill[1], true) + '</td>' +
         '<td><div class="kjs-btns">' + (r.state !== 'direct' ? btn('probe', pr && pr.busy ? 'Probing…' : 'Probe', 'scan-eye', 'kj-btn-ghost kj-btn-sm', name, pr && pr.busy ? ' disabled' : '') : '') +
-          probe + snap + (r.origin === 'manual' ? btn('src-remove', 'Remove', 'trash-2', 'kj-btn-ghost kj-btn-sm', name) : '') + '</div></td></tr>';
+          probe + snap + cdtGotoBtn(name) + (r.origin === 'manual' ? btn('src-remove', 'Remove', 'trash-2', 'kj-btn-ghost kj-btn-sm', name) : '') + '</div></td></tr>';
     });
     var table = rows.length ? '<div class="kj-table-wrap"><table class="kj-table kjs-table"><thead><tr><th>Stream</th><th>Source</th><th>Origin</th><th>State</th><th>Probe</th></tr></thead><tbody>' + rows.join('') + '</tbody></table></div>'
       : P.h.emptyState({ icon: 'video-off', title: lb ? 'No RTSP sources yet' : 'Loading sources…', text: bs.cfg ? 'Cameras with an RTSP URL in VisionAI appear here automatically, or add a manual source below.' : 'Set the public base URL above, save, then test the bridge.',
@@ -635,7 +635,7 @@
       actions: btn('net-run', S.netBusy ? 'Testing…' : 'Run network test', 'gauge', 'kj-btn-secondary kj-btn-sm', '', S.netBusy ? ' disabled' : ''),
       body: (netRows.length ? '<div class="kj-table-wrap"><table class="kj-table"><thead><tr><th>Target</th><th class="kj-num">TCP</th><th class="kj-num">Loss</th><th class="kj-num">TTFB</th><th class="kj-num">Throughput</th><th>Result</th><th></th></tr></thead><tbody>' + netRows.join('') + '</tbody></table></div>' : '') + msgLine('net') });
     // Connection accounts / passwords (SenseStudio, Vision AI, relay) are admin only.
-    return sec(m, chip(bs.text.split(' · ')[0], bs.tone, true), kpis + (isTopAdmin() ? '<div class="kjs-grid-2">' + sense + vai + relay + '</div>' : '') + live + sources + playbackCard(st, src) + net);
+    return sec(m, chip(bs.text.split(' · ')[0], bs.tone, true), kpis + (isTopAdmin() ? '<div class="kjs-grid-2">' + sense + vai + relay + '</div>' : '') + live + sources + biWrap('camdet') + playbackCard(st, src) + net);
   };
 
   /* ── Violation playback (agent B): NVR / camera RTSP playback, lib/Playback.php ── */
@@ -2408,7 +2408,7 @@
         table + (area ? '<div class="kjs-rows">' + area + '</div>' : '') +
         '' });
   }
-  var BI = { fka: function () { return aiCamCard('fka'); }, cla: function () { return aiCamCard('cla'); }, ppe: ppeCard };
+  var BI = { fka: function () { return aiCamCard('fka'); }, cla: function () { return aiCamCard('cla'); }, ppe: ppeCard, camdet: function () { return camDetCard(); } };
   function builtInChecks() {
     if (!S.data.settings) return S.err.settings ? errBox('settings', 'built-in checks') : '<div class="kjs-card">' + skel(3) + '</div>';
     return '<h4 class="kjs-bi-head">Built-in checks</h4><div class="kjs-grid-2">' + biWrap('fka') + biWrap('cla') + '</div>' + biWrap('ppe') + '<h4 class="kjs-bi-head">Your detections</h4>';
@@ -2465,6 +2465,127 @@
     var L = el.getAttribute('data-arg'), cur = (S.data.settings || {}).ppe_rules || {}, next = {};
     Object.keys(cur).forEach(function (x) { if (x !== L) next[x] = cur[x]; });
     biSave('ppe', { ppe_rules: next }, 'Removed the area rule for ' + L);
+  };
+
+  /* ── Detections per camera (Cameras & RTSP) — app_settings cam_detect {camKey → {module: bool}}, absent = on.
+   *    Off = stored for audit / attendance / movement but no alert, ticket, episode or list entry (lib/CamDetect.php).
+   *    PPE items reuse ppe_cams {camKey → {on, items[], ai}}: a selected item is required at that camera. ── */
+  var CDT_MODS = [
+    ['face', 'Face recognition', 'scan-face', 'Stranger / blacklist alerts and face detections in lists.'],
+    ['ppe', 'PPE', 'hard-hat', 'PPE violations from this camera; pick the items required here.'],
+    ['forklift', 'Forklift', 'forklift', 'Forklift detections and zone violations (and their AI check).'],
+    ['behaviour', 'Behaviour', 'activity', 'Fight, fall, loitering and abnormal behaviour.'],
+    ['intr', 'Restricted area / intrusion', 'shield-alert', 'Zone entries and boundary crossings.'],
+    ['fire', 'Fire & smoke', 'flame', 'Fire, smoke and smoking detections.'],
+    ['cleaning', 'Cleaning', 'spray-can', 'Cleaning activity (policy, schedule proxy and AI check).']
+  ];
+  function cdtMap() { var c = (S.data.settings || {}).cam_detect; return c && typeof c === 'object' && !Array.isArray(c) ? c : {}; }
+  function cdtRule(c) {
+    var m = cdtMap(), r = m[c.value] || (c.alias ? m[c.alias] : null) || {}, out = {};
+    CDT_MODS.forEach(function (d) { out[d[0]] = r[d[0]] !== false; });
+    return out;
+  }
+  function cdtPpe(c) { var p = ppeCams(), r = p[c.value] || (c.alias ? p[c.alias] : null); return r && r.on ? (r.items || []) : []; }
+  function cdtToday(c) {
+    var t = (S.data.settings || {}).cam_detect_today || {}, a = t[c.value] || {}, b = c.alias ? (t[c.alias] || {}) : {}, out = {};
+    CDT_MODS.forEach(function (d) { var n = n0(a[d[0]]) + n0(b[d[0]]); if (n) out[d[0]] = n; });
+    return out;
+  }
+  function cdtName(c) { var loc = P.camLabel ? P.camLabel(c.value) : ''; return loc && camKey(loc) !== camKey(c.value) ? loc : (c.label || c.value.toUpperCase()); }
+  function cdtSummary(c) {
+    var r = cdtRule(c), off = CDT_MODS.filter(function (d) { return !r[d[0]]; }), its = cdtPpe(c), out = '';
+    out += off.length ? off.map(function (d) { return chip(d[1] + ' off', 'warn', true); }).join('') : chip('All detections on', 'success', true);
+    if (r.ppe) out += chip(its.length ? 'PPE: ' + its.map(function (i) { return PPE_SHORT[i] || i; }).join(', ') + ' only' : 'PPE: no items required', its.length ? 'info' : '');
+    if (!r.face) out += '<span class="kjs-cdt-note">' + ico('info') + 'Face alerts off — attendance and movement still recorded</span>';
+    return '<div class="kjs-cdt-chips">' + out + '</div>';
+  }
+  function cdtPanel(c) {
+    var r = cdtRule(c), its = cdtPpe(c), today = cdtToday(c), k = c.value;
+    var mods = CDT_MODS.map(function (d) {
+      var on = r[d[0]], n = today[d[0]];
+      var sub = d[3] + (d[0] === 'face' && !on ? ' Face alerts off — attendance and movement are still recorded from this camera.' : '') +
+        (n ? ' ' + n + ' suppressed today.' : '');
+      var extra = '';
+      if (d[0] === 'ppe') {
+        extra = '<div class="kjs-opts kjs-bi-items">' + Object.keys(PPE_SHORT).map(function (i) {
+          var sel = its.indexOf(i) >= 0;
+          return '<button type="button" class="kjs-opt' + (sel ? ' is-on' : '') + '" aria-pressed="' + sel + '" data-kjs-act="cdt-item" data-arg="' + esc(k + '|' + i) + '"' + (on ? '' : ' disabled') + '>' + esc(PPE_SHORT[i]) + '</button>';
+        }).join('') + '</div><div class="kjs-muted">' + esc(on ? (its.length ? 'Only the selected items are required here — an item left out never raises a PPE alert at this camera.' : 'No item selected — PPE compliance is not checked at this camera.') : 'PPE is off for this camera — nothing is checked or alerted.') + '</div>';
+      }
+      return row(d[2], d[1], sub, sw('cdt-mod', on, k + '|' + d[0], d[1] + ' on ' + cdtName(c)), extra);
+    }).join('');
+    return '<div class="kjs-cdt-panel"><div class="kjs-rows">' + mods + '</div>' +
+      '<div class="kjs-btns">' + btn('cdt-apply', 'Apply to today’s open alerts', 'check-check', 'kj-btn-secondary kj-btn-sm', k) +
+      '<span class="kjs-muted">Changes apply to new detections at once. This also resolves today’s still-open alerts of a switched-off type (you confirm first).</span></div></div>';
+  }
+  function camDetCard() {
+    var st = S.data.settings;
+    if (!st) return '';
+    var cams = camChoices(), offN = 0;
+    var rows = cams.map(function (c) {
+      var r = cdtRule(c), anyOff = CDT_MODS.some(function (d) { return !r[d[0]]; }), open = S.cdtOpen === c.value;
+      if (anyOff) offN++;
+      return '<tr class="kjs-cdt-row' + (open ? ' is-open' : '') + '"><td><span class="kjs-cell-name">' + esc(cdtName(c)) + '</span><div class="kjs-cell-sub">' + esc(camSub(c)) + '</div></td>' +
+        '<td>' + cdtSummary(c) + '</td>' +
+        '<td class="kjs-cdt-act">' + btn('cdt-open', open ? 'Close' : 'Detections', open ? 'chevron-up' : 'sliders-horizontal', 'kj-btn-ghost kj-btn-sm', c.value, ' aria-expanded="' + open + '"') + '</td></tr>' +
+        (open ? '<tr class="kjs-cdt-detail"><td colspan="3">' + cdtPanel(c) + '</td></tr>' : '');
+    });
+    var table = rows.length ? '<div class="kj-table-wrap"><table class="kj-table kjs-table kjs-cdt-table"><thead><tr><th>Camera</th><th>Detections</th><th></th></tr></thead><tbody>' + rows.join('') + '</tbody></table></div>'
+      : P.h.emptyState({ icon: 'video-off', title: 'No cameras yet', text: 'Cameras appear here once the Vision AI fleet, a live source or a detection names them.' });
+    return card({ icon: 'sliders-horizontal', tone: offN ? 'warn' : 'success', title: 'Detections per camera',
+      sub: offN ? offN + ' camera' + (offN === 1 ? ' has' : 's have') + ' detection types switched off' : 'Every detection type is on for every camera',
+      body: '<div class="kjs-muted">Switch a detection type off for one camera — e.g. no vest alerts at the oven. Its detections are kept for audit (and face sightings still count for attendance and movement) but raise no alert, e-mail, Telegram, ticket or escalation and are left out of detection lists, KPIs and the daily report. Saved at once.</div>' + table });
+  }
+  function cdtChoice(name) { var k = camKey(name); return camChoices().filter(function (c) { return c.value === k || c.alias === k; })[0] || null; }
+  /* RTSP sources row → its "Detections per camera" row (opened + scrolled into view) */
+  function cdtGotoBtn(name) {
+    var c = cdtChoice(name); if (!c) return '';
+    var r = cdtRule(c), off = CDT_MODS.filter(function (d) { return !r[d[0]]; }).length;
+    return btn('cdt-goto', off ? 'Detections · ' + off + ' off' : 'Detections', 'sliders-horizontal', 'kj-btn-ghost kj-btn-sm', c.value, ' title="' + esc(cdtName(c)) + ' — detection types"');
+  }
+  ACT['cdt-goto'] = function (el) {
+    S.cdtOpen = el.getAttribute('data-arg'); biPaint('camdet');
+    var w = S.el && S.el.querySelector('[data-kjs-bi="camdet"] .kjs-cdt-row.is-open');
+    if (w && w.scrollIntoView) w.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  };
+  function cdtFind(k) { return camChoices().filter(function (c) { return c.value === k; })[0] || { value: k, alias: '', label: k.toUpperCase() }; }
+  ACT['cdt-open'] = function (el) { var k = el.getAttribute('data-arg'); S.cdtOpen = S.cdtOpen === k ? '' : k; biPaint('camdet'); };
+  ACT['cdt-mod'] = function (el) {
+    var a = String(el.getAttribute('data-arg') || ''), i = a.lastIndexOf('|'), c = cdtFind(a.slice(0, i)), mod = a.slice(i + 1);
+    var cur = cdtMap(), next = {}, r = cdtRule(c), label = (CDT_MODS.filter(function (d) { return d[0] === mod; })[0] || [mod, mod])[1];
+    Object.keys(cur).forEach(function (x) { if (x !== c.value && x !== c.alias) next[x] = cur[x]; });
+    r[mod] = !r[mod];
+    if (CDT_MODS.some(function (d) { return !r[d[0]]; })) next[c.value] = r;   // stored under the canonical key; absent = all on
+    biSave('camdet', { cam_detect: next }, label + (r[mod] ? ' on' : ' off') + ' for ' + cdtName(c) + (r[mod] ? '' : (mod === 'face' ? ' — attendance still recorded' : '')));
+  };
+  ACT['cdt-item'] = function (el) {
+    var a = String(el.getAttribute('data-arg') || ''), i = a.lastIndexOf('|'), c = cdtFind(a.slice(0, i)), it = a.slice(i + 1);
+    var cur = ppeCams(), next = {}, base = cur[c.value] || (c.alias ? cur[c.alias] : null) || { on: false, items: [], ai: false };
+    Object.keys(cur).forEach(function (x) { if (x !== c.value && x !== c.alias) next[x] = { on: !!cur[x].on, items: (cur[x].items || []).slice(), ai: !!cur[x].ai }; });
+    var items = base.on ? (base.items || []).slice() : [], j = items.indexOf(it);
+    if (j >= 0) items.splice(j, 1); else items.push(it);
+    var r = { on: items.length > 0, items: items.length ? items : (base.items || []).slice(), ai: !!base.ai };
+    if (r.on || r.ai) next[c.value] = r;   // one rule per camera (canonical key; the live-label alias resolves to it)
+    biSave('camdet', { ppe_cams: next }, (PPE_SHORT[it] || it) + (j >= 0 ? ' no longer required' : ' required') + ' at ' + cdtName(c));
+  };
+  ACT['cdt-apply'] = function (el) {
+    var c = cdtFind(el.getAttribute('data-arg'));
+    el.disabled = true;
+    post('/cam-detect/apply', { dry: true }).then(function (d) {
+      el.disabled = false;
+      var n = n0(d && d.matched), mine = ((d && d.byCam) || {})[c.value] || {}, here = 0;
+      Object.keys(mine).forEach(function (m) { here += n0(mine[m]); });
+      if (!n) { toast('No open alerts today match a switched-off detection type'); return; }
+      confirmDo({ title: 'Resolve ' + n + ' open alert' + (n === 1 ? '' : 's') + '?', icon: 'check-check', confirm: 'Resolve ' + n,
+        text: n + ' of today’s open or acknowledged alerts' + (here && here !== n ? ' (' + here + ' at ' + cdtName(c) + ')' : '') + ' are of a detection type now switched off for their camera, or a PPE item no longer required there. They will be resolved and marked as suppressed in their history. Tickets already raised stay in the register.' },
+        function () {
+          post('/cam-detect/apply', {}).then(function (r) {
+            toast('Resolved ' + n0(r && r.resolved) + ' alert' + (n0(r && r.resolved) === 1 ? '' : 's'));
+            var a = A(); if (a && a.fetchFeed) a.fetchFeed();
+            load('settings').then(function () { biPaint('camdet'); });
+          }, function (e) { toast((e && e.message) || 'Not applied', 'danger'); });
+        });
+    }, function (e) { el.disabled = false; toast((e && e.message) || 'Request failed', 'danger'); });
   };
   /* number / key fields of the built-in cards: saved on change (blur / Enter) */
   function biInput(t) {

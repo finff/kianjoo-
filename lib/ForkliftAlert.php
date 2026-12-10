@@ -112,6 +112,10 @@ final class ForkliftAlert
         if (empty($o['auto'])) {
             return false;
         }
+        require_once __DIR__ . '/CamDetect.php';
+        if (!CamDetect::on($config, (string) ($rec['stream'] ?? ''), 'forklift')) {
+            return false;   // forklift switched off for this camera — no AI spend
+        }
         $cams = array_filter(array_map(static fn ($c) => EventStore::streamLabel((string) $c), (array) ($o['cams'] ?? [])));
         if ($cams && !in_array((string) ($rec['stream'] ?? ''), $cams, true)) {
             return false;

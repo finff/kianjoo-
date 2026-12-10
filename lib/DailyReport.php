@@ -859,7 +859,9 @@ final class DailyReport
               . ' alert_level, person_name, person_id, similarity, trigger_time, received_at, trigger_at, status, assignee, acked_at,'
               . ' resolved_at, severity_override, ticket_no, ticketed_at, feed_kind, msg_source, attributes_json, decoded_json,'
               . " CASE WHEN raw_json LIKE '%\"targetValue\":\"-99\"%' OR raw_json LIKE '%\"targetValue\":-99%' THEN 1 ELSE 0 END AS raw99"
-              . ' FROM events WHERE trigger_at >= :f AND trigger_at < :t ORDER BY trigger_at, id LIMIT ' . self::MAX_SCAN;
+              . ' FROM events WHERE trigger_at >= :f AND trigger_at < :t'
+              . " AND (decoded_json IS NULL OR decoded_json NOT LIKE '%\"CamOff\":%')"   // switched off per camera (lib/CamDetect.php)
+              . ' ORDER BY trigger_at, id LIMIT ' . self::MAX_SCAN;
         $st = $pdo->prepare($sql);
         $st->execute(['f' => $from, 't' => $to]);
 

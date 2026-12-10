@@ -82,6 +82,9 @@ final class IncidentGroups
         ]);
         $cam = EventStore::streamLabel((string) (($e['stream'] ?? '') ?: ($e['device_serial'] ?? '')));
         $verdict = (string) (($dec['RaVerdict'] ?? '') ?: ($dec['FkVerdict'] ?? ''));
+        if (($dec['CamOff'] ?? '') !== '') {
+            $mod = 'off:' . $mod;   // switched off for the camera (lib/CamDetect.php): never joins a live episode
+        }
         return sha1(implode('|', [$mod, strtolower(trim((string) ($e['policy_name'] ?? ''))), $cam,
             trim((string) ($e['person_id'] ?? '')), $verdict]));
     }

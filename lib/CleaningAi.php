@@ -118,7 +118,9 @@ final class CleaningAi
     public static function cameraEnabled(array $config, string $camera): bool
     {
         $o = self::opt($config);
-        return $o['auto'] && (!$o['cams'] || in_array(EventStore::streamLabel($camera), $o['cams'], true));
+        require_once __DIR__ . '/CamDetect.php';
+        return $o['auto'] && (!$o['cams'] || in_array(EventStore::streamLabel($camera), $o['cams'], true))
+            && CamDetect::on($config, $camera, 'cleaning');   // cleaning switched off for this camera (lib/CamDetect.php)
     }
 
     /** Seconds between checks per camera. */

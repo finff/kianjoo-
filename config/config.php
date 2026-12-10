@@ -537,6 +537,10 @@ foreach (LiveBridge::fleetRows($config, false) as $r) {
     }
 }
 $config['ppe']['aliases'] = $ppeAlias;
+// Per-camera detection switches (Settings → Cameras & RTSP → Detections per camera):
+// {camKey → {face, ppe, forklift, behaviour, intr, fire, cleaning}}, absent = on. lib/CamDetect.php.
+require_once APP_ROOT . '/lib/CamDetect.php';
+$config['cam_detect'] = CamDetect::sanitize($app['cam_detect'] ?? []);
 
 // Restricted zones (Settings → Restricted Zones): camera stream key → zone
 // name, restricted hours ("always" or "HH:MM-HH:MM") and the staff IDs /

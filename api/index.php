@@ -2177,6 +2177,22 @@ try {
         ]);
     }
 
+    // POST /cam-detect/apply {dry?} → re-apply the per-camera detection switches to today's
+    // open / acknowledged detections (resolve + tag CamOff, history entry). [signed in + settings, or provision token]
+    if ($route === '/cam-detect/apply' && $method === 'POST') {
+        require_once APP_ROOT . '/lib/Auth.php';
+        require_once APP_ROOT . '/lib/CamDetect.php';
+        $pa = $provisionAdmin();
+        if ($pa === null && !Auth::can('settings')) {
+            Response::error('Settings permission required.', 403);
+        }
+        $actor = (string) (($pa ?? Auth::user() ?? [])['name'] ?? 'Admin');
+        session_write_close();
+        $in  = json_decode(file_get_contents('php://input') ?: '', true) ?: [];
+        $pdo = Database::connect($config['storage']);
+        Response::ok(CamDetect::apply($pdo, $config, new EventStore($pdo, $config), !empty($in['dry']), $actor ?: 'Admin'));
+    }
+
     if ($route === '/settings') {
         $requireToken($config['auth']['read_token']);
         $file = APP_ROOT . '/storage/app_settings.json';
@@ -2361,6 +2377,15 @@ try {
                 if (array_filter($old) != array_filter($new)) {
                     @unlink(APP_ROOT . '/storage/ppe_cursor.json');
                 }
+            }
+            // Per-camera detection switches (Cameras & RTSP → Detections per camera, lib/CamDetect.php):
+            // {camKey → {face, ppe, forklift, behaviour, intr, fire, cleaning}} replaces the stored map.
+            if (isset($in['cam_detect']) && is_array($in['cam_detect'])) {
+                require_once APP_ROOT . '/lib/Auth.php';
+                if ($provisionAdmin() === null && !Auth::can('settings')) {
+                    Response::error('Settings permission required to change camera detections.', 403);
+                }
+                $out['cam_detect'] = (object) CamDetect::sanitize($in['cam_detect']);
             }
             require_once APP_ROOT . '/lib/CleaningAi.php';
             $out += CleaningAi::sanitizeSettings($in);      // cl_ai_* (Custom detection → Cleaning activity)
@@ -2589,6 +2614,16 @@ try {
             'att_ot'             => $config['attendance']['ot'],   // OT defaults (ot_* keys)
             'ppe_rules'          => (object) ($config['ppe']['rules'] ?? []),
             'ppe_cams'           => (object) ($config['ppe']['cams'] ?? []),
+            // Per-camera detection switches + what they suppressed today (lib/CamDetect.php).
+            'cam_detect'         => (object) ($config['cam_detect'] ?? []),
+            'cam_detect_modules' => CamDetect::MODULES,
+            'cam_detect_today'   => (object) (static function () use ($config): array {
+                try {
+                    return CamDetect::todayCounts(Database::connect($config['storage']));
+                } catch (Throwable $e) {
+                    return [];
+                }
+            })(),
             'ppe_ai_rate'        => (int) ($config['ppe']['ai_rate'] ?? 300),
             ...(static function () use ($config): array {     // cl_ai_* (Custom detection → Cleaning activity)
                 require_once APP_ROOT . '/lib/CleaningAi.php';
