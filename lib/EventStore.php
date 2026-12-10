@@ -1317,37 +1317,57 @@ final class EventStore
      * feeds the Line 5 loitering rule: chit-chat is represented as measurable
      * dwell time, never as conversation content.
      *
+     * A visit never spans midnight: a new calendar day always starts a new
+     * visit (same rule as the person drawer and the Movement log), so dwell is
+     * never "18:02 → 07:49 next day".
+     *
+     * Window: $date (YYYY-MM-DD) = that calendar day 00:00–24:00; otherwise the
+     * rolling last $days × 24 h. The window used is returned as from / to.
+     *
      * @param array<string,string> $locMap stream label → location name
      */
-    public function movementJourney(string $personId, array $locMap, int $days = 7, int $limit = 1000): array
+    public function movementJourney(string $personId, array $locMap, int $days = 7, int $limit = 1000, ?string $date = null): array
     {
-        $from = date('Y-m-d H:i:s', time() - max(1, min(90, $days)) * 86400);
+        $to = null;
+        if ($date !== null && preg_match('/^\d{4}-\d{2}-\d{2}$/', $date) && strtotime($date . ' 00:00:00') !== false) {
+            $from = $date . ' 00:00:00';
+            $to   = date('Y-m-d H:i:s', (int) strtotime($date . ' 00:00:00 +1 day'));
+        } else {
+            $date = null;
+            $from = date('Y-m-d H:i:s', time() - max(1, min(90, $days)) * 86400);
+        }
 
         $steps  = [];
         $visits = [];
-        foreach (array_slice($this->sightings($personId, $from, $locMap), 0, $limit) as $r) {
+        foreach (array_slice($this->sightings($personId, $from, $locMap, $to), 0, $limit) as $r) {
             $loc  = $r['location'];
             $ts   = $r['time'];
             $img  = $r['image'];
+            $cam  = (string) $r['camera'];
             $steps[] = [
                 'time'       => $ts,
                 'location'   => $loc,
-                'camera'     => $r['camera'],
+                'camera'     => $cam,
                 'image'      => $img,
                 'similarity' => $r['similarity'],
                 'source'     => $r['source'],
                 'attrs'      => $r['attrs'],
             ];
             $last = $visits ? count($visits) - 1 : -1;
-            if ($last >= 0 && $visits[$last]['location'] === $loc) {
-                $visits[$last]['depart']   = $ts;
+            if ($last >= 0 && $visits[$last]['location'] === $loc
+                && substr((string) $visits[$last]['depart'], 0, 10) === substr((string) $ts, 0, 10)) {   // never merge across midnight
+                $visits[$last]['depart'] = $ts;
                 $visits[$last]['captures']++;
                 if ($img) {
                     $visits[$last]['image'] = $img;
                 }
+                if ($cam !== '' && !in_array($cam, $visits[$last]['cameras'], true)) {
+                    $visits[$last]['cameras'][] = $cam;
+                }
             } else {
                 $visits[] = ['location' => $loc, 'arrive' => $ts, 'depart' => $ts,
-                             'captures' => 1, 'image' => $img];
+                             'captures' => 1, 'image' => $img, 'camera' => $cam,
+                             'cameras' => $cam !== '' ? [$cam] : [], 'source' => $r['source']];
             }
         }
         foreach ($visits as &$v) {
@@ -1356,7 +1376,8 @@ final class EventStore
             $v['dwellMin'] = max(0, (int) round(($d - $a) / 60));
         }
         unset($v);
-        return ['steps' => $steps, 'visits' => $visits];
+        return ['steps' => $steps, 'visits' => $visits, 'from' => $from, 'to' => $to ?? date('Y-m-d H:i:s'),
+                'date' => $date, 'days' => $date !== null ? 1 : max(1, min(90, $days))];
     }
 
     /**

@@ -717,7 +717,7 @@
       return daily(date).then(function (d) {
         if (!pid) return { date: date, d: d };
         var row = (d.rows || []).find(function (r) { return String(r.personId) === pid; });
-        var j = date === today() ? soft(api('/attendance/person', { person_id: pid, days: 1 })) : Promise.resolve(null);
+        var j = soft(api('/attendance/person', { person_id: pid, date: date }));   // that calendar day only
         return j.then(function (jr) { return { date: date, d: d, pid: pid, row: row || null, journey: jr && jr.journey }; });
       });
     },
@@ -742,7 +742,7 @@
             section('Details', '<div class="kj-card">' + kv([['Staff ID', r.staffId], ['Department', r.department], ['Plant', r.plant],
               ['Shift', r.shift + ' ' + r.shiftStart + '–' + r.shiftEnd], ['Clock-in source', r.clockInSrc === 'kiosk' ? 'Face kiosk' : (r.clockIn ? 'CCTV' : '—')],
               ['Plants visited', (r.plants || []).join(' → ')], ['Last seen', r.lastSeen ? fmtTime(r.lastSeen) + (r.lastLoc ? ' · ' + r.lastLoc : '') : '—']]) + '</div>') +
-            (visits.length ? section('Movement today', '<ol class="kj-timeline">' + visits.slice().reverse().map(function (v) {
+            (visits.length ? section(x.date === today() ? 'Movement today' : 'Movement', '<ol class="kj-timeline">' + visits.slice().reverse().map(function (v) {
               return '<li><b>' + esc(v.location) + '</b><div class="kj-timeline-time">' + esc(fmtHM(v.arrive)) + (v.depart !== v.arrive ? ' → ' + esc(fmtHM(v.depart)) : '') + '</div></li>'; }).join('') + '</ol>') : ''),
           foot: (visits.length ? btn('plan', 'Show on floor plan', 'map') : '') + btn('day', 'Whole day register', 'table-2') + btn('person', 'Person profile', 'user-round', 'kj-btn-primary'),
           actions: { plan: function () { showOnPlan(x.pid, nm, x.date); }, day: function () { open('attendance-day', x.date); }, person: function () { open('person', x.pid, { name: nm }); } }

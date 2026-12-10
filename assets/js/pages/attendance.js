@@ -46,6 +46,36 @@
   var S = null;      // page state while mounted
   var MOD = null;    // registered module (for hooks)
 
+  /* Movement journey modal (assets/js/kj-journey.js + assets/css/kj-journey.css), fetched once,
+   * cache-busted with the build stamp; preloaded right away so openJourney opens instantly. */
+  var JN = { state: 0, cbs: [] };   // 0 idle · 1 loading · 2 ready
+  function assetBase() { var m = /^(.*\/)js\/pages\/attendance\.js/.exec(CUR); return m ? m[1] : 'assets/'; }
+  function loadJourney(cb) {
+    if (cb) JN.cbs.push(cb);
+    var tries = 0;
+    function flush() {
+      if (!(window.KJModal && window.KJModal.types && window.KJModal.types().indexOf('journey') >= 0)) {
+        if (++tries < 250) setTimeout(flush, 60); else { JN.state = 0; JN.cbs = []; }
+        return;
+      }
+      JN.state = 2; var q = JN.cbs; JN.cbs = []; q.forEach(function (f) { try { f(); } catch (e) { console.error(e); } });
+    }
+    if (JN.state === 2) { flush(); return; }
+    if (JN.state === 1) return;
+    JN.state = 1;
+    var v = encodeURIComponent((window.TMNS && window.TMNS.build) || VER || '1');
+    if (document.head && !document.getElementById('kj-journey-css')) {
+      var l = document.createElement('link'); l.id = 'kj-journey-css'; l.rel = 'stylesheet';
+      l.href = assetBase() + 'css/kj-journey.css?v=' + v; document.head.appendChild(l);
+    }
+    var s = document.createElement('script');
+    s.src = assetBase() + 'js/kj-journey.js?v=' + v; s.async = true;
+    s.onload = flush;
+    s.onerror = function () { JN.state = 0; JN.cbs = []; if (window.KJModal) window.KJModal.toast('Could not load the movement journey — try again.', 'danger'); };
+    (document.head || document.documentElement).appendChild(s);
+  }
+  loadJourney();
+
   /* ── small utils ───────────────────────────────────────────────────────── */
   function pad(n) { return String(n).padStart(2, '0'); }
   function ymd(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
@@ -1334,18 +1364,13 @@
   setAttDays(n){ this.setState({attDays:n, attBusy:false}); setTimeout(()=>this.loadAttendance(true), 0); }
   // Chronological movement journey of one person across the predefined camera
   // points (Plant 1 / Plant 2 Guard Posts, Lobby, 8 Color, Conventional …).
+  // Opens the KJModal "journey" (assets/js/kj-journey.js: floor-plan map ⇄ table);
+  // p.date (YYYY-MM-DD) = that calendar day, else the page's window (last 24 h / N days).
   openJourney(p){
     if(!p || !p.personId) return;
-    this.setState({modal:{type:'journey', data:null},
-      jn:{personId:p.personId, name:p.name||'', staffId:p.staffId||'', photo:p.photo||p.lastImage||'', loading:true, data:null}});
-    fetch(`${this.API}/attendance/person?token=${this.TOK}&person_id=${encodeURIComponent(p.personId)}&days=${this.state.attDays||1}`, {cache:'no-store'})
-      .then(r=>r.json())
-      .then(d=>{ if(!(d&&d.ok)) throw new Error('bad');
-        this.setState(st=>(st.jn && st.jn.personId===p.personId)
-          ? {jn:{...st.jn, loading:false, data:d.journey||{steps:[],visits:[]},
-              name:st.jn.name||((d.profile&&d.profile.name)||''), staffId:st.jn.staffId||((d.profile&&d.profile.staffId)||''),
-              photo:st.jn.photo||((d.profile&&d.profile.photo)||'')}} : {}); })
-      .catch(()=>this.setState(st=>st.jn?{jn:{...st.jn, loading:false, failed:true}}:{}));
+    const id=String(p.personId)+(/^\d{4}-\d{2}-\d{2}$/.test(p.date||'')?'@'+p.date:'');
+    const data={name:p.name||'', staffId:p.staffId||'', photo:p.photo||'', lastImage:p.lastImage||'', days:this.state.attDays||1};
+    loadJourney(()=>{ if(window.KJModal) window.KJModal.open('journey', id, data); });
   }
   loadRegister(){
     const r=this.state.reg;

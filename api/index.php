@@ -1199,8 +1199,9 @@ try {
     // GET /attendance?days=          → per-person entry / latest detection /
     //                                  latest-known location, split Known vs
     //                                  Unknown Personnel
-    // GET /attendance/person?person_id=&days= → chronological movement journey
-    //                                  across the predefined camera points
+    // GET /attendance/person?person_id=&days=[&date=YYYY-MM-DD] → chronological movement
+    //                                  journey across the predefined camera points
+    //                                  (date = one calendar day; visits never span midnight)
     // ── Official attendance (shift rules) + reports ──────────
     // GET /attendance/daily?date=&plant=&department=&q=&status=   → register + KPIs + recent recognitions
     // POST /attendance/assign {shift, person_ids[]} → put employees in a work group (shift).
@@ -1725,10 +1726,12 @@ try {
             if ($pid === '') {
                 Response::error('person_id is required.', 400);
             }
+            // date=YYYY-MM-DD → that calendar day only; otherwise the rolling last days × 24 h.
+            $jDate = trim((string) ($_GET['date'] ?? ''));
             Response::ok([
                 'person_id' => $pid,
                 'days'      => $days,
-                'journey'   => $store->movementJourney($pid, $locMap, $days),
+                'journey'   => $store->movementJourney($pid, $locMap, $days, 1000, $jDate !== '' ? $jDate : null),
                 'profile'   => $store->personProfiles()[$pid] ?? null,
                 'locations' => $config['poc']['locations'] ?? [],
             ]);
