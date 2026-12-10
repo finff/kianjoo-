@@ -2343,7 +2343,7 @@ class Component extends DCLogic {
           ...(this.matchPct(ev.similarity)!=null
             ? [{k:'Match Score', v:this.matchLabel(ev.similarity), plain:true, col:this.matchCol(ev.similarity)}] : []),
           {k:'Trigger Type', v:ev.triggerType||'—', plain:true},
-          {k:'Alert Level', v:alertName[ev.alertLevel]||ev.alertLevel||'—', chip:true, col:this.SEV[ev.sev]},
+          {k:'Alert Level', v:(ev.mod==='face' ? ({low:'Low',medium:'Medium',high:'High',critical:'Severe'})[ev.sev] : '')||alertName[ev.alertLevel]||ev.alertLevel||'—', chip:true, col:this.SEV[ev.sev]},
           {k:'Trigger Time', v:ev.triggerTime||fmtTs(ev.ts), plain:true},
           {k:'Received Time', v:ev.received||'—', plain:true},
           {k:'Confidence', v:conf==null?'—':conf+'%', plain:true, col:confCol},

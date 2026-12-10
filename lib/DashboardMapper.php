@@ -284,6 +284,13 @@ final class DashboardMapper
                 $sev = 'low';
             }
         }
+        // Face recognition (attendance sightings, matches, strangers) is always Low,
+        // whatever alertLevel the Vision AI / SenseStudio policy carries. Events
+        // re-tagged to another module (e.g. PpeMissing → ppe) keep their own rules;
+        // an operator's severity_override still wins in incident().
+        if ($mod === 'face') {
+            return 'low';
+        }
         return $sev;
     }
 

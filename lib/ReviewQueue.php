@@ -11,7 +11,7 @@
  *   score  a NEW incident episode (lib/IncidentGroups.php) whose own detection
  *          score — SenseStudio target confidence (attribute key -1) or the face
  *          similarity — is below review.score_below (0 = off, the default).
- *          Plain face sightings below high severity never queue.
+ *          Plain face sightings never queue (strangers can).
  *
  * A reviewer (supervisor+ with the `tickets` permission) decides each item:
  *   confirm  ai    → the pipeline opens / joins the episode ticket exactly like an
@@ -134,8 +134,8 @@ final class ReviewQueue
                 'decoded' => $decoded, 'attributes' => $attributes];
         $mod = DashboardMapper::modOf($ev);
         $sev = DashboardMapper::sevOf($ev, $mod);
-        if ($mod === 'face' && !in_array($sev, ['high', 'critical'], true)) {
-            return null;          // a plain face sighting is not a violation to confirm
+        if ($mod === 'face' && !DashboardMapper::isStranger($ev)) {
+            return null;          // a plain face sighting is not a violation to confirm (face severity is always Low)
         }
         if (in_array($decoded['RaVerdict'] ?? '', ['authorized', 'outside_hours'], true)) {
             return null;          // cleared by the access rules — nothing to confirm
