@@ -160,7 +160,7 @@
       camera: e.camera || (e.stream ? String(e.stream).toUpperCase() : '') || e.device_serial || '',
       device: e.device || e.device_name || '', zone: e.zone || e.policy || e.policy_name || '',
       location: e.location || '', plant: e.plant || '',
-      ts: e.ts || e.received || e.received_at || e.time || e.trigger_time || null,
+      ts: e.ts || e.trigger_at || e.detectedAt || e.time || e.trigger_time || e.received || e.received_at || null,
       status: e.status || '', assignee: e.assignee || '',
       image: e.image || img.trigger || null, imageBk: e.imageBk || img.background || null, imageMatch: e.imageMatch || img.match || null,
       person: e.person || e.person_name || e.who || '', personId: e.personId || e.person_id || '',

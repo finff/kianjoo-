@@ -1848,7 +1848,7 @@
   // Same-camera detections in the minute leading up to this one (context tab).
   fetchNear(tk){
     const stream=String(tk.camera||'').toLowerCase();
-    const base=String(tk.received||tk.triggerTime||'').replace(' ','T');
+    const base=String(tk.detectedAt||tk.triggerTime||tk.received||'').replace(' ','T');
     const t=Date.parse(base)||tk.ts||Date.now();
     const p=(n)=>String(n).padStart(2,'0');
     const fmt=(ms)=>{ const d=new Date(ms);

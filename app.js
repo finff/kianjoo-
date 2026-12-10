@@ -1226,7 +1226,7 @@ class Component extends DCLogic {
         const cams=[...new Set(rows.map(e=>String(e.stream||e.device_serial||'').toUpperCase()).filter(Boolean))];
         this.setState({searchPid:{id:pid, count:rows.length, cameras:cams,
           image:(rows[0]&&rows[0].images&&rows[0].images.trigger)||null,
-          lastSeen:(rows[0]&&(rows[0].trigger_time||rows[0].received_at))||''}});
+          lastSeen:(rows[0]&&(rows[0].trigger_at||rows[0].trigger_time||rows[0].received_at))||''}});
       })
       .catch(()=>{});
   }
@@ -1592,7 +1592,7 @@ class Component extends DCLogic {
       const nDet=Number(e.groupCount)||1;
       // A face that matches an enrolled profile is shown by name.
       const prof=((st.people&&st.people.profiles)||{})[e.personId||''];
-      const detTs=String(e.triggerTime||'').trim() || (e.received||'');
+      const detTs=String(e.detectedAt||e.triggerTime||'').trim() || (e.received||'');
       return {raw:e, id:e.id, code:e.ticket||('DET-'+String(e.id).slice(-6)), codeCol:e.ticket?'var(--brand)':'var(--text3)',
         detDate:detTs.slice(0,10), detTime:detTs.slice(11,19)||'—',
         person:(prof&&prof.name)||e.person||'', hasPerson:!!((prof&&prof.name)||e.person),
@@ -1715,16 +1715,16 @@ class Component extends DCLogic {
           bar:a?'var(--brand)':'transparent', color:a?'var(--text)':'var(--text3)'};});
       // Nearby detections: same camera, minute leading up to this event.
       tktNearLoading = st.tktNear===null;
-      const nearSorted=(st.tktNear||[]).slice().sort((a,b)=>String(a.trigger_time||a.received_at||'').localeCompare(String(b.trigger_time||b.received_at||'')));
+      const nearSorted=(st.tktNear||[]).slice().sort((a,b)=>String(a.trigger_at||a.trigger_time||a.received_at||'').localeCompare(String(b.trigger_at||b.trigger_time||b.received_at||'')));
       tktNearV=nearSorted.map(e=>{
         const img=(e.images&&e.images.trigger)||null;
         const cur=String(e.uuid||e.id)===String(tk.id);
         return {cur, hasImg:!!img,
           cls: cur?'tkt-n-card cur':'tkt-n-card',
           thumb: img?("url('"+img+"') center/cover no-repeat"):'linear-gradient(160deg,var(--bg4),var(--bg2))',
-          time:String(e.trigger_time||e.received_at||'').slice(11,19)||'—',
+          time:String(e.trigger_at||e.trigger_time||e.received_at||'').slice(11,19)||'—',
           kind:e.trigger_image_type||e.event_type||'detection',
-          onClick:()=>{ if(img) this.openLightbox(img,(e.trigger_image_type||'Detection')+' · '+tk.camera+' · '+(e.trigger_time||e.received_at||'')); }};
+          onClick:()=>{ if(img) this.openLightbox(img,(e.trigger_image_type||'Detection')+' · '+tk.camera+' · '+(e.trigger_at||e.trigger_time||e.received_at||'')); }};
       });
       tktNearEmpty = !tktNearLoading && tktNearV.length===0;
       const log=st.tktLog||[];
@@ -2198,7 +2198,7 @@ class Component extends DCLogic {
       const confCol=conf==null?'var(--text3)':(conf>=70?'var(--ok)':(conf>=40?'var(--gold)':'var(--crit)'));
       const modNames={fire:'Fire / Smoke Detected', ppe:'PPE Violation Detected', intr:'Intrusion Detected', face:'Person Detected'};
       const tag=(this.MODS[ev.mod]||{}).tag||'EVT';
-      const idStr=ev.ticket||(tag+'-'+String(ev.received||'').slice(0,10)+'-'+String(ev.id).slice(-4).toUpperCase());
+      const idStr=ev.ticket||(tag+'-'+String(ev.detectedAt||ev.received||'').slice(0,10)+'-'+String(ev.id).slice(-4).toUpperCase());
       const sevRank={low:1, medium:1, high:2, critical:3}[ev.sev]||1;
       const dots=[1,2,3].map(i=>({bg:i<=sevRank?this.SEV[ev.sev]:'var(--bg4)'}));
       const row=(k,v)=>(v!=null&&v!=='')?{k, v:String(v)}:null;

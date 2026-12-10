@@ -1008,8 +1008,8 @@
           var rows = [].concat.apply([], rs.map(function (d) { return d.events || []; }));
           rows.forEach(function (r) { r.mod = modOf(r); });
           if (o.mod) rows = rows.filter(function (r) { return r.mod === o.mod; });
-          if (o.hour != null && o.hour !== '') rows = rows.filter(function (r) { var d = new Date(String(r.received_at || '').replace(' ', 'T')); return !isNaN(d) && d.getHours() === N(o.hour); });
-          rows.sort(function (a, b) { return String(b.received_at || '').localeCompare(String(a.received_at || '')); });
+          if (o.hour != null && o.hour !== '') rows = rows.filter(function (r) { var d = new Date(String(r.trigger_at || r.received_at || '').replace(' ', 'T')); return !isNaN(d) && d.getHours() === N(o.hour); });
+          rows.sort(function (a, b) { return String(b.trigger_at || b.received_at || '').localeCompare(String(a.trigger_at || a.received_at || '')); });
           return { o: o, rows: rows, capped: rs.some(function (d) { return (d.events || []).length >= (o.cams ? 120 : 500); }) };
         });
       },

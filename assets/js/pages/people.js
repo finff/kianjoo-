@@ -920,7 +920,7 @@
       return '<div class="kj-list-item" data-kj-modal="' + esc(spec('event', id)) + '">' +
         (e.images && e.images.trigger ? '<img class="kj-thumb" src="' + esc(e.images.trigger) + '" alt="" loading="lazy">' : '<span class="kj-thumb kj-stat-ico">' + ico('radar') + '</span>') +
         '<div class="kj-list-main"><div class="kj-list-title kj-truncate">' + esc(e.event_type || e.policy_name || 'Detection') + '</div>' +
-        '<div class="kj-list-sub kj-truncate">' + esc([String(e.stream || '').toUpperCase(), fmtWhen(e.trigger_time || e.received_at)].filter(Boolean).join(' · ')) + '</div></div></div>';
+        '<div class="kj-list-sub kj-truncate">' + esc([String(e.stream || '').toUpperCase(), fmtWhen(e.trigger_at || e.trigger_time || e.received_at)].filter(Boolean).join(' · ')) + '</div></div></div>';
     }).join('');
     return '<div class="kjp-subhead"><span class="kjp-section-title">Recent detections · ' + evs.length + (evs.length >= 30 ? '+' : '') + '</span>' +
       '<button type="button" class="kj-link" data-kj-modal="' + esc(spec('person', d.pid)) + '">Captures</button></div><div class="kj-list kjp-evlist">' + rows + '</div>';
@@ -1217,7 +1217,7 @@
           id:e.uuid||String(e.id), trig:(e.images&&e.images.trigger)||null, bk:(e.images&&e.images.background)||null,
           camera:String(e.stream||e.device_serial||'').toUpperCase(),
           sim:e.similarity||'', match:e.match_image_url||(e.images&&e.images.match)||null,
-          time:e.trigger_time||e.received_at||'', ts:Date.parse((e.trigger_time||e.received_at||'').replace(' ','T'))||0,
+          time:e.trigger_at||e.trigger_time||e.received_at||'', ts:Date.parse((e.trigger_at||e.trigger_time||e.received_at||'').replace(' ','T'))||0,
         })).filter(r=>r.trig||r.bk);
         this.setState({evPerson:{id:personId, loading:false, rows}});
       })

@@ -453,7 +453,7 @@
       mod: e.mod || e.feed_kind || '', sev: e.sev || e.severity || '',
       title: e.title || e.verdictLabel || e.type || e.event_type || e.policy_name || 'Detection',
       camera: up(e.camera || e.stream || e.device_serial || ''), device: e.device || e.device_name || '',
-      zone: e.zone || e.location || e.policy || e.policy_name || '', ts: toMs(e.ts || e.time || e.trigger_time || e.received_at || e.received || e.start),
+      zone: e.zone || e.location || e.policy || e.policy_name || '', ts: toMs(e.ts || e.time || e.trigger_at || e.trigger_time || e.received_at || e.received || e.start),
       status: e.status || '', image: e.image || img.trigger || null, imageBk: e.imageBk || img.background || null,
       imageMatch: e.imageMatch || img.match || null, box: e.box || pxBox(e.detect),
       person: e.person || e.name || e.person_name || e.who || '', personId: String(e.personId || e.person_id || ''),
@@ -464,7 +464,7 @@
       groupLead: !!e.groupLead || (!!e.group_id && String(e.group_id) === String(e.id)),
       groupMember: !!e.groupMember || (!!e.group_id && String(e.group_id) !== String(e.id)),
       n: Math.max(1, N(e.groupCount || e.group_count)),
-      first: toMs(e.groupFirst) || (e.group_id ? toMs(e.received_at) : 0), last: toMs(e.groupLast || e.group_last_at) || 0
+      first: toMs(e.groupFirst) || (e.group_id ? toMs(e.trigger_at || e.received_at) : 0), last: toMs(e.groupLast || e.group_last_at) || 0
     };
     if (e.groupMember && e.groupStatus) o.status = e.groupStatus;
     if (extra) Object.keys(extra).forEach(function (k) { if (extra[k] != null && extra[k] !== '') o[k] = extra[k]; });
