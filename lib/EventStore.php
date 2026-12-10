@@ -65,6 +65,10 @@ final class EventStore
     public function store(array $payload, ?string $stream, ?string $remoteIp, ?string $feedKind = null): array
     {
         $now = date('Y-m-d H:i:s');
+        // Detection time (camera / Vision AI trigger time): zone hours, PPE schedules and
+        // incident episodes are judged at the moment it was seen, not when it reached us.
+        $detAt = self::detectedAt($this->str($payload, 'triggerTime'), $now, $this->str($payload, 'msgSource'));
+        $detTs = strtotime($detAt) ?: time();
 
         // Derive the stream if the caller did not supply one via the URL. The
         // derived label is normalized the same way the device registry does
@@ -107,7 +111,7 @@ final class EventStore
         if (!$custom && (((!empty($this->cfg['ppe']['rules']) || !empty($this->cfg['ppe']['cams']) || !empty($this->cfg['cleaning']['schedules'])) && $decoded['map'])
             || Ppe::customItems($ppeText))) {
             $ppeLoc  = Ppe::pointOf($this->cfg, (string) ($stream ?: ''));
-            $ppeChk  = Ppe::check($decoded['map'], $ppeLoc, time(), $this->cfg, $ppeText, (string) ($stream ?: ''));
+            $ppeChk  = Ppe::check($decoded['map'], $ppeLoc, $detTs, $this->cfg, $ppeText, (string) ($stream ?: ''));
             $ppeReq  = $ppeChk['req'];
             $ppeEval = $ppeChk['eval'];
             if ($ppeEval && $ppeEval['missing']) {
@@ -134,7 +138,7 @@ final class EventStore
             [$fkRec, $fkZone] = (new Forklift($this->pdo, $this->cfg, $this))
                 ->applies($fkProbe, $stream, $this->str($payload, 'deviceName'));
             if ($fkRec) {
-                $fkJudge = Forklift::judge($fkZone, time());
+                $fkJudge = Forklift::judge($fkZone, $detTs);
                 $decoded['map'] = Forklift::tag($decoded['map'], $fkZone, $fkJudge, (string) $stream);
             }
             // Vision AI forklift filter saw the driver without PPE (lib/VaiEvents.php):
@@ -154,7 +158,7 @@ final class EventStore
                     $fkx = (new Forklift($this->pdo, $this->cfg, $this))->assessIngest(
                         $fkProbe + ['person_id' => $this->str($payload, 'personId') ?: $this->str($payload, 'triggerPersonId')],
                         $stream, $this->str($payload, 'deviceName'), $fkJudge !== null ? $fkZone : null, $fkJudge,
-                        $decoded['map'], Forklift::eventTs($this->str($payload, 'triggerTime')));
+                        $decoded['map'], $detTs);
                     if ($fkx !== null) {
                         [$fkZone, $fkJudge, $decoded['map']] = $fkx;
                     }
@@ -181,7 +185,7 @@ final class EventStore
             if ($isIntr) {
                 $raJudge = Restricted::judge($raZone,
                     $this->str($payload, 'personId') ?: $this->str($payload, 'triggerPersonId'),
-                    time(), $this->personProfiles(), $ra->aliases());
+                    $detTs, $this->personProfiles(), $ra->aliases());
                 $decoded['map']['RaVerdict'] = $raJudge['verdict'];
                 $decoded['map']['RaZone']    = (string) $raZone['name'];
                 $decoded['map']['RaWho']     = $raJudge['name'] !== '' ? $raJudge['name'] : 'unidentified person';
@@ -230,8 +234,12 @@ final class EventStore
             'raw_json'           => json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
             'remote_ip'          => $remoteIp,
             'received_at'        => $now,
+            'trigger_at'         => $detAt,
             'feed_kind'          => self::feedKind($payload, $feedKind),
         ];
+        if (!Database::$triggerAtReady) {
+            unset($row['trigger_at']);   // migration not applied yet: never break the ingest
+        }
 
         // Durable append-only backup first — survives even if the DB write fails.
         if (!$this->silent) {
@@ -247,8 +255,8 @@ final class EventStore
         if (IncidentGroups::ready()) {
             try {
                 $grp = new IncidentGroups($this->pdo, $this->cfg);
-                $grpPlan = $grp->plan(IncidentGroups::keyOf($row + ['decoded' => $decoded['map']]), $now);
-                $row += IncidentGroups::insertCols($grpPlan, $now);
+                $grpPlan = $grp->plan(IncidentGroups::keyOf($row + ['decoded' => $decoded['map']]), self::at($row));
+                $row += IncidentGroups::insertCols($grpPlan, self::at($row));
             } catch (Throwable $e) {
                 error_log('[incident-groups] plan: ' . $e->getMessage());
                 $grp = $grpPlan = null;
@@ -265,7 +273,7 @@ final class EventStore
         $eventId = (int) $this->pdo->lastInsertId();
         if ($grp !== null && $grpPlan !== null) {
             try {
-                $grp->commit($eventId, $grpPlan, $now);
+                $grp->commit($eventId, $grpPlan, self::at($row));
                 $row['group_id'] = $grpPlan['leader'] ?? $eventId;
             } catch (Throwable $e) {
                 error_log('[incident-groups] commit: ' . $e->getMessage());
@@ -390,11 +398,11 @@ final class EventStore
             $params['status_not'] = $f['status_not'];
         }
         if (!empty($f['from'])) {
-            $where[]        = 'received_at >= :from';
+            $where[]        = 'trigger_at >= :from';
             $params['from'] = $f['from'];
         }
         if (!empty($f['to'])) {
-            $where[]      = 'received_at <= :to';
+            $where[]      = 'trigger_at <= :to';
             $params['to'] = $f['to'];
         }
 
@@ -402,7 +410,7 @@ final class EventStore
         if ($where) {
             $sql .= ' WHERE ' . implode(' AND ', $where);
         }
-        $sql .= ' ORDER BY id DESC LIMIT :limit OFFSET :offset';
+        $sql .= ' ORDER BY ' . (Database::$triggerAtReady ? 'trigger_at DESC, ' : '') . 'id DESC LIMIT :limit OFFSET :offset';
 
         $limit  = max(1, min(500, (int) ($f['limit'] ?? 50)));
         $offset = max(0, (int) ($f['offset'] ?? 0));
@@ -422,10 +430,10 @@ final class EventStore
     public function latest(?string $stream): ?array
     {
         if ($stream !== null && $stream !== '') {
-            $stmt = $this->pdo->prepare('SELECT * FROM events WHERE stream = :s ORDER BY id DESC LIMIT 1');
+            $stmt = $this->pdo->prepare('SELECT * FROM events WHERE stream = :s ORDER BY ' . (Database::$triggerAtReady ? 'trigger_at DESC, ' : '') . 'id DESC LIMIT 1');
             $stmt->execute(['s' => $stream]);
         } else {
-            $stmt = $this->pdo->query('SELECT * FROM events ORDER BY id DESC LIMIT 1');
+            $stmt = $this->pdo->query('SELECT * FROM events ORDER BY ' . (Database::$triggerAtReady ? 'trigger_at DESC, ' : '') . 'id DESC LIMIT 1');
         }
         $row = $stmt->fetch();
         return $row ? $this->hydrate($row) : null;
@@ -725,7 +733,7 @@ final class EventStore
     {
         require_once __DIR__ . '/DashboardMapper.php';
         $from = date('Y-m-d H:i:s', time() - 86400);
-        $stmt = $this->pdo->prepare('SELECT * FROM events WHERE received_at >= :f ORDER BY id DESC LIMIT 3000');
+        $stmt = $this->pdo->prepare('SELECT * FROM events WHERE trigger_at >= :f ORDER BY trigger_at DESC, id DESC LIMIT 3000');
         $stmt->execute(['f' => $from]);
         $rows = array_map([$this, 'hydrate'], $stmt->fetchAll());
 
@@ -757,7 +765,7 @@ final class EventStore
             $byCam[$cam] = ($byCam[$cam] ?? 0) + 1;
             $sev = $sevName[DashboardMapper::sevOf($e, $mod)] ?? 'Low';
             $bySev[$sev] = ($bySev[$sev] ?? 0) + 1;
-            $ago = (int) floor(($now - (strtotime((string) ($e['received_at'] ?? '')) ?: $now)) / 3600);
+            $ago = (int) floor(($now - (strtotime(self::at($e)) ?: $now)) / 3600);
             if ($ago >= 0 && $ago <= 23) {
                 $hourly[23 - $ago]++;
             }
@@ -800,9 +808,9 @@ final class EventStore
         $from = date('Y-m-d H:i:s', time() - max(1, $days) * 86400);
         $stmt = $this->pdo->prepare(
             "SELECT stream, device_serial, policy_name, trigger_image_type, event_type,
-                    COUNT(*) c, MAX(received_at) last
+                    COUNT(*) c, MAX(trigger_at) last
              FROM events
-             WHERE received_at >= :f AND policy_name IS NOT NULL AND policy_name <> ''
+             WHERE trigger_at >= :f AND policy_name IS NOT NULL AND policy_name <> ''
              GROUP BY stream, device_serial, policy_name, trigger_image_type, event_type
              ORDER BY c DESC"
         );
@@ -833,12 +841,12 @@ final class EventStore
     {
         $from = date('Y-m-d H:i:s', time() - 86400);
         $stmt = $this->pdo->prepare(
-            "SELECT e.uuid, e.stream, e.device_name, e.trigger_time, e.received_at,
+            "SELECT e.uuid, e.stream, e.device_name, e.trigger_time, e.received_at, e.trigger_at,
                     e.trigger_img_url, e.decoded_json, a.value_name
              FROM event_attributes a
              JOIN events e ON e.id = a.event_id
-             WHERE a.feature_name = 'WithReflectiveVest' AND e.received_at >= :f
-             ORDER BY e.id DESC LIMIT " . (int) $limit
+             WHERE a.feature_name = 'WithReflectiveVest' AND e.trigger_at >= :f
+             ORDER BY e.trigger_at DESC, e.id DESC LIMIT " . (int) $limit
         );
         $stmt->execute(['f' => $from]);
 
@@ -853,7 +861,7 @@ final class EventStore
                 'uuid'    => $r['uuid'],
                 'stream'  => $r['stream'],
                 'device'  => Text::latin((string) $r['device_name'], (string) $r['stream']),
-                'time'    => $r['trigger_time'] ?: $r['received_at'],
+                'time'    => self::at($r),
                 'vest'    => $has,
                 'person'  => trim(($dec['Age'] ?? '') . ' ' . (in_array($dec['Gender'] ?? '', ['Male', 'Female'], true) ? $dec['Gender'] : 'person')),
                 'tops'    => $dec['TopsType'] ?? null,
@@ -865,7 +873,7 @@ final class EventStore
             "SELECT a.value_name, COUNT(*) AS n
              FROM event_attributes a
              JOIN events e ON e.id = a.event_id
-             WHERE a.feature_name = 'WithReflectiveVest' AND e.received_at >= :f
+             WHERE a.feature_name = 'WithReflectiveVest' AND e.trigger_at >= :f
              GROUP BY a.value_name"
         );
         $cnt->execute(['f' => $from]);
@@ -895,7 +903,7 @@ final class EventStore
         $stmt = $this->pdo->prepare(
             "SELECT a.feature_name f, a.value_name v, COUNT(*) c
              FROM event_attributes a JOIN events e ON e.id = a.event_id
-             WHERE e.received_at >= :f AND a.category = 'pedestrian'
+             WHERE e.trigger_at >= :f AND a.category = 'pedestrian'
              GROUP BY a.feature_name, a.value_name"
         );
         $stmt->execute(['f' => $from]);
@@ -908,8 +916,8 @@ final class EventStore
 
         // Person-bearing events → hourly trend + per-camera counts.
         $stmt = $this->pdo->prepare(
-            'SELECT e.stream, e.device_name, e.received_at FROM events e
-             WHERE e.received_at >= :f AND EXISTS (
+            'SELECT e.stream, e.device_name, e.received_at, e.trigger_at FROM events e
+             WHERE e.trigger_at >= :f AND EXISTS (
                  SELECT 1 FROM event_attributes a
                  WHERE a.event_id = e.id AND a.category = \'pedestrian\')
              ORDER BY e.id DESC LIMIT 2000'
@@ -923,7 +931,7 @@ final class EventStore
             $total++;
             $cam = strtoupper(Text::latin((string) ($r['stream'] ?: $r['device_name'] ?: 'CAM'), 'CAM'));
             $byCam[$cam] = ($byCam[$cam] ?? 0) + 1;
-            $ago = (int) floor(($now - (strtotime((string) $r['received_at']) ?: $now)) / 3600);
+            $ago = (int) floor(($now - (strtotime(self::at($r)) ?: $now)) / 3600);
             if ($ago >= 0 && $ago <= 23) {
                 $hourly[23 - $ago]++;
             }
@@ -980,7 +988,7 @@ final class EventStore
             $params['stream'] = $f['stream'];
         }
         $hours = max(1, min(24 * 30, (int) ($f['hours'] ?? 24)));
-        $sql  .= ' AND e.received_at >= :from';
+        $sql  .= ' AND e.trigger_at >= :from';
         $params['from'] = date('Y-m-d H:i:s', time() - $hours * 3600);
         // Only person-bearing events qualify as "people records".
         $sql .= " AND EXISTS (SELECT 1 FROM event_attributes ap
@@ -997,7 +1005,7 @@ final class EventStore
     {
         $total   = (int) $this->pdo->query('SELECT COUNT(*) FROM events')->fetchColumn();
         $streams = $this->pdo->query(
-            'SELECT stream, COUNT(*) c, MAX(received_at) last FROM events GROUP BY stream ORDER BY c DESC'
+            'SELECT stream, COUNT(*) c, MAX(trigger_at) last FROM events GROUP BY stream ORDER BY c DESC'
         )->fetchAll();
         $types = $this->pdo->query(
             'SELECT trigger_image_type type, COUNT(*) c FROM events GROUP BY trigger_image_type ORDER BY c DESC'
@@ -1018,12 +1026,12 @@ final class EventStore
         $from = date('Y-m-d H:i:s', time() - max(1, $days) * 86400);
         $stmt = $this->pdo->prepare(
             "SELECT person_id, COUNT(*) captures,
-                    MIN(received_at) first_seen, MAX(received_at) last_seen,
+                    MIN(trigger_at) first_seen, MAX(trigger_at) last_seen,
                     MAX(similarity) similarity
              FROM events
-             WHERE person_id IS NOT NULL AND person_id <> '' AND received_at >= :f
+             WHERE person_id IS NOT NULL AND person_id <> '' AND trigger_at >= :f
              GROUP BY person_id
-             ORDER BY MAX(received_at) DESC
+             ORDER BY MAX(trigger_at) DESC
              LIMIT " . (int) $limit
         );
         $stmt->execute(['f' => $from]);
@@ -1037,10 +1045,10 @@ final class EventStore
         $in   = implode(',', array_fill(0, count($ids), '?'));
         $lStmt = $this->pdo->prepare(
             "SELECT person_id, stream, device_name, trigger_img_url, bk_image_url,
-                    match_image_url, person_name, received_at
+                    match_image_url, person_name, received_at, trigger_at
              FROM events
-             WHERE person_id IN ($in) AND received_at >= ?
-             ORDER BY id DESC"
+             WHERE person_id IN ($in) AND trigger_at >= ?
+             ORDER BY trigger_at DESC, id DESC"
         );
         $lStmt->execute(array_merge($ids, [$from]));
         $latest = [];
@@ -1385,11 +1393,11 @@ final class EventStore
                 $bind['p' . $i] = $id;
             }
         }
-        $sql = "SELECT person_id, stream, device_name, received_at, trigger_img_url, similarity, decoded_json
+        $sql = "SELECT person_id, stream, device_name, received_at, trigger_at, trigger_img_url, similarity, decoded_json
                 FROM events
-                WHERE person_id IS NOT NULL AND person_id <> '' AND received_at >= :f"
-             . ($to !== null ? ' AND received_at < :t' : '')
-             . ($personId !== null ? " AND person_id IN ({$in})" : '') . ' ORDER BY id ASC';
+                WHERE person_id IS NOT NULL AND person_id <> '' AND trigger_at >= :f"
+             . ($to !== null ? ' AND trigger_at < :t' : '')
+             . ($personId !== null ? " AND person_id IN ({$in})" : '') . ' ORDER BY trigger_at ASC, id ASC';
         $stmt = $this->pdo->prepare($sql);
         $stmt->execute($bind);
         foreach ($stmt->fetchAll() as $r) {
@@ -1398,7 +1406,7 @@ final class EventStore
             $out[] = [
                 'person_id'  => $alias[$pid] ?? $pid,
                 'cam_key'    => self::streamLabel((string) ($r['stream'] ?: $r['device_name'] ?: '')),
-                'time'       => (string) ($r['received_at'] ?? ''),
+                'time'       => self::at($r),
                 'location'   => $this->locOf($r['stream'] ?? null, $r['device_name'] ?? null, $locMap),
                 'camera'     => strtoupper(Text::latin((string) ($r['stream'] ?: $r['device_name'] ?: ''), '')),
                 'image'      => $this->fullUrl($r['trigger_img_url'] ?? null),
@@ -1472,6 +1480,41 @@ final class EventStore
             return null;
         }
         return Ppe::check($decoded['map'], Ppe::pointOf($this->cfg, $stream), time(), $this->cfg, $text, $stream)['eval'];
+    }
+
+    /**
+     * Detection time of an event ('Y-m-d H:i:s', APP_TZ) — the camera / Vision AI
+     * trigger time, normalised (ISO, fractional seconds, epoch s / ms), falling back
+     * to the receive time when the trigger time is missing or implausible:
+     *  - before 2020, or more than 5 min after it was received (camera clock ahead);
+     *  - a live push (not a Vision AI pull) whose trigger time is > 6 h before it was
+     *    received — a SenseStudio clock / zone mismatch (same rule as Playback).
+     * Vision AI pulls may legitimately arrive hours late (backfill): trusted.
+     * Stored as events.trigger_at at ingest; every page buckets / filters by it.
+     */
+    public static function detectedAt(?string $trigger, string $received, ?string $source = null): string
+    {
+        $recv = strtotime($received) ?: time();
+        $t    = trim((string) $trigger);
+        $ts   = false;
+        if ($t !== '') {
+            if (ctype_digit($t)) {
+                $ts = strlen($t) > 11 ? intdiv((int) $t, 1000) : (int) $t;
+            } else {
+                $ts = strtotime(preg_replace('/(\d{2}:\d{2}:\d{2})[.,]\d+/', '$1', $t) ?: $t);
+            }
+        }
+        if (!$ts || $ts < 1577836800 || $ts > $recv + 300
+            || ($source !== 'vai' && $recv - $ts > 6 * 3600)) {
+            $ts = $recv;
+        }
+        return date('Y-m-d H:i:s', $ts);
+    }
+
+    /** Detection time of a stored row: trigger_at, else received_at (rows read before the backfill). */
+    public static function at(array $r): string
+    {
+        return (string) (($r['trigger_at'] ?? '') ?: ($r['received_at'] ?? ''));
     }
 
     public static function streamLabel(string $serial): string
@@ -1765,7 +1808,7 @@ final class EventStore
                 'camera' => strtoupper((string) ($row['stream'] ?: '')) . (($row['device_name'] ?? '') !== '' ? ' · ' . $row['device_name'] : ''),
                 'location' => $loc, 'zone' => (string) ($row['policy_name'] ?? ''),
                 'person' => $personRow ? (string) $personRow[1] : '', 'rule' => $cond !== null && !$eligible ? 'Condition · ' . $cond['name'] : '',
-                'time' => (string) (($row['trigger_time'] ?? '') ?: ($row['received_at'] ?? '')), 'url' => EmailTemplate::host() . '/',
+                'time' => self::at($row), 'url' => EmailTemplate::host() . '/',
             ]);
             $tr = Telegram::send($tgCfg, $text, $img);
             Alerting::logSend('telegram', $tr['ok'], 'alert', (string) ($row['uuid'] ?? ''), $tr['errors'] ? implode('; ', $tr['errors']) : $what, false, $logDir);

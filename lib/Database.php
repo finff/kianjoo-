@@ -13,6 +13,8 @@ final class Database
     private static ?PDO $pdo = null;
     private static string $driver = 'mysql';
     private static ?string $storageDir = null;
+    /** events.trigger_at exists (migrateTriggerAt ran in this request). */
+    public static bool $triggerAtReady = false;
 
     /**
      * @param array $storage The config['storage'] block:
@@ -101,6 +103,7 @@ final class Database
         self::migrateEscalation($pdo);
         self::migrateForkliftSafety($pdo);
         self::migrateBehaviour($pdo);
+        self::migrateTriggerAt($pdo);
         // AI layer + ITSM tickets (M7/M8/M9/M12) — see lib/AiSchema.php.
         require_once __DIR__ . '/AiSchema.php';
         AiSchema::migrate($pdo, self::$driver, self::$storageDir);
@@ -122,6 +125,74 @@ final class Database
         // Overtime (OT) capture records + approval state — see lib/OvertimeSchema.php.
         require_once __DIR__ . '/OvertimeSchema.php';
         OvertimeSchema::migrate($pdo, self::$driver, self::$storageDir);
+    }
+
+    /**
+     * events.trigger_at — the detection time used everywhere (lists, ordering,
+     * per-day / per-hour buckets, date filters): the camera / Vision AI trigger
+     * time normalised to 'Y-m-d H:i:s' in APP_TZ, falling back to received_at
+     * when the trigger time is missing or implausible (EventStore::detectedAt).
+     * Indexed, so date-range filters stay index scans. Existing rows are
+     * backfilled in batches; storage/trigger_at.ver marks completion.
+     */
+    private static function migrateTriggerAt(PDO $pdo): void
+    {
+        $sq     = self::$driver === 'sqlite';
+        $marker = self::$storageDir ? rtrim(self::$storageDir, '/') . '/trigger_at.ver' : null;
+        $tag    = '1:' . self::$driver;
+        if ($marker && is_file($marker) && trim((string) @file_get_contents($marker)) === $tag) {
+            self::$triggerAtReady = true;
+            return;
+        }
+        try {
+            if (!self::columnExists($pdo, 'events', 'trigger_at')) {
+                if ($sq) {
+                    $pdo->exec('ALTER TABLE events ADD COLUMN trigger_at TEXT');
+                    $pdo->exec('CREATE INDEX IF NOT EXISTS idx_events_trigger_at ON events(trigger_at)');
+                } else {
+                    $pdo->exec('ALTER TABLE events ADD COLUMN trigger_at DATETIME NULL, ADD KEY idx_events_trigger_at (trigger_at)');
+                }
+            }
+            self::$triggerAtReady = true;
+            // One backfill at a time (the feed polls in parallel right after a deploy).
+            $lock = self::$storageDir ? @fopen(rtrim(self::$storageDir, '/') . '/trigger_at.lock', 'c') : null;
+            if ($lock && !flock($lock, LOCK_EX | LOCK_NB)) {
+                fclose($lock);
+                return;
+            }
+            require_once __DIR__ . '/EventStore.php';
+            $sel = $pdo->prepare('SELECT id, trigger_time, received_at, msg_source FROM events
+                                   WHERE trigger_at IS NULL ORDER BY id ASC LIMIT 2000');
+            $upd = $pdo->prepare('UPDATE events SET trigger_at = :t WHERE id = :id');
+            $t0  = microtime(true);
+            while (true) {
+                $sel->execute();
+                $rows = $sel->fetchAll();
+                if (!$rows) {
+                    break;
+                }
+                $pdo->beginTransaction();
+                try {
+                    foreach ($rows as $r) {
+                        $upd->execute(['t' => EventStore::detectedAt($r['trigger_time'] ?? null,
+                            (string) ($r['received_at'] ?? ''), $r['msg_source'] ?? null), 'id' => (int) $r['id']]);
+                    }
+                    $pdo->commit();
+                } catch (Throwable $e) {
+                    $pdo->rollBack();
+                    throw $e;
+                }
+                if (microtime(true) - $t0 > 20) {
+                    return;   // continue on the next request; no marker yet
+                }
+            }
+        } catch (Throwable $e) {
+            error_log('[migrate] trigger_at: ' . $e->getMessage());
+            return;
+        }
+        if ($marker) {
+            @file_put_contents($marker, $tag, LOCK_EX);
+        }
     }
 
     /**

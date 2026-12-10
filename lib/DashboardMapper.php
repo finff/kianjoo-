@@ -70,6 +70,7 @@ final class DashboardMapper
             'eventType'  => $e['event_type'] ?: '',
             'alertLevel' => (string) ($e['alert_level'] ?? ''),
             'triggerTime'=> $e['trigger_time'] ?: '',
+            'detectedAt' => ($e['trigger_at'] ?? '') ?: ($e['received_at'] ?: ''),
             'received'   => $e['received_at'] ?: '',
             'ackedAt'    => $e['acked_at'] ?? null,
             'decoded'    => self::normalizeDecoded(is_array($e['decoded'] ?? null) ? $e['decoded'] : []) + ($custom ? self::customDecoded($e) : []),
@@ -398,8 +399,13 @@ final class DashboardMapper
         return $bits ? $base . ' · ' . implode(' · ', $bits) : $base;
     }
 
+    /** Detection time (ms): events.trigger_at (normalised trigger time, see EventStore::detectedAt), else the raw trigger / receive time. */
     private static function tsOf(array $e): int
     {
+        $ta = (string) ($e['trigger_at'] ?? '');
+        if ($ta !== '' && ($ts = strtotime($ta))) {
+            return $ts * 1000;
+        }
         $t = (string) ($e['trigger_time'] ?? '');
         if ($t !== '') {
             $ts = strtotime(preg_replace('/\.\d+$/', '', $t) ?: $t);
