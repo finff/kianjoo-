@@ -576,7 +576,10 @@
       : (Object.keys(st.liveDirect || {}).length || st.liveBase) ? (lb && lb.reachable === false ? ['radio', 'Live bridge unreachable', 'is-bad'] : ['radio', 'Live bridge connected', 'is-ok'])
       : ((st.liveRelay || []).length || (st.liveStill || []).length) ? ['radio', 'Server relay / snapshots', 'is-ok'] : ['radio', 'No live bridge configured', 'is-warn'];
     var synced = S.fedAt ? 'Last synced ' + ago(S.fedAt) : (st.demo ? 'Showing demo cameras' : 'Waiting for the first sync…');
-    var html = '<span class="kjc-sync-item">' + ico('lock') + 'RTSP streams secured</span>' +
+    var og = st.outage && st.outage.active ? st.outage : null, ogSince = og && og.since ? new Date(og.since) : null;
+    var html = (og ? '<span class="kjc-sync-item is-bad" role="alert">' + ico('triangle-alert') + esc('Camera outage' + (ogSince && !isNaN(ogSince) ? ' since ' + ogSince.toLocaleString() : '') +
+        ((og.reasons || []).indexOf('all_offline') >= 0 ? ' — every camera offline' : ' — no detections') + ' · alert e-mailed') + '</span>' : '') +
+      '<span class="kjc-sync-item">' + ico('lock') + 'RTSP streams secured</span>' +
       '<span class="kjc-sync-item is-ok">' + ico('circle-check') + esc(synced) + '</span>' +
       '<span class="kjc-sync-item ' + bridge[2] + '">' + ico(bridge[0]) + esc(bridge[1]) + '</span>' +
       '<span class="kj-spacer"></span>' +

@@ -88,3 +88,5 @@ storage/ip_access_blocked.log*
 # Incident-ticket evidence images (lib/TicketEvidence.php) - runtime data
 storage/evidence/
 storage/evidence_backfill.json
+# Camera outage monitor state (lib/OutageMonitor.php)
+storage/outage_monitor*

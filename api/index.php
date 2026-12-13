@@ -2542,6 +2542,22 @@ try {
             if (isset($in['daily_report_hour'])) {
                 $out['daily_report_hour'] = max(0, min(23, (int) $in['daily_report_hour']));
             }
+            // Camera / detection outage alert (lib/OutageMonitor.php).
+            if (array_key_exists('outage_enabled', $in)) {
+                $out['outage_enabled'] = filter_var($in['outage_enabled'], FILTER_VALIDATE_BOOLEAN);
+            }
+            if (isset($in['outage_recipients'])) {
+                require_once APP_ROOT . '/lib/Mailer.php';
+                $out['outage_recipients'] = Mailer::parseList($in['outage_recipients'], 20);
+            }
+            foreach (['outage_no_detect_hours' => [0.5, 72], 'outage_remind_hours' => [0, 168]] as $k => [$lo, $hi]) {
+                if (isset($in[$k]) && is_numeric($in[$k])) {
+                    $out[$k] = round(max($lo, min($hi, (float) $in[$k])), 1);
+                }
+            }
+            if (isset($in['outage_offline_minutes']) && is_numeric($in['outage_offline_minutes'])) {
+                $out['outage_offline_minutes'] = max(1, min(1440, (int) $in['outage_offline_minutes']));
+            }
             // Incident episodes + human review (lib/IncidentGroups.php, lib/ReviewQueue.php).
             if (isset($in['incident_merge_gap_min'])) {
                 $out['incident_merge_gap_min'] = max(1, min(120, (int) $in['incident_merge_gap_min']));
@@ -2662,6 +2678,16 @@ try {
             'daily_report_status'  => (object) (static function () use ($config): array {
                 require_once APP_ROOT . '/lib/DailyReport.php';
                 return DailyReport::status($config);
+            })(),
+            // Camera / detection outage alert
+            'outage_enabled'         => (bool) ($config['outage']['enabled'] ?? true),
+            'outage_recipients'      => $config['outage']['recipients'] ?? [],
+            'outage_no_detect_hours' => $config['outage']['no_detect_hours'] ?? 2,
+            'outage_offline_minutes' => $config['outage']['offline_minutes'] ?? 10,
+            'outage_remind_hours'    => $config['outage']['remind_hours'] ?? 6,
+            'outage_status'          => (static function () use ($config): array {
+                require_once APP_ROOT . '/lib/OutageMonitor.php';
+                return OutageMonitor::status($config);
             })(),
             // Incident episodes + human review
             'incident_merge_gap_min' => $config['incidents']['merge_gap_min'] ?? 10,
@@ -3318,6 +3344,40 @@ try {
             DailyReport::recordManual($config, $rep, $poc);
         }
         Response::ok(['report' => $rep]);
+    }
+
+    // Camera / detection outage alert (lib/OutageMonitor.php).
+    //   GET  /outage/status          state + settings                            [read / provision token]
+    //   POST /outage/check {dry?}    one check now; sends only the due mail     [signed in + settings, or provision token]
+    if ($route === '/outage/status' || $route === '/outage/check') {
+        require_once APP_ROOT . '/lib/OutageMonitor.php';
+        if ($route === '/outage/status') {
+            $given = $token();
+            $ok = false;
+            foreach ([(string) ($config['auth']['provision_token'] ?? ''), (string) ($config['auth']['read_token'] ?? '')] as $t) {
+                $ok = $ok || ($t !== '' && hash_equals($t, $given));
+            }
+            if (!$ok) {
+                Response::error('Unauthorized: invalid or missing token.', 401);
+            }
+            Response::ok(['status' => OutageMonitor::status($config), 'settings' => OutageMonitor::opts($config)]);
+        }
+        if ($method !== 'POST') {
+            Response::error('Method not allowed.', 405);
+        }
+        require_once APP_ROOT . '/lib/Auth.php';
+        if ($provisionAdmin() === null) {
+            if (Auth::user() === null) {
+                Response::error('Your sign-in has expired — sign out and sign in again.', 401);
+            }
+            if (!Auth::can('settings')) {
+                Response::error('Forbidden: needs the settings permission.', 403);
+            }
+        }
+        session_write_close();
+        $in  = json_decode(file_get_contents('php://input') ?: '', true) ?: [];
+        $res = OutageMonitor::check($config, Database::connect($config['storage']), !empty($in['dry']));
+        Response::ok(['result' => $res, 'status' => OutageMonitor::status($config)]);
     }
 
     if ($route === '/report/cron') {

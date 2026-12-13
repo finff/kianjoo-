@@ -73,7 +73,7 @@
     ai: ['settings', 'mon', 'notify', 'models'], detect: ['settings', 'th'], tickets: ['sla', 'notify', 'alerts', 'settings'], rules: ['alerts', 'notify', 'settings'], roles: ['roles'],
     users: ['users', 'links', 'roles', 'types'], integrations: ['int', 'notify', 'mail'], attendance: ['settings', 'roster'], custom: ['settings', 'cd', 'cdruns'], network: ['ipa']
   };
-  var SECTION_NS = { general: ['reports'], cameras: ['sense', 'vai', 'relay', 'live', 'pb'], detect: ['th'], tickets: ['sla', 'esc', 'merge'], integrations: ['hooks', 'tg', 'mail'], roles: ['roles'], rules: ['strg'] };
+  var SECTION_NS = { general: ['reports'], cameras: ['sense', 'vai', 'relay', 'live', 'pb'], detect: ['th'], tickets: ['sla', 'esc', 'merge'], integrations: ['hooks', 'tg', 'mail'], roles: ['roles'], rules: ['strg', 'outage'] };
 
   var CRON_LINE = '* * * * * curl -s "https://kianjoo.weststar-dev.com/api/pipeline/run?token=PROVISION_TOKEN" > /dev/null 2>&1';
   var CRON_PHP = '* * * * * php ~/public_html/kianjoo.weststar-dev.com/bin/ai_worker.php > /dev/null 2>&1';
@@ -381,6 +381,23 @@
         if (!(v >= lim[k][0] && v <= lim[k][1])) bad.push(lim[k][0] + '–' + lim[k][1]); else o['stranger_' + k] = v;
       });
       if (bad.length) return Promise.reject(new Error('Stranger alert numbers must be in range (' + bad.join(', ') + ')'));
+      return post('/settings', o);
+    },
+    // Alert rules › Camera outage alert (outage_* keys, lib/OutageMonitor.php).
+    outage: function (d) {
+      var o = {}, bad = [], lim = { no_detect_hours: [0.5, 72], offline_minutes: [1, 1440], remind_hours: [0, 168] };
+      if ('enabled' in d) o.outage_enabled = d.enabled === '1';
+      if ('recipients' in d) {
+        var list = emailSplit(d.recipients), inv = list.filter(function (e) { return !emailOk(e); });
+        if (inv.length) return Promise.reject(new Error('Not a valid e-mail address — ' + inv.join(', ')));
+        o.outage_recipients = list;
+      }
+      Object.keys(lim).forEach(function (k) {
+        if (!(k in d)) return;
+        var v = parseFloat(d[k]);
+        if (!(v >= lim[k][0] && v <= lim[k][1])) bad.push(lim[k][0] + '–' + lim[k][1]); else o['outage_' + k] = v;
+      });
+      if (bad.length) return Promise.reject(new Error('Outage alert numbers must be in range (' + bad.join(', ') + ')'));
       return post('/settings', o);
     },
     roles: function (d) {
@@ -1291,8 +1308,34 @@
     var condCard = card({ icon: 'filter', title: 'Predefined condition rules', sub: 'Alert in real time when a detection matches · module · camera · severity · time window · keyword.',
       actions: btn('cond-add', 'Add rule', 'plus', 'kj-btn-primary kj-btn-sm', null, nd && conds.length < 50 ? '' : ' disabled'), body: condBody });
     var right = '<div class="kjs-btns">' + chip(emailOn ? 'E-mail on' : 'E-mail off', emailOn ? 'success' : 'warn', true) + chip(active + ' / ' + AR_MODS.length + ' modules', active ? 'primary' : 'warn') + '</div>';
-    return sec(m, right, mods + '<div class="kjs-grid-2">' + mailCard + intrCard + '</div>' + condCard + strangerCard());
+    return sec(m, right, mods + '<div class="kjs-grid-2">' + mailCard + intrCard + '</div>' + condCard + outageCard() + strangerCard());
   };
+  /* Camera outage alert (lib/OutageMonitor.php) — draft namespace 'outage', saved with the section save bar. */
+  function outageCard() {
+    var st = S.data.settings;
+    if (!st) return card({ icon: 'cctv', title: 'Camera outage alert', body: S.err.settings ? '<div class="kjs-msg is-err">' + esc(S.err.settings) + '</div>' : skel(3) });
+    var s = st.outage_status || {}, on = dv('outage', 'enabled', st.outage_enabled !== false ? '1' : '0') === '1';
+    var when = function (t) { if (!t) return '—'; var d = new Date(t); return isNaN(d) ? String(t) : d.toLocaleString(); };
+    var num = function (key, min, max, step) { var v = st['outage_' + key]; return inp('outage', key, v != null ? v : '', { type: 'number', min: min, max: max, step: step }); };
+    var stat = !on ? chip('Off', '', true) : (s.active ? chip('Outage since ' + when(s.since), 'danger', true) : chip('All cameras OK', 'success', true));
+    var lm = s.last_mail;
+    var info = 'Last check: ' + when(s.last_check) +
+      (lm ? ' · Last e-mail: ' + (lm.kind === 'recover' ? 'Recovered' : (lm.kind === 'remind' ? 'Reminder' : 'Outage')) + ' ' + when(lm.at) + (lm.ok ? '' : ' (FAILED' + (lm.error ? ': ' + lm.error : '') + ')') : ' · No e-mail sent yet') +
+      (s.active && s.alerted_at ? ' · Outage alert active since ' + when(s.alerted_at) + (s.reminders ? ', ' + s.reminders + ' reminder' + (s.reminders === 1 ? '' : 's') : '') : '') +
+      (!s.active && s.recovered_at ? ' · Last outage recovered ' + when(s.recovered_at) + (s.last_duration_min != null ? ' (' + fmtMin(s.last_duration_min) + ')' : '') : '');
+    return card({ icon: 'cctv', tone: s.active ? 'danger' : (on ? 'success' : ''), title: 'Camera outage alert',
+      sub: 'E-mail (and Telegram, when set up) when no camera has sent a detection for a while, or Vision AI reports every camera offline. One mail when it starts, reminders while it lasts, and a "Recovered" mail.',
+      actions: stat + draftSw('outage', 'enabled', st.outage_enabled !== false, 'Camera outage alert'),
+      body: field('Recipients', inp('outage', 'recipients', (st.outage_recipients || []).join(', '), { ph: 'it@company.com, ops@company.com' }), 'Comma-separated — independent of the detection alert list.') +
+        '<div class="kjs-grid-2">' +
+          field('No detections for (hours)', num('no_detect_hours', 0.5, 72, 0.5), 'Any camera, any type — including face / attendance sightings.') +
+          field('Every camera offline for (minutes)', num('offline_minutes', 1, 1440, 1), 'Vision AI device status.') +
+          field('Reminder every (hours)', num('remind_hours', 0, 168, 1), '0 = no reminders.') +
+        '</div>' +
+        '<div class="kjs-muted">' + esc(info) + '</div>' +
+        '<div class="kjs-muted">Checked once a minute by the server cron, or while the dashboard is open.</div>' +
+        '<div class="kjs-btns">' + btn('outage-check', 'Check now', 'refresh-cw', 'kj-btn-secondary kj-btn-sm') + navBtn('cameras', 'Open Cameras', 'cctv', 'kj-btn-ghost kj-btn-sm') + '</div>' + msgLine('outage') });
+  }
   /* Stranger movement alert (Movement › Strangers) — draft namespace 'strg', saved with the section save bar. */
   function strangerCard() {
     var st = S.data.settings;
@@ -2014,6 +2057,14 @@
       if (bad.length) { toast('Not a valid e-mail address — ' + bad.join(', '), 'warn'); return; }
       S.arMail = null;
       alertsPost({ mail_to: list }, list.length ? 'Recipients saved (' + list.length + ')' : 'Recipients cleared — the .env default list applies');
+    },
+    'outage-check': function () {
+      setMsg('outage', 'Checking…');
+      post('/outage/check', {}).then(function (d) {
+        var r = d.result || {}, m = r.mail;
+        setMsg('outage', m ? ((m.ok ? 'Sent: ' : 'E-mail FAILED: ') + m.subject + (m.ok ? '' : ' — ' + (m.error || ''))) : (r.active ? 'Outage still active — no new e-mail due' : (r.error || 'All cameras OK — nothing to send')), m && !m.ok ? 'err' : 'ok');
+        load('settings').then(function () { if (S.sec === 'rules') paintSection(); });
+      }, function (e) { setMsg('outage', 'Check failed — ' + e.message, 'err'); });
     },
     'alerts-test': function () {
       setMsg('ar', 'Sending test e-mail…');

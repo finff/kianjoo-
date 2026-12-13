@@ -270,6 +270,13 @@ try {
     } catch (Throwable $e) {
         error_log('[feed] daily report: ' . $e->getMessage());
     }
+    // Camera / detection outage alert (lib/OutageMonitor.php) — one check per minute, locked.
+    try {
+        require_once APP_ROOT . '/lib/OutageMonitor.php';
+        OutageMonitor::maybeCheck($config, $pdo);
+    } catch (Throwable $e) {
+        error_log('[feed] outage monitor: ' . $e->getMessage());
+    }
     // Workstream C: behaviour scan (chit-chat / idle / cleaning proxy) piggy-
     // backed on the poll — at most once per 60 s (storage/beh_cursor.json mtime).
     try {
@@ -519,6 +526,12 @@ try {
         'events'     => $incidents,
         'cams'       => $cams,
         'fleet'      => $fleet,
+        // Camera / detection outage alert state (Cameras page banner).
+        'outage'     => (static function () use ($config): ?array {
+            require_once APP_ROOT . '/lib/OutageMonitor.php';
+            $s = OutageMonitor::status($config);
+            return $s['active'] ? ['active' => true, 'since' => $s['since'], 'reasons' => $s['reasons']] : null;
+        })(),
         'liveBase'   => $config['live']['stream_base'] ?? '',
         'liveToken'  => $config['live']['stream_token'] ?? '',
         // Cameras the operator hid from the Live Monitoring grid (stream keys).

@@ -9,7 +9,8 @@
  *
  * Jobs: Vision AI detection pull, scheduled Insights report e-mail, behaviour
  * scan, unattended-alert escalation, daily retention purge, daily report (+ POC
- * KPI report, with catch-up of missed days). Each one self-throttles and locks,
+ * KPI report, with catch-up of missed days), camera / detection outage alert
+ * (lib/OutageMonitor.php). Each one self-throttles and locks,
  * so calling run() every minute from several entry points is safe; feed.php
  * (the dashboard poll) still triggers the same jobs as before.
  *
@@ -47,6 +48,8 @@ final class CronJobs
             'retention'    => static function () use ($config, $pdo, $root) { require_once $root . '/lib/Retention.php'; return Retention::maybeRun($pdo, $config, 86400, 1500); },
             'daily_report' => static function () use ($config, $pdo, $root) { require_once $root . '/lib/DailyReport.php'; $r = DailyReport::maybeSend($config, $pdo);
                                   return $r === null ? null : (!empty($r['ok']) ? 'sent ' . ($r['date'] ?? '') : 'error'); },
+            'outage'       => static function () use ($config, $pdo, $root) { require_once $root . '/lib/OutageMonitor.php'; $r = OutageMonitor::maybeCheck($config, $pdo);
+                                  return $r === null ? null : (($r['action'] ?? null) ? $r['action'] . (!empty($r['mail']['ok']) ? ' sent' : ' failed') : (!empty($r['active']) ? 'active' : 'ok')); },
         ];
         $auto = [];
         foreach ($jobs as $k => $fn) {

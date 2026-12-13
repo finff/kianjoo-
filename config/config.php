@@ -647,6 +647,16 @@ $config['reports'] = [
     'daily_hour'    => max(0, min(23, (int) ($app['daily_report_hour'] ?? 8))),
 ];
 
+// Camera / detection outage alert (lib/OutageMonitor.php, Settings → Alert rules, outage_* keys):
+// e-mail when no detection arrived for N hours or every camera is offline for M minutes.
+$config['outage'] = [
+    'enabled'         => !in_array($app['outage_enabled'] ?? true, [false, 0, '0', 'false', 'off'], true),
+    'recipients'      => Mailer::parseList($app['outage_recipients'] ?? [], 20) ?: ['azri@weststar-engineering.com', 'Teojs@kianjoocan.com.my'],
+    'no_detect_hours' => max(0.5, min(72.0, (float) ($app['outage_no_detect_hours'] ?? 2))),
+    'offline_minutes' => max(1, min(1440, (int) ($app['outage_offline_minutes'] ?? 10))),
+    'remind_hours'    => max(0.0, min(168.0, (float) ($app['outage_remind_hours'] ?? 6))),
+];
+
 // Workstream A: Telegram channel, unattended-alert escalation workflow and
 // predefined alert conditions (Settings → Notifications / Alert Rules →
 // storage/notify_settings.json, .env TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID).

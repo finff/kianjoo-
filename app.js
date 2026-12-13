@@ -778,7 +778,7 @@ class Component extends DCLogic {
           trend: Array.isArray(d.trend)?d.trend:[],
           byType: d.byType || {}, byCam: d.byCam || {}, ai: d.ai || null,
           ppe: d.ppe || null, gpu: Array.isArray(d.gpu)?d.gpu:[],
-          fleet: Array.isArray(d.fleet)?d.fleet:[], liveBase: d.liveBase || '', liveToken: d.liveToken || '', liveBridge: d.liveBridge || null, liveDirect: (d.liveDirect && typeof d.liveDirect==='object') ? d.liveDirect : {}, liveStill: Array.isArray(d.liveStill) ? d.liveStill : [], liveRelay: Array.isArray(d.liveRelay) ? d.liveRelay : [], liveWebrtc: Array.isArray(d.liveWebrtc) ? d.liveWebrtc : [],
+          fleet: Array.isArray(d.fleet)?d.fleet:[], liveBase: d.liveBase || '', liveToken: d.liveToken || '', liveBridge: d.liveBridge || null, outage: d.outage || null, liveDirect: (d.liveDirect && typeof d.liveDirect==='object') ? d.liveDirect : {}, liveStill: Array.isArray(d.liveStill) ? d.liveStill : [], liveRelay: Array.isArray(d.liveRelay) ? d.liveRelay : [], liveWebrtc: Array.isArray(d.liveWebrtc) ? d.liveWebrtc : [],
           // Don't clobber an in-flight local toggle with a stale poll response.
           liveHidden: this._hidePending ? this.state.liveHidden : (Array.isArray(d.liveHidden)?d.liveHidden:[]),
           policies: Array.isArray(d.policies)?d.policies:[],
