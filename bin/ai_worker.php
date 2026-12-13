@@ -1,6 +1,7 @@
 <?php
 /**
- * Cron entry for the AI layer (M9 PPE-forklift pipeline + SLA breach sweep).
+ * Cron entry for the AI layer (M9 PPE-forklift pipeline + SLA breach sweep) and the
+ * browser-independent automations (lib/CronJobs.php: Vision AI pull, daily report, …).
  *
  *   * * * * *  /usr/local/bin/php /home3/weststar/public_html/kianjoo.weststar-dev.com/bin/ai_worker.php
  *
@@ -34,7 +35,14 @@ if (isset($opts['max'])) {
 try {
     $pdo   = Database::connect($config['storage']);
     $stats = (new PpeForkliftPipeline($pdo, $config))->run($o);
-    echo json_encode(['ok' => true, 'ran_at' => date('c'), 'stats' => $stats], JSON_UNESCAPED_SLASHES), "\n";
+    // Same automations as GET /api/pipeline/run: Vision AI pull, report e-mails (daily report
+    // + catch-up), behaviour scan, escalation, retention — none of them need a browser.
+    $more = [];
+    if (empty($o['dry_run'])) {
+        require_once APP_ROOT . '/lib/CronJobs.php';
+        $more = CronJobs::run($config, $pdo, 'cli');
+    }
+    echo json_encode(['ok' => true, 'ran_at' => date('c'), 'stats' => $stats] + $more, JSON_UNESCAPED_SLASHES), "\n";
     exit(0);
 } catch (Throwable $e) {
     fwrite(STDERR, '[ai_worker] ' . $e->getMessage() . "\n");

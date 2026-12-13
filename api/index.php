@@ -3311,17 +3311,24 @@ try {
         $date = (string) ($in['date'] ?? '');
         $date = preg_match('/^\d{4}-\d{2}-\d{2}$/', $date) ? $date : date('Y-m-d', strtotime('-1 day'));
         $to   = !empty($in['to']) ? Mailer::parseList($in['to'], 10) : null;
-        if (!empty($in['poc'])) {   // POC KPI report (default recipients: reports.poc_recipients)
-            Response::ok(['report' => DailyReport::sendPoc($config, $pdo, $date, $to ?: null, !empty($in['dry']))]);
+        $poc = !empty($in['poc']);   // POC KPI report (default recipients: reports.poc_recipients)
+        $rep = $poc ? DailyReport::sendPoc($config, $pdo, $date, $to ?: null, !empty($in['dry']))
+                    : DailyReport::send($config, $pdo, $date, $to ?: null, !empty($in['dry']));
+        if (!$to) {   // sent to the configured recipients → the scheduler / catch-up won't send this day again
+            DailyReport::recordManual($config, $rep, $poc);
         }
-        Response::ok(['report' => DailyReport::send($config, $pdo, $date, $to ?: null, !empty($in['dry']))]);
+        Response::ok(['report' => $rep]);
     }
 
     if ($route === '/report/cron') {
         $requireToken($config['auth']['provision_token']);
         require_once APP_ROOT . '/lib/Insights.php';
         $pdo  = Database::connect($config['storage']);
-        Response::ok(['sent' => Reporter::maybeSend($config, $pdo)]);
+        $sent = Reporter::maybeSend($config, $pdo);
+        // Vision AI pull + daily report (+ catch-up); escalation / behaviour / retention ran above.
+        require_once APP_ROOT . '/lib/CronJobs.php';
+        $more = CronJobs::run($config, $pdo, 'report_cron', ['report', 'behaviour', 'escalation', 'retention']);
+        Response::ok(['sent' => $sent] + $more);
     }
 
     // ── User & role management (session + `users` permission) ──

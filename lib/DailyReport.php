@@ -26,12 +26,17 @@
  * never resends the main report and vice versa. sendPoc() builds / sends it on
  * demand ($dry = build only).
  *
- * Triggered from the every-minute cron (/api/pipeline/run) and the dashboard
- * poll (feed.php) through maybeSend(), which self-throttles (one check / 60 s),
- * holds a lock file so parallel callers never double-send, and records the
- * outcome in storage/daily_report_last.json:
- *   {date, sent_at, ok, error, recipients, attempts, last_try}
+ * Triggered from the every-minute server cron (lib/CronJobs.php: bin/ai_worker.php,
+ * /api/pipeline/run, /api/report/cron) and the dashboard poll (feed.php) through
+ * maybeSend(), which self-throttles (one check / 60 s), holds a lock file so
+ * parallel callers never double-send, and records the outcome per report date
+ * in storage/daily_report_last.json:
+ *   {date, sent_at, ok, error, recipients, attempts, last_try,   ← latest date
+ *    history: {date: {sent_at, ok, error, recipients, attempts, last_try}}}
  * A failed send is retried at most every 15 min, up to 8 attempts per date.
+ * Catch-up: a day among the last 3 with no successful send (e.g. the cron was
+ * down) is sent on a later check, one report per call; a day sent ok —
+ * scheduled or by hand (POST /api/report/daily, recordManual()) — never again.
  *
  * Config read: reports.daily_enabled (default true), reports.daily_hour
  * (default 8), reports.recipients (→ mail.to fallback), reports.poc_enabled
@@ -125,6 +130,9 @@ final class DailyReport
     private const CHECK_EVERY  = 60;     // s between due-checks
     private const RETRY_EVERY  = 900;    // s between failed attempts
     private const MAX_ATTEMPTS = 8;      // per report date
+    private const CATCHUP_DAYS = 3;      // yesterday + the 2 days before it, if missed
+    private const HISTORY_DAYS = 21;     // per-date outcomes kept in the state file
+    private const HEARTBEAT    = 'cron_heartbeat.json';   // written by lib/CronJobs.php
 
     private const MAX_ATT_ROWS    = 500;   // full attendance table (dompdf ≈ 1.6 ms per cell)
     private const MAX_LIST_ROWS   = 300;   // absent / late / alert incidents
@@ -147,8 +155,11 @@ final class DailyReport
     // ── Scheduling ───────────────────────────────────────────
 
     /**
-     * Send yesterday's report when due. Returns null when nothing was done,
-     * else the send() result.
+     * Send the daily report when due: yesterday's, or — catch-up — a missed day
+     * among the last CATCHUP_DAYS with no successful send recorded (never before
+     * the first date the state file knows, so a fresh install sends yesterday
+     * only). One report (+ its POC mail) per call. Returns null when nothing was
+     * done, else the send() result.
      */
     public static function maybeSend(array $config, PDO $pdo): ?array
     {
@@ -172,7 +183,7 @@ final class DailyReport
         if ((int) date('G') < $hour) {
             return null;
         }
-        $date = date('Y-m-d', strtotime('yesterday'));
+        $yesterday = date('Y-m-d', strtotime('yesterday'));
 
         $lock = @fopen($dir . '/' . self::LOCK, 'c');
         if (!$lock) {
@@ -185,12 +196,12 @@ final class DailyReport
         try {
             $t0 = microtime(true);
             // 1) Main report (own state file, own retry budget).
-            $r = self::attempt($dir, self::STATE, $date, static fn () => self::send($config, $pdo, $date), 'daily report');
+            $r = self::attempt($dir, self::STATE, $yesterday, static fn (string $d) => self::send($config, $pdo, $d), 'daily report');
             // 2) POC KPI report — separate e-mail + state; skipped (not claimed) when the main
             //    build already used most of this request, so the next check sends it.
             $p = null;
             if (self::pocEnabled($config) && (microtime(true) - $t0) < self::POC_BUDGET_S) {
-                $p = self::attempt($dir, self::POC_STATE, $date, static fn () => self::sendPoc($config, $pdo, $date), 'POC KPI report');
+                $p = self::attempt($dir, self::POC_STATE, $yesterday, static fn (string $d) => self::sendPoc($config, $pdo, $d), 'POC KPI report');
             }
             if ($r === null) {
                 return $p;
@@ -203,50 +214,139 @@ final class DailyReport
     }
 
     /**
+     * The report date due now for one state file, or null: yesterday first, then the
+     * CATCHUP_DAYS-1 days before it — skipping dates already sent ok, dates out of
+     * attempts (MAX_ATTEMPTS) and dates whose last failure is under RETRY_EVERY old.
+     */
+    private static function dueDate(array $st, string $yesterday, ?int $now = null): ?string
+    {
+        $now   = $now ?? time();
+        $hist  = self::history($st);
+        $floor = $hist ? (string) min(array_keys($hist)) : $yesterday;
+        for ($i = 0; $i < self::CATCHUP_DAYS; $i++) {
+            $d = date('Y-m-d', strtotime($yesterday . ' -' . $i . ' day'));
+            if ($i > 0 && strcmp($d, $floor) < 0) {
+                break;   // never backfill before the first date we know about
+            }
+            $h = $hist[$d] ?? [];
+            if (!empty($h['ok'])) {
+                continue;
+            }
+            $att = (int) ($h['attempts'] ?? 0);
+            if ($att >= self::MAX_ATTEMPTS || ($att > 0 && ($now - (int) ($h['last_try'] ?? 0)) < self::RETRY_EVERY)) {
+                continue;
+            }
+            return $d;
+        }
+        return null;
+    }
+
+    /**
      * One due-check + send for one report (main or POC), with its own state file:
      * at most MAX_ATTEMPTS per date, RETRY_EVERY between failures. Null = nothing due.
      */
-    private static function attempt(string $dir, string $file, string $date, callable $fn, string $label): ?array
+    private static function attempt(string $dir, string $file, string $yesterday, callable $fn, string $label): ?array
     {
         $st   = self::readState($dir . '/' . $file);
-        $same = ($st['date'] ?? '') === $date;
-        if ($same && !empty($st['ok'])) {
+        $date = self::dueDate($st, $yesterday);
+        if ($date === null) {
             return null;
         }
-        $attempts = $same ? (int) ($st['attempts'] ?? 0) : 0;
-        if ($same && ($attempts >= self::MAX_ATTEMPTS || (time() - (int) ($st['last_try'] ?? 0)) < self::RETRY_EVERY)) {
-            return null;
-        }
-        $attempts++;
+        $prev     = self::history($st)[$date] ?? [];
+        $attempts = (int) ($prev['attempts'] ?? 0) + 1;
         // Claim the attempt before the (slow) build so a crash still counts.
-        self::saveState($dir, ['date' => $date, 'sent_at' => $st['sent_at'] ?? null, 'ok' => false,
-            'error' => 'in progress', 'recipients' => [], 'attempts' => $attempts, 'last_try' => time()], $file);
+        self::record($dir, $file, $date, ['sent_at' => $prev['sent_at'] ?? null, 'ok' => false, 'error' => 'in progress',
+            'recipients' => [], 'attempts' => $attempts, 'last_try' => time()]);
         try {
-            $r = $fn();
+            $r = $fn($date);
         } catch (Throwable $e) {
             $r = ['ok' => false, 'date' => $date, 'recipients' => [], 'error' => 'exception: ' . $e->getMessage()];
         }
-        self::saveState($dir, [
-            'date' => $date, 'sent_at' => !empty($r['ok']) ? date('c') : null, 'ok' => !empty($r['ok']),
-            'error' => !empty($r['ok']) ? '' : (string) ($r['error'] ?? 'send failed'),
-            'recipients' => array_values((array) ($r['recipients'] ?? [])), 'attempts' => $attempts, 'last_try' => time(),
-        ], $file);
+        self::record($dir, $file, $date, self::outcome($r, $attempts));
         if (empty($r['ok'])) {
             error_log('[' . $label . '] ' . $date . ' attempt ' . $attempts . ': ' . ($r['error'] ?? 'send failed'));
         }
         return $r;
     }
 
+    /** State entry for a send()/sendPoc() result. */
+    private static function outcome(array $r, int $attempts): array
+    {
+        return [
+            'sent_at' => !empty($r['ok']) ? date('c') : null, 'ok' => !empty($r['ok']),
+            'error' => !empty($r['ok']) ? '' : (string) ($r['error'] ?? 'send failed'),
+            'recipients' => array_values((array) ($r['recipients'] ?? [])), 'attempts' => $attempts, 'last_try' => time(),
+        ];
+    }
+
+    /**
+     * Record a manual send (POST /report/daily to the configured recipients) in the
+     * per-date state, so the scheduled / catch-up send never repeats a day already
+     * sent ok. Dry runs are ignored.
+     */
+    public static function recordManual(array $config, array $r, bool $poc = false): void
+    {
+        $date = (string) ($r['date'] ?? '');
+        if (!empty($r['dry']) || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) {
+            return;
+        }
+        $dir  = self::storageDir($config);
+        $file = $poc ? self::POC_STATE : self::STATE;
+        $prev = self::history(self::readState($dir . '/' . $file))[$date] ?? [];
+        if (!empty($prev['ok']) && empty($r['ok'])) {
+            return;   // a failed re-send never un-marks a day already delivered
+        }
+        self::record($dir, $file, $date, self::outcome($r, (int) ($prev['attempts'] ?? 0) + 1) + ['manual' => true]);
+    }
+
+    /**
+     * Per-date outcomes {date: {sent_at, ok, error, recipients, attempts, last_try}}.
+     * Older state files (single last date, no history) are read as a one-entry map.
+     * @return array<string,array>
+     */
+    private static function history(array $st): array
+    {
+        if (isset($st['history']) && is_array($st['history'])) {
+            return $st['history'];
+        }
+        if (!empty($st['date']) && is_string($st['date'])) {
+            return [$st['date'] => array_intersect_key($st, array_flip(['sent_at', 'ok', 'error', 'recipients', 'attempts', 'last_try']))];
+        }
+        return [];
+    }
+
+    /**
+     * Merge one date's outcome into the state file (re-read just before writing, so a
+     * manual send and the scheduler never drop each other's entries). Top-level fields
+     * mirror the latest report date, as before: {date, sent_at, ok, error, recipients,
+     * attempts, last_try, history}.
+     */
+    private static function record(string $dir, string $file, string $date, array $entry): void
+    {
+        $hist        = self::history(self::readState($dir . '/' . $file));
+        $hist[$date] = $entry;
+        $cut         = date('Y-m-d', strtotime('-' . self::HISTORY_DAYS . ' days'));
+        $hist        = array_filter($hist, static fn ($k) => strcmp((string) $k, $cut) >= 0, ARRAY_FILTER_USE_KEY);
+        ksort($hist);
+        if (!$hist) {
+            return;   // only an out-of-window date — nothing worth keeping
+        }
+        $latest = (string) array_key_last($hist);
+        self::saveState($dir, ['date' => $latest] + $hist[$latest] + ['history' => $hist], $file);
+    }
+
     /**
      * Contents of storage/daily_report_last.json ([] before the first run), plus
-     * 'poc' = storage/daily_report_poc_last.json when the POC mail has run.
+     * 'poc' = storage/daily_report_poc_last.json when the POC mail has run, and
+     * 'cron' = when the server cron (lib/CronJobs.php) last ran, per entry point.
      */
     public static function status(array $config): array
     {
-        $dir = self::storageDir($config);
-        $st  = self::readState($dir . '/' . self::STATE);
-        $poc = self::readState($dir . '/' . self::POC_STATE);
-        return $poc ? $st + ['poc' => $poc] : $st;
+        $dir  = self::storageDir($config);
+        $st   = self::readState($dir . '/' . self::STATE);
+        $poc  = self::readState($dir . '/' . self::POC_STATE);
+        $cron = self::readState($dir . '/' . self::HEARTBEAT);
+        return $st + ($poc ? ['poc' => $poc] : []) + ($cron ? ['cron' => $cron] : []);
     }
 
     /** Contents of storage/daily_report_poc_last.json ([] before the first run). */

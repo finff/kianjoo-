@@ -80,6 +80,7 @@ storage/vai_*.json
 storage/daily_report_last.json
 storage/daily_report*.json
 storage/daily_report*.lock
+storage/cron_heartbeat.json
 
 # Network access (Settings → Network access) — per-install, never committed
 storage/ip_access.json
