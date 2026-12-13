@@ -90,3 +90,6 @@ storage/evidence/
 storage/evidence_backfill.json
 # Camera outage monitor state (lib/OutageMonitor.php)
 storage/outage_monitor*
+
+# Weekly / ad-hoc report packs generated locally (PDF, Excel) - never committed
+reports/
