@@ -139,9 +139,23 @@ html.kjd-active .c73 > .c169 > .c170 { flex: none; overflow: visible; }
 .kjd-ev-media img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .kjd-ev-noimg { position: absolute; inset: 0; display: grid; place-items: center; color: rgba(255, 255, 255, .55); }
 .kjd-ev-noimg .kj-ico { width: 30px; height: 30px; }
-.kjd-ev-type { position: absolute; left: 8px; top: 8px; display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px 3px 7px; border-radius: var(--kj-r-full); background: rgba(11, 31, 58, .78); color: #fff; font-size: var(--kj-fs-2xs); font-weight: var(--kj-fw-semi); backdrop-filter: blur(4px); }
+/* top overlay row: type pill (left, shrinks with ellipsis) + severity / attendance badge (right) — never overlap */
+.kjd-ev-media { container-type: inline-size; }
+.kjd-ev-top { position: absolute; left: 8px; right: 8px; top: 8px; display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; }
+.kjd-ev-type { display: inline-flex; align-items: center; gap: 5px; min-width: 0; flex: 0 1 auto; height: 22px; padding: 0 9px 0 7px; border-radius: var(--kj-r-full); background: rgba(11, 31, 58, .78); color: #fff; font-size: var(--kj-fs-2xs); font-weight: var(--kj-fw-semi); backdrop-filter: blur(4px); overflow: hidden; }
 .kjd-ev-type .kj-ico { width: 13px; height: 13px; }
-.kjd-ev-sev { position: absolute; right: 8px; top: 8px; }
+.kjd-ev-type-l { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kjd-ev-sev { flex: 0 0 auto; max-width: 65%; margin-left: auto; display: inline-flex; border-radius: var(--kj-r-full); background: rgba(11, 31, 58, .78); backdrop-filter: blur(4px); }
+.kjd-ev-sev > .kj-chip { max-width: 100%; }
+.kjd-ev-att { display: inline-flex; align-items: center; gap: 4px; height: 22px; max-width: 100%; padding: 0 9px 0 7px; border-radius: var(--kj-r-full); background: rgba(11, 31, 58, .78); color: #fff; font-size: var(--kj-fs-2xs); font-weight: var(--kj-fw-semi); white-space: nowrap; overflow: hidden; }
+.kjd-ev-att.is-staff { background: #047857; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .18); }
+.kjd-ev-att .kj-ico { width: 12px; height: 12px; }
+.kjd-ev-att-full, .kjd-ev-att-short { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.kjd-ev-att-full { display: none; }
+@container (min-width: 320px) {
+  .kjd-ev-att-full { display: inline; }
+  .kjd-ev-att-short { display: none; }
+}
 .kjd-ev-webp { position: absolute; left: 8px; bottom: 8px; font-family: var(--kj-font-mono); font-size: 10px; color: #fff; background: rgba(0, 0, 0, .55); border-radius: 4px; padding: 1px 5px; }
 .kjd-ev-time { position: absolute; right: 8px; bottom: 8px; font-family: var(--kj-font-mono); font-size: 10.5px; color: #fff; background: rgba(0, 0, 0, .55); border-radius: 4px; padding: 1px 6px; }
 .kjd-ev-body { padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }

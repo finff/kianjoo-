@@ -449,6 +449,14 @@
       ? '<span class="kj-chip is-success" title="Known employee — logged for attendance, not an alert">' + ico('user-check') + 'Staff face detection</span>'
       : '<span class="kj-chip" title="Unidentified face, no stranger marker — logged, not an alert">' + ico('scan-face') + 'Face sighting</span>';
   }
+  /* Photo-overlay variant for gallery cards: solid pill, short label on narrow cards (full text in title/aria-label). */
+  function attBadge(ev) {
+    var staff = !!(ev && ev.personId);
+    var full = staff ? 'Staff face detection' : 'Face sighting';
+    var tip = staff ? 'Staff face detection: known employee, logged for attendance, not an alert' : 'Face sighting: unidentified face, no stranger marker, logged, not an alert';
+    return '<span class="kjd-ev-att' + (staff ? ' is-staff' : '') + '" title="' + esc(tip) + '" aria-label="' + esc(full) + '">' + ico(staff ? 'user-check' : 'scan-face') +
+      '<span class="kjd-ev-att-full">' + esc(full) + '</span><span class="kjd-ev-att-short" aria-hidden="true">' + (staff ? 'Staff' : 'Sighting') + '</span></span>';
+  }
   function sevOrAtt(ev) { return ev.att ? attChip(ev) : sevChip(ev.sev); }
   function stOrAtt(ev) { return ev.att ? '' : statusChip(ev.status); }
   /* /api/events rows carry no `attendance` flag — same rule client-side (blacklist from the feed's profiles). */
@@ -680,8 +688,8 @@
       : '<span>' + esc(ev.person || 'Unidentified') + '</span>';
     return '<article class="kjd-ev' + (ev.sev && !ev.att ? ' is-sev-' + esc(ev.sev) : '') + '" data-kj-modal="' + esc(spec('event', ev.id)) + '"' + seedAttr(evSeed(ev)) + ' aria-label="' + esc(m[0] + ': ' + ev.title) + '">' +
       '<div class="kjd-ev-media">' + (ev.image ? '<img src="' + esc(ev.image) + '" alt="" loading="lazy" decoding="async">' : '<span class="kjd-ev-noimg">' + ico('image-off') + '</span>') +
-        '<span class="kjd-ev-type">' + ico(m[1]) + esc(m[0]) + '</span>' +
-        (ev.sev || ev.att ? '<span class="kjd-ev-sev">' + sevOrAtt(ev) + '</span>' : '') +
+        '<div class="kjd-ev-top"><span class="kjd-ev-type" title="' + esc(m[0]) + '">' + ico(m[1]) + '<span class="kjd-ev-type-l">' + esc(m[0]) + '</span></span>' +
+        (ev.att ? '<span class="kjd-ev-sev">' + attBadge(ev) + '</span>' : ev.sev ? '<span class="kjd-ev-sev">' + sevChip(ev.sev) + '</span>' : '') + '</div>' +
         (isWebp(ev.image) ? '<span class="kjd-ev-webp">.webp</span>' : '') +
         (ev.n > 1 ? '<span class="kjd-ev-n" title="' + esc(fmtN(ev.n) + ' detections merged into one incident · ' + dur((ev.last || ev.ts) - (ev.first || ev.ts))) + '">' + ico('layers') + '×' + esc(fmtN(ev.n)) + '</span>' : '') +
         '<span class="kjd-ev-time">' + esc(ev.n > 1 ? hm(ev.first || ev.ts) + '–' + hm(ev.last || ev.ts) : hm(ev.ts)) + '</span></div>' +
