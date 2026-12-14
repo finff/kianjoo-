@@ -172,6 +172,7 @@ final class CamDetect
      *  - since  'Y-m-d' / 'Y-m-d H:i:s' — start of the window (default today 00:00)
      *  - cam    camera key ("cam06" / "hcpkjcam6"): only that camera (either key)
      *  - after  event id cursor (resume a long run: pass the returned `next`)
+     *  - item   PPE item key ("vest"): only PPE alerts whose suppressed items include it
      *  - by     marker stored on each row (decoded.CamOffBy) and used as the history actor
      * A run stops after ~20 s; `next` is then the id to resume from (null = done).
      * Reversible: rows carry CamOff + CamOffBy + CamOffAt; re-open by clearing CamOff.
@@ -189,6 +190,8 @@ final class CamDetect
         }
         $after = max(0, (int) ($opt['after'] ?? 0));
         $by    = substr(trim((string) ($opt['by'] ?? '')), 0, 80);
+        // Item filter: only PPE alerts whose suppressed items include this one (e.g. "vest").
+        $item  = isset(Ppe::ITEMS[(string) ($opt['item'] ?? '')]) ? Ppe::missingText([(string) $opt['item']]) : '';
         // Camera filter: the key and its alias (serial "cam06" ⇄ live label "hcpkjcam6").
         $camKeys = [];
         if (($ck0 = self::key((string) ($opt['cam'] ?? ''))) !== '') {
@@ -238,6 +241,7 @@ final class CamDetect
                     }
                     $mod = self::moduleOf($r + ['decoded' => $dec, 'attributes' => json_decode((string) ($r['attributes_json'] ?? ''), true) ?: []]);
                     $why = null;
+                    $whyItems = '';
                     if (!self::on($config, $stream, $mod)) {
                         $why = (self::MODULES[$mod] ?? $mod) . ' detections are switched off for this camera';
                     } elseif ($mod === 'ppe' && ($dec['PpeMissing'] ?? '') !== '' && empty($dec['FkVerdict'])) {
@@ -248,11 +252,16 @@ final class CamDetect
                         $still = array_filter($req, static fn ($i) => in_array(Ppe::missingText([$i]), $miss, true));
                         if (!$still) {
                             $why = 'PPE item(s) ' . $dec['PpeMissing'] . ' no longer required at this camera';
+                            $whyItems = (string) $dec['PpeMissing'];
                         }
                     }
                     if ($why === null && $mod === 'ppe' && ($dec['PpeMissing'] ?? '') === ''
                         && ($nr = self::ppeOnlyUnrequired($config, $stream, $dec, Ppe::policyText($r), strtotime(EventStore::at($r)) ?: time())) !== null) {
                         $why = 'PPE item(s) ' . $nr . ' not required at this camera';
+                        $whyItems = $nr;
+                    }
+                    if ($why !== null && $item !== '' && !in_array($item, array_map('trim', explode(',', $whyItems)), true)) {
+                        $why = null;   // suppressed for another reason / item than the one asked for
                     }
                     if ($why === null) {
                         if ($camKeys && $mod === 'ppe') {

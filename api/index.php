@@ -2246,10 +2246,10 @@ try {
         ]);
     }
 
-    // POST /cam-detect/apply {dry?, since?, cam?, after?, by?} → re-apply the per-camera detection switches
+    // POST /cam-detect/apply {dry?, since?, cam?, after?, item?, by?} → re-apply the per-camera detection switches
     // to open / acknowledged detections (resolve + tag CamOff, history entry). Default window: today;
     // `since` (Y-m-d) widens it, `cam` limits it to one camera, `after` resumes a long run from the
-    // returned `next`, `by` (provision token only) marks the rows. [signed in + settings, or provision token]
+    // returned `next`, `item` keeps only PPE alerts for that item, `by` (provision token only) marks the rows. [signed in + settings, or provision token]
     if ($route === '/cam-detect/apply' && $method === 'POST') {
         require_once APP_ROOT . '/lib/Auth.php';
         require_once APP_ROOT . '/lib/CamDetect.php';
@@ -2262,7 +2262,7 @@ try {
         $in  = json_decode(file_get_contents('php://input') ?: '', true) ?: [];
         $pdo = Database::connect($config['storage']);
         @set_time_limit(60);
-        $opt = array_intersect_key($in, array_flip(['since', 'cam', 'after']));
+        $opt = array_intersect_key($in, array_flip(['since', 'cam', 'after', 'item']));
         $opt['by'] = $pa !== null ? (string) ($in['by'] ?? '') : '';
         Response::ok(CamDetect::apply($pdo, $config, new EventStore($pdo, $config), !empty($in['dry']), $actor ?: 'Admin', $opt));
     }
