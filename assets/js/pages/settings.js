@@ -1071,7 +1071,7 @@
     var fkPpe = Array.isArray(st.vai_forklift_ppe) ? st.vai_forklift_ppe : ['vest', 'helmet', 'boots'];
     var PPE_IT = [['gloves', 'Safety gloves', 'hand'], ['helmet', 'Safety helmet', 'hard-hat'], ['vest', 'Safety vest', 'shirt'], ['goggles', 'Safety goggles', 'glasses'],
       ['boots', 'Safety boots', 'footprints'], ['hairnet', 'Hair net', 'user-round'], ['ear', 'Ear protection', 'ear']];
-    var filt = card({ icon: 'filter', tone: 'primary', title: 'AI filtering', sub: 'The AI double-checks Vision AI detections before they count, to cut false alarms. Applies to new detections.',
+    var filt = card({ icon: 'filter', tone: 'primary', title: 'AI filtering (double-check)', sub: 'The AI double-checks Vision AI detections before they count, to cut false alarms. It never switches a detection off. Applies to new detections.',
       actions: chip(src === 'off' ? 'AI is off — filters paused' : 'Filters run every minute', src === 'off' ? 'danger' : 'success', true),
       body: '<div class="kjs-rows">' +
         row('forklift', 'Forklift',
@@ -1087,11 +1087,12 @@
             return '<button type="button" class="kjs-opt' + (on ? ' is-on' : '') + '" aria-pressed="' + on + '" data-kjs-act="aif-fkppe" data-arg="' + o[0] + '"' + (adm && fkOn ? '' : ' disabled') + '>' + esc(o[1]) + '</button>';
           }).join('') + '</div>') +
         '</div>' +
-        '<div class="kj-label" style="margin-top:12px">PPE — check "not wearing" before it counts as a violation</div>' +
+        '<div class="kj-label" style="margin-top:12px">PPE — AI double-check of "not wearing"</div>' +
+        '<div class="kjs-muted">These only switch the AI second opinion on or off — they do not turn a PPE item\'s detection off. To stop an item raising violations at a camera, use PPE violations per camera below.</div>' +
         '<div class="kjs-rows">' + PPE_IT.map(function (it) {
           var on = ppeOn.indexOf(it[0]) >= 0;
-          return row(it[2], it[1], on ? 'On — when Vision AI says no ' + it[1].toLowerCase().replace('safety ', '') + ', the AI checks the image; if it is clearly worn, no violation.' : 'Off — the Vision AI verdict is used as-is.',
-            sw('aif-ppe', on, it[0], it[1] + ' AI filter', !adm));
+          return row(it[2], 'AI double-check: ' + it[1], on ? 'On — when Vision AI says no ' + it[1].toLowerCase().replace('safety ', '') + ', the AI checks the image; if it is clearly worn, no violation.' : 'Off — no AI double-check; the Vision AI verdict is used as-is (detection itself stays on).',
+            sw('aif-ppe', on, it[0], it[1] + ' AI double-check', !adm));
         }).join('') + '</div>' +
         (pf.since ? '<div class="kjs-btns">' + chip(n0(pf.confirmed) + ' violations confirmed', 'orange') + chip(n0(pf.cleared) + ' false violations cleared', 'success') + '<span class="kjs-muted">since ' + esc(String(pf.since).slice(0, 16)) + '</span></div>' : '') +
         (adm ? '' : '<div class="kjs-muted">Read-only — changing these needs an admin.</div>') });
@@ -1100,7 +1101,7 @@
       body: th ? '<div class="kjs-form">' + field('Face match — minimum similarity %', inp('th', 'face', String(t.face_min_similarity), { type: 'number', min: 0, max: 100, step: 0.5 }), 'Below this the match is stored as an unknown person. 0 = SenseStudio decides.') +
           field('PPE attribute — minimum confidence %', inp('th', 'ppe', String(t.ppe_min_conf), { type: 'number', min: 0, max: 100, step: 0.5 }), 'Lower-confidence helmet / vest / glove attributes count as "not reported". 0 = off.') + '</div>'
         : (S.err.th ? '<div class="kjs-msg is-err">' + esc(S.err.th) + '</div>' : skel(2)) });
-    return sec(m, src === 'off' ? chip('AI off — filters paused', 'danger', true) : chip('Filters active', 'success', true), filt + thCard);
+    return sec(m, src === 'off' ? chip('AI off — filters paused', 'danger', true) : chip('Filters active', 'success', true), biWrap('ppeviol') + filt + thCard);
   };
 
   /* ── Tickets & SLA ───────────────────────────────────────────────────── */
@@ -2459,7 +2460,7 @@
         table + (area ? '<div class="kjs-rows">' + area + '</div>' : '') +
         '' });
   }
-  var BI = { fka: function () { return aiCamCard('fka'); }, cla: function () { return aiCamCard('cla'); }, ppe: ppeCard, camdet: function () { return camDetCard(); } };
+  var BI = { fka: function () { return aiCamCard('fka'); }, cla: function () { return aiCamCard('cla'); }, ppe: ppeCard, camdet: function () { return camDetCard(); }, ppeviol: function () { return ppvCard(); } };
   function builtInChecks() {
     if (!S.data.settings) return S.err.settings ? errBox('settings', 'built-in checks') : '<div class="kjs-card">' + skel(3) + '</div>';
     return '<h4 class="kjs-bi-head">Built-in checks</h4><div class="kjs-grid-2">' + biWrap('fka') + biWrap('cla') + '</div>' + biWrap('ppe') + '<h4 class="kjs-bi-head">Your detections</h4>';
@@ -2609,7 +2610,11 @@
     if (CDT_MODS.some(function (d) { return !r[d[0]]; })) next[c.value] = r;   // stored under the canonical key; absent = all on
     biSave('camdet', { cam_detect: next }, label + (r[mod] ? ' on' : ' off') + ' for ' + cdtName(c) + (r[mod] ? '' : (mod === 'face' ? ' — attendance still recorded' : '')));
   };
-  ACT['cdt-item'] = function (el) {
+  ACT['cdt-item'] = function (el) { cdtItem(el, 'camdet'); };
+  ACT['ppv-item'] = function (el) { cdtItem(el, 'ppeviol'); };
+  /* PPE item required / not required at one camera (ppe_cams) — shared by Detections per camera and
+     Customise detection → PPE violations per camera; repaints the card the click came from. */
+  function cdtItem(el, card) {
     var a = String(el.getAttribute('data-arg') || ''), i = a.lastIndexOf('|'), c = cdtFind(a.slice(0, i)), it = a.slice(i + 1);
     var cur = ppeCams(), next = {}, base = cur[c.value] || (c.alias ? cur[c.alias] : null) || { on: false, items: [], ai: false };
     Object.keys(cur).forEach(function (x) { if (x !== c.value && x !== c.alias) next[x] = { on: !!cur[x].on, items: (cur[x].items || []).slice(), ai: !!cur[x].ai }; });
@@ -2617,7 +2622,55 @@
     if (j >= 0) items.splice(j, 1); else items.push(it);
     var r = { on: items.length > 0, items: items.length ? items : (base.items || []).slice(), ai: !!base.ai };
     if (r.on || r.ai) next[c.value] = r;   // one rule per camera (canonical key; the live-label alias resolves to it)
-    biSave('camdet', { ppe_cams: next }, (PPE_SHORT[it] || it) + (j >= 0 ? ' no longer required' : ' required') + ' at ' + cdtName(c));
+    biSave(card, { ppe_cams: next }, (PPE_SHORT[it] || it) + (j >= 0 ? ' no longer a violation' : ' now a violation') + ' at ' + cdtName(c) +
+      (j >= 0 ? ' — use “Resolve open alerts” to clear existing ones' : ''));
+  }
+  /* Customise detection → PPE violations per camera: which PPE items raise a violation at each camera. */
+  function ppvCard() {
+    var st = S.data.settings;
+    if (!st) return '';
+    var adm = isAdminTier(), cams = camChoices(), its = Object.keys(PPE_SHORT), onN = 0;
+    var rows = cams.map(function (c) {
+      var r = cdtRule(c), sel = cdtPpe(c), k = c.value;
+      if (r.ppe && sel.length) onN++;
+      var cells = r.ppe ? '<div class="kjs-opts" role="group" aria-label="' + esc('PPE violations at ' + cdtName(c)) + '">' + its.map(function (i) {
+        var on = sel.indexOf(i) >= 0;
+        return '<button type="button" class="kjs-opt' + (on ? ' is-on' : '') + '" aria-pressed="' + on + '" data-kjs-act="ppv-item" data-arg="' + esc(k + '|' + i) + '"' +
+          ' title="' + esc(PPE_SHORT[i] + (on ? ': missing it is a violation here — click to stop' : ': not checked here — click to count it as a violation')) + '"' + (adm ? '' : ' disabled') + '>' + esc(PPE_SHORT[i]) + '</button>';
+      }).join('') + '</div>' : chip('PPE off for this camera', 'warn', true);
+      return '<tr><td><span class="kjs-cell-name">' + esc(cdtName(c)) + '</span><div class="kjs-cell-sub">' + esc(camSub(c)) + '</div></td><td>' + cells + '</td>' +
+        '<td class="kjs-cdt-act">' + (adm ? btn('ppv-apply', 'Resolve open alerts', 'check-check', 'kj-btn-ghost kj-btn-sm', k, ' title="Resolve this camera’s open PPE alerts for items no longer selected"') : '') + '</td></tr>';
+    });
+    var table = rows.length ? '<div class="kj-table-wrap"><table class="kj-table kjs-table"><thead><tr><th>Camera</th><th>Counts as a violation when missing</th><th></th></tr></thead><tbody>' + rows.join('') + '</tbody></table></div>'
+      : P.h.emptyState({ icon: 'video-off', title: 'No cameras yet', text: 'Cameras appear here once the Vision AI fleet, a live source or a detection names them.' });
+    return card({ icon: 'hard-hat', tone: 'primary', title: 'PPE violations per camera',
+      sub: onN ? onN + ' camera' + (onN === 1 ? ' checks' : 's check') + ' PPE' : 'No camera checks PPE',
+      body: '<div class="kjs-muted">Highlighted items raise a PPE violation at that camera. Turn an item off (e.g. Vest at the oven) and missing it no longer raises an alert, e-mail, escalation or report entry there. Same setting as Cameras & RTSP → Detections per camera. Saved at once; applies to new detections — “Resolve open alerts” clears the ones already open.</div>' + table +
+        (adm ? '' : '<div class="kjs-muted">Read-only — changing these needs an admin.</div>') });
+  }
+  ACT['ppv-apply'] = function (el) {
+    var c = cdtFind(el.getAttribute('data-arg')), body = { cam: c.value, since: '2000-01-01' };
+    el.disabled = true;
+    post('/cam-detect/apply', Object.assign({ dry: true }, body)).then(function (d) {
+      el.disabled = false;
+      var n = n0(d && d.matched);
+      if (!n) { toast('No open alerts at ' + cdtName(c) + ' match a switched-off PPE item or detection type'); return; }
+      confirmDo({ title: 'Resolve ' + n + ' open alert' + (n === 1 ? '' : 's') + '?', icon: 'check-check', confirm: 'Resolve ' + n,
+        text: n + ' open or acknowledged alert' + (n === 1 ? '' : 's') + ' at ' + cdtName(c) + ' are for a PPE item no longer counted there (or a detection type switched off). They will be resolved and marked as suppressed in their history — nothing is deleted.' },
+        function () {
+          var total = 0;
+          var run = function (after) {
+            return post('/cam-detect/apply', Object.assign({ after: after || 0 }, body)).then(function (r) {
+              total += n0(r && r.resolved);
+              return r && r.next ? run(r.next) : null;
+            });
+          };
+          run(0).then(function () {
+            toast('Resolved ' + total + ' alert' + (total === 1 ? '' : 's') + ' at ' + cdtName(c));
+            var a = A(); if (a && a.fetchFeed) a.fetchFeed();
+          }, function (e) { toast((e && e.message) || 'Not applied', 'danger'); });
+        });
+    }, function (e) { el.disabled = false; toast((e && e.message) || 'Request failed', 'danger'); });
   };
   ACT['cdt-apply'] = function (el) {
     var c = cdtFind(el.getAttribute('data-arg'));
