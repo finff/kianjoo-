@@ -218,6 +218,15 @@ final class EventStore
                 $decoded['map']['CamOff'] = $offMod;
             }
         }
+        // A PPE-policy detection reporting only items not required at this camera (e.g. no vest
+        // where the vest is switched off) is not a violation: suppressed like a switched-off type.
+        if ($camOff === null && !$custom && empty($decoded['map']['PpeMissing'])
+            && CamDetect::moduleOf(['decoded' => $decoded['map'], 'attributes' => $attributesRaw] + $fkProbe) === 'ppe'
+            && ($ppeOff = CamDetect::ppeOnlyUnrequired($this->cfg, (string) ($stream ?: ''), $decoded['map'], $ppeText, $detTs)) !== null) {
+            $camOff = 'ppe';
+            $decoded['map']['CamOff'] = 'ppe';
+            $decoded['map']['CamOffBy'] = 'PPE item(s) ' . $ppeOff . ' not required at this camera';
+        }
 
         $row = [
             'uuid'               => $this->str($payload, 'uuid'),

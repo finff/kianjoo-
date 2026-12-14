@@ -103,6 +103,34 @@ final class CamDetect
         return $mod;
     }
 
+    /**
+     * A PPE-policy detection (e.g. a "PPE Compliance" template) with no PpeMissing tag whose
+     * attributes report missing only items NOT required at its camera — e.g. "no vest" at a
+     * camera where the vest was switched off: text of those items ("vest"), else null.
+     * Only for cameras with their own PPE rule switched on (Ppe::camRule); elsewhere the
+     * policy's own verdict stands, as before.
+     */
+    public static function ppeOnlyUnrequired(array $config, string $stream, array $dec, string $policyText, int $ts): ?string
+    {
+        require_once __DIR__ . '/Ppe.php';
+        if (($dec['PpeMissing'] ?? '') !== '' || !empty($dec['FkVerdict']) || trim($stream) === '' || Ppe::camRule($config, $stream) === null) {
+            return null;
+        }
+        $req = Ppe::requirement(Ppe::pointOf($config, $stream), $ts, $config, $stream)['items'];
+        $req = array_values(array_unique(array_merge($req, Ppe::customItems($policyText))));
+        $ctx = Ppe::ctx($config, $policyText);
+        $off = [];
+        foreach (array_keys(Ppe::ITEMS) as $it) {
+            if (Ppe::itemState($it, $dec, $ctx) === false) {
+                if (in_array($it, $req, true)) {
+                    return null;   // a required item is missing: a real violation
+                }
+                $off[] = $it;
+            }
+        }
+        return $off ? Ppe::missingText($off) : null;
+    }
+
     /** True when the event row carries a suppression tag. */
     public static function isOff(array $e): bool
     {
@@ -221,6 +249,10 @@ final class CamDetect
                         if (!$still) {
                             $why = 'PPE item(s) ' . $dec['PpeMissing'] . ' no longer required at this camera';
                         }
+                    }
+                    if ($why === null && $mod === 'ppe' && ($dec['PpeMissing'] ?? '') === ''
+                        && ($nr = self::ppeOnlyUnrequired($config, $stream, $dec, Ppe::policyText($r), strtotime(EventStore::at($r)) ?: time())) !== null) {
+                        $why = 'PPE item(s) ' . $nr . ' not required at this camera';
                     }
                     if ($why === null) {
                         if ($camKeys && $mod === 'ppe') {
