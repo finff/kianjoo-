@@ -457,6 +457,46 @@ try {
         ]]);
     }
 
+    // POST /strangers/source-probe {src:'vai'|'sense'|'db', size?} [provision token] — read-only:
+    // the source's stranger library (PERSON /stranger/pageList, one small page, cached token) or
+    // (db) per-camera first face date + unknown-face counts. Used to check where unregistered faces live.
+    if ($route === '/strangers/source-probe' && $method === 'POST') {
+        $requireToken($config['auth']['provision_token']);
+        require_once APP_ROOT . '/lib/SenseApi.php';
+        require_once APP_ROOT . '/lib/VaiEvents.php';
+        session_write_close();
+        @set_time_limit(40);
+        $pin  = json_decode(file_get_contents('php://input') ?: '', true) ?: [];
+        $src  = (string) ($pin['src'] ?? 'vai');
+        if ($src === 'db') {
+            $pdo = Database::connect($config['storage']);
+            $q = $pdo->query("SELECT stream, MIN(trigger_at) AS first, MAX(trigger_at) AS last, COUNT(*) AS n,
+                                     SUM(person_name IS NULL OR person_name = '') AS no_name
+                                FROM events WHERE feed_kind = 'face' GROUP BY stream ORDER BY first");
+            $q2 = $pdo->query("SELECT msg_source, feed_kind, DATE(MIN(trigger_at)) AS first, COUNT(*) AS n FROM events
+                                WHERE trigger_at >= '2026-11-20' GROUP BY msg_source, feed_kind");
+            Response::ok(['face_by_stream' => $q->fetchAll(), 'by_source' => $q2->fetchAll()]);
+        }
+        $api = $src === 'sense' ? new SenseApi($config['sense_api'] ?? [], APP_ROOT . '/storage')
+                                : VaiEvents::api($config, APP_ROOT . '/storage');
+        if (!$api->ready()) {
+            Response::error('API account not configured for ' . $src, 422);
+        }
+        $body = ['current' => max(1, (int) ($pin['page'] ?? 1)), 'size' => max(1, min(20, (int) ($pin['size'] ?? 10)))];
+        foreach (['startTime', 'endTime'] as $k) {
+            if (!empty($pin[$k])) {
+                $body[$k] = (string) $pin[$k];
+            }
+        }
+        $res = $api->strangerList($body);
+        $list = is_array($res['data'] ?? null) ? $res['data'] : [];
+        Response::ok(['src' => $src, 'host' => parse_url((string) (($src === 'sense' ? $config['sense_api']['base'] : $config['vai_tmone']['base']) ?? ''), PHP_URL_HOST),
+            'login' => $api->loginBlocked() ? 'failed' : 'ok', 'ok' => !empty($res['ok']), 'code' => $res['code'] ?? null,
+            'msg' => $res['msg'] ?? ($res['error'] ?? null), 'count' => count($list),
+            'sample' => array_map(static fn ($s) => is_array($s) ? array_intersect_key($s, array_flip(
+                ['uuid', 'deviceSource', 'createTs', 'personTag', 'personType', 'description', 'remark', 'imageURI'])) : $s, array_slice($list, 0, 20))]);
+    }
+
     // POST /dashboard/relay-test → one uncached pull from the Foundry relay  [signed in + settings, or provision token]
     if ($route === '/dashboard/relay-test' && $method === 'POST') {
         require_once APP_ROOT . '/lib/Auth.php';

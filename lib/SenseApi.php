@@ -412,6 +412,20 @@ final class SenseApi
         }
     }
 
+    /**
+     * Stranger library ("Passer"): PERSON /stranger/pageList {current, size, startTime?, endTime?,
+     * deviceSource?} → data [{uuid, imageURI, deviceSource, createTs, personTag, …}]. Read-only.
+     */
+    public function strangerList(array $body, string $deptId = '0'): array
+    {
+        $this->extraHeaders = ['Baggage-deptId: ' . $deptId];
+        try {
+            return $this->call('POST', '/PERSON/stranger/pageList', $body + ['current' => 1, 'size' => 10]);
+        } finally {
+            $this->extraHeaders = [];
+        }
+    }
+
     /** Vision AI scene templates (Deployment): SCENETEMPLATE /template/pageList. */
     public function sceneTemplates(int $current = 1, int $size = 100): array
     {
