@@ -483,12 +483,12 @@ try {
             Response::error('API account not configured for ' . $src, 422);
         }
         $body = ['current' => max(1, (int) ($pin['page'] ?? 1)), 'size' => max(1, min(20, (int) ($pin['size'] ?? 10)))];
-        foreach (['startTime', 'endTime'] as $k) {
+        foreach (['startTime', 'endTime', 'privilege'] as $k) {
             if (!empty($pin[$k])) {
                 $body[$k] = (string) $pin[$k];
             }
         }
-        $res = $api->strangerList($body);
+        $res = $api->strangerList($body, preg_match('/^\d{1,20}$/', (string) ($pin['dept'] ?? '')) ? (string) $pin['dept'] : '0');
         $list = is_array($res['data'] ?? null) ? $res['data'] : [];
         Response::ok(['src' => $src, 'host' => parse_url((string) (($src === 'sense' ? $config['sense_api']['base'] : $config['vai_tmone']['base']) ?? ''), PHP_URL_HOST),
             'login' => $api->loginBlocked() ? 'failed' : 'ok', 'ok' => !empty($res['ok']), 'code' => $res['code'] ?? null,
