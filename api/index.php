@@ -3567,7 +3567,8 @@ try {
     if ($route === '/mail/settings' || $route === '/mail/test') {
         require_once APP_ROOT . '/lib/AiGuard.php';
         require_once APP_ROOT . '/lib/MailSettings.php';
-        $mp = AiGuard::require(Database::connect($config['storage']));
+        // Provision token = scripted admin (e.g. pausing all e-mail without a browser session).
+        $mp = AiGuard::require(Database::connect($config['storage']), $provisionAdmin());
         AiGuard::demand($mp, 'admin', 'settings');
         if (!in_array(strtolower((string) ($mp['role'] ?? '')), ['admin', 'superadmin'], true)) {
             Response::error('Only an admin can view or change the system e-mail server.', 403);

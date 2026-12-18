@@ -1625,10 +1625,12 @@
     var ms = S.data.mail;
     var head = { icon: 'server', tone: 'primary', title: 'System e-mail (SMTP)', sub: 'The mail server every alert, escalation, report and test e-mail is sent through.' };
     if (!ms) { head.body = S.err.mail ? '<div class="kjs-msg is-err">' + esc('Could not load the mail settings — ' + S.err.mail) + '</div><div class="kjs-btns">' + btn('reload', 'Retry', 'refresh-cw') + '</div>' : skel(4); return card(head); }
-    var on = ms.enabled !== false, st = !on ? ['Disabled', ''] : (ms.ready ? ['Ready', 'success'] : ['Not configured', 'warn']);
-    head.tone = !on ? '' : (ms.ready ? 'success' : 'warn');
+    var on = ms.enabled !== false, st = !on ? ['Paused', 'warn'] : (ms.ready ? ['Ready', 'success'] : ['Not configured', 'warn']);
+    head.tone = !on ? 'warn' : (ms.ready ? 'success' : 'warn');
     head.actions = chip(st[0], st[1], true) + btn('smtp-test', 'Send test e-mail', 'send', 'kj-btn-secondary kj-btn-sm', null, on ? '' : ' disabled');
-    head.body = '<div class="kjs-rows">' + row('mail', 'System e-mail', on ? 'On — the app sends e-mail through this server.' : 'Off — no e-mail leaves the app (alerts still show on the dashboard).', draftSw('mail', 'enabled', on, 'System e-mail')) + '</div>' +
+    head.body = (on ? '' : '<div class="kjs-paused" role="status"><b>All e-mail is paused.</b> Alert, escalation, outage, daily / POC report, ticket and leave e-mails are not sent (dashboard alerts and Telegram continue). ' +
+        'Reports and reminders that fall due while paused are skipped, not sent later. To resume, switch <b>System e-mail</b> back on and save.</div>') +
+      '<div class="kjs-rows">' + row('mail', 'System e-mail', on ? 'On — the app sends e-mail through this server. Switch off to pause all e-mail.' : 'Paused — no e-mail leaves the app (alerts still show on the dashboard).', draftSw('mail', 'enabled', on, 'System e-mail')) + '</div>' +
       '<div class="kjs-form">' + field('SMTP host', inp('mail', 'host', ms.host, { ph: 'smtp.office365.com' })) +
         field('Port', inp('mail', 'port', ms.port == null ? '' : String(ms.port), { type: 'number', min: 1, max: 65535, step: 1, ph: '465' })) +
         group('Security', draftOpts('mail', 'scheme', [['smtps', 'SMTPS (implicit TLS)'], ['smtp', 'SMTP (STARTTLS)']], ms.scheme || 'smtps'), 'SMTPS usually uses port 465; SMTP uses 587 or 25.') +

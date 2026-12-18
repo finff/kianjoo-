@@ -37,6 +37,9 @@
  * Catch-up: a day among the last 3 with no successful send (e.g. the cron was
  * down) is sent on a later check, one report per call; a day sent ok —
  * scheduled or by hand (POST /api/report/daily, recordManual()) — never again.
+ * Mail paused (Settings › System e-mail off, mail.enabled = false): every date
+ * that falls due is recorded as skipped (no build, no attempt) and is never
+ * caught up later, so switching e-mail back on does not flood old reports.
  *
  * Config read: reports.daily_enabled (default true), reports.daily_hour
  * (default 8), reports.recipients (→ mail.to fallback), reports.poc_enabled
@@ -194,6 +197,13 @@ final class DailyReport
             return null;   // another caller is building / sending right now
         }
         try {
+            require_once __DIR__ . '/Mailer.php';
+            if (!(new Mailer($config['mail'] ?? []))->enabled()) {
+                // E-mail paused: mark due dates skipped (main + POC) so resume never catches them up.
+                self::skipPaused($dir, self::STATE, $yesterday);
+                self::skipPaused($dir, self::POC_STATE, $yesterday);
+                return null;
+            }
             $t0 = microtime(true);
             // 1) Main report (own state file, own retry budget).
             $r = self::attempt($dir, self::STATE, $yesterday, static fn (string $d) => self::send($config, $pdo, $d), 'daily report');
@@ -229,7 +239,7 @@ final class DailyReport
                 break;   // never backfill before the first date we know about
             }
             $h = $hist[$d] ?? [];
-            if (!empty($h['ok'])) {
+            if (!empty($h['ok']) || !empty($h['skipped'])) {
                 continue;
             }
             $att = (int) ($h['attempts'] ?? 0);
@@ -267,6 +277,21 @@ final class DailyReport
             error_log('[' . $label . '] ' . $date . ' attempt ' . $attempts . ': ' . ($r['error'] ?? 'send failed'));
         }
         return $r;
+    }
+
+    /** Record every date now due as skipped (e-mail paused) — never sent or caught up later. */
+    private static function skipPaused(string $dir, string $file, string $yesterday): void
+    {
+        for ($n = 0; $n < self::CATCHUP_DAYS; $n++) {
+            $st   = self::readState($dir . '/' . $file);
+            $date = self::dueDate($st, $yesterday);
+            if ($date === null) {
+                return;
+            }
+            $prev = self::history($st)[$date] ?? [];
+            self::record($dir, $file, $date, ['sent_at' => null, 'ok' => false, 'skipped' => true,
+                'error' => 'skipped: mail paused', 'recipients' => [], 'attempts' => (int) ($prev['attempts'] ?? 0), 'last_try' => time()]);
+        }
     }
 
     /** State entry for a send()/sendPoc() result. */

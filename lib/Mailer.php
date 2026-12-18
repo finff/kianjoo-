@@ -113,7 +113,7 @@ class Mailer
         $nAtt = count($this->attachments);
         $size = array_sum(array_map(static fn ($a) => strlen($a['bytes']), $this->attachments));
         if (!$this->enabled()) {
-            $err = 'disabled (system email setting is off)';
+            $err = 'skipped: mail paused (System e-mail is off in Settings)';
         } elseif (!$this->canSend()) {
             $err = 'not configured (MAIL_HOST / MAIL_USERNAME)';
         } elseif (!$rcpt) {

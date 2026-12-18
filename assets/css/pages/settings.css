@@ -55,6 +55,8 @@
 .kjs-msg { font-size: var(--kj-fs-sm); color: var(--kj-text-2); min-height: 18px; }
 .kjs-msg.is-ok { color: var(--kj-success); }
 .kjs-msg.is-err { color: var(--kj-danger); }
+.kjs-paused { margin: 0 0 12px; padding: 10px 12px; border-radius: 8px; font-size: var(--kj-fs-sm); line-height: 1.45;
+  color: var(--kj-text); background: color-mix(in srgb, var(--kj-warn, #D89A16) 14%, transparent); border: 1px solid color-mix(in srgb, var(--kj-warn, #D89A16) 45%, transparent); }
 .kjs-muted { color: var(--kj-text-3); font-size: var(--kj-fs-sm); }
 .kjs-mono { font-family: var(--kj-font-mono); font-size: var(--kj-fs-xs); overflow-wrap: anywhere; }
 

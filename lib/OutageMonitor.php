@@ -14,6 +14,8 @@
  * Cadence: one mail when the outage starts, a reminder every `remind_hours`
  * while it lasts (0 = none), one "Recovered" mail when detections resume and
  * the cameras are back. A failed send is retried at most every 10 min.
+ * With e-mail paused (mail.enabled = false) the step is recorded as handled
+ * ("skipped: mail paused") — no retries and no backlog when e-mail is resumed.
  *
  * Runs from lib/CronJobs.php (every server cron entry point) and feed.php (the
  * dashboard poll): maybeCheck() self-throttles to one check per minute
@@ -469,6 +471,9 @@ final class OutageMonitor
         require_once __DIR__ . '/Mailer.php';
         $m  = new Mailer($config['mail'] ?? []);
         $ok = $m->send($mail['subject'], $mail['html'], $to);
+        // E-mail paused (System e-mail off): count the step as handled so it is not retried
+        // every 10 min nor sent as a backlog on resume — the next due reminder / recovery mails normally.
+        $paused = !$ok && !$m->enabled();
         $tg = null;
         try {
             require_once __DIR__ . '/Telegram.php';
@@ -477,6 +482,9 @@ final class OutageMonitor
             }
         } catch (Throwable $e) {
             $tg = false;
+        }
+        if ($paused) {
+            return ['ok' => true, 'skipped' => true, 'error' => 'skipped: mail paused', 'telegram' => $tg];
         }
         return ['ok' => $ok, 'error' => $ok ? '' : ($m->lastError ?: 'send failed'), 'telegram' => $tg];
     }
